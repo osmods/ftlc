@@ -68,6 +68,7 @@ bool runtime_library(StringView n);
 void ftlx_read_library(const String& path) {
     for (const Ftl::Ftlx::Library& l : Ftl::Ftlx::dyn.libs)
         if (l.path == path) return;
+    FOR_NOTE(if (is_object_path(path) && ftlx_read_foreign(path)) return)
     String f;
     if (!Ftl::read_regular_file(path, f)) Ftl::fatal("cannot read '%s'", path.c_str());
     auto bad = [&](const char* why) { Ftl::fatal("'%s': %s", path.c_str(), why); };
@@ -216,6 +217,9 @@ void ftlx_find_libraries(Options& o) {
             String so = dir + "/" + (name.starts_with(':') ? name.substr(1) : "lib" + name + ".so");
             bool archive = !name.starts_with(':') && file_exists(dir + "/lib" + name + ".a");
             if (ftlx_is_library(so) && file_exists(so) && (prefer || !archive)) found = so;
+#ifdef FTLC_EXT_FOREIGN
+            if (const String a = dir + "/" + (name.starts_with(':') ? name.substr(1) : "lib" + name + ".a"); found.empty() && ftlx_is_foreign(a)) found = a;
+#endif
             if (!found.empty() || archive) break;
         }
         if (found.empty()) {

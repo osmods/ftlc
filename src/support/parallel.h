@@ -120,6 +120,15 @@ void run_on_workers(usize extra, const Function<void()>& job);
 #define OBJ_FN(...)
 #define OBJ_PICK(with, without) without
 #endif
+#ifdef FTLC_EXT_FOREIGN  // .o files of other compilers
+#define FOR_NOTE(...) __VA_ARGS__;
+#define FOR_FN(...) __VA_ARGS__
+#define FOR_PICK(with, without) with
+#else
+#define FOR_NOTE(...)
+#define FOR_FN(...)
+#define FOR_PICK(with, without) without
+#endif
 
 struct SrcLoc;
 extern thread_local jmp_buf* worker_fatal_jmp;

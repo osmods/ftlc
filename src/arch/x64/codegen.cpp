@@ -9456,12 +9456,19 @@ Executable::CodeFacts Executable::code_facts(const IR::Function& f) {
 #ifdef FTLC_EXT_OBJECTS
 #include "ftlx/objects/object.inc"
 #endif
+#ifdef FTLC_EXT_FOREIGN
+#include "ftlx/foreign/foreign.inc"
+#endif
 
 void Executable::write(const char* path) {
 #ifdef FTLC_EXT_OBJECTS
     ftlx_link();
 #endif
     IR::Module& m = *m_;
+#ifdef FTLC_EXT_FOREIGN
+    Optional<FtlxForeign> foreign;
+    if (!Ftlx::dyn.objects_of_others.empty()) foreign.emplace(m).run();
+#endif
     Image& img = s_->img;
     usize code = img.a.code.size() + 512, relocs = img.link.relocs.size() + 16;
     auto code_of = [](const Function* f) -> FuncCode& { return *static_cast<FuncCode*>(f->code); };
@@ -9504,6 +9511,7 @@ void Executable::write(const char* path) {
 #if defined(FTL_OS_WINDOWS)
     append_host_thunks(img, m);
 #endif
+    FOR_NOTE(if (foreign) ftlx_foreign_text(img, m, *foreign))
     if (img.link.pie) emit_relocate(img);
     img.link.code = img.a.code.data(), img.link.code_size = img.a.code.size();
     write_executable(path, img.link, m);

@@ -26,6 +26,9 @@ struct FtlxArgs {
 };
 FtlxArgs ftlx_args;
 
+#ifdef FTLC_EXT_FOREIGN
+#include "ftlx/foreign/driver.inc"
+#endif
 #ifdef FTLC_EXT_DYNAMIC
 #include "ftlx/dyn/driver.inc"
 #endif
@@ -47,7 +50,7 @@ bool ftlx_option(Options& o, int argc, char** argv, int& i) {
     const StringView a = argv[i];
     if (!a.starts_with("-")) {
         if (o.lang != Options::Lang::ByExtension) return false;
-        if (!(DYN_FN(ftlx_is_library(argv[i]) ||)  false)) return false;
+        if (!(DYN_FN(ftlx_is_library(argv[i]) ||) FOR_FN(ftlx_is_foreign(argv[i]) ||) false)) return false;
         ftlx_args.files.push_back(argv[i]);
         return true;
     }
@@ -107,6 +110,13 @@ void ftlx_link_inputs(Options& o) {
         o.reactor = true;  // (upstream's word for: main may be missing)
     }
     SYS_NOTE(ftlx_system_libraries(d))
+#ifdef FTLC_EXT_FOREIGN
+    if (d.system && !d.objects_of_others.empty()) {
+        for (const char* dir : ftlx_system_dirs)
+            if (String a = String(dir) + "/libc_nonshared.a"; d.objects_of_others_last.empty() && file_exists(a)) d.objects_of_others_last.push_back(a);
+        if (String a = ftlx_libgcc(); !a.empty()) d.objects_of_others_last.push_back(a);
+    }
+#endif
     d.export_all = ftlx_args.export_all && (o.link.real_fnptr || d.active());
     if (d.active()) o.link.real_fnptr = true;
 #ifdef FTLC_EXT_CXX
