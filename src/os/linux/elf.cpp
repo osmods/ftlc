@@ -582,6 +582,9 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         append_symbols(out, tail, data_off + data.size(), img, m,
                        {image_base, text_off, data_off, data.size(), max<usize>(bss, data.size()), data_addr, ro_off,
                         ro.size(), ro_addr, relro_off, relro.size(), relro_addr, dynamic_size, &glob_addr, &glob_live});
+#ifdef FTLC_EXT_LIBC
+    if (Ftlx::dyn.none && !Ftlx::dyn.shared) ftlx_own_entry(m, out, image_base + text_off);
+#endif
 #ifdef FTLC_EXT_DYNAMIC
     if (Ftlx::dyn.active())
         ftlx_dynamic_segment(img, m, {out, tail, data_off + data.size(), data_off, image_base, text_off, glob_addr, glob_live,

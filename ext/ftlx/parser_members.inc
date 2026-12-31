@@ -72,4 +72,8 @@
 #else
 #include "ftlx/dyn/none.inc"
 #endif
+#ifdef FTLC_EXT_LIBC
+#include "ftlx/libc/members.inc"
+#else
 #include "ftlx/libc/none.inc"
+#endif

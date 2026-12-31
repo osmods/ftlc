@@ -70,7 +70,7 @@ Program Parser::run() {
     for (usize i = 0; i < prog_.funcs.size(); ++i)
         if (Func* f = prog_.funcs[i]; !f->body && !f->runtime && !f->link && !f->cls
             && (f->referenced || f->address_used)
-            && (f->extern_c || (unit_langs_ ? f->c_linkage == 1 : !cxx())))
+            && ((f->extern_c SYS_FN(&& !Ftlx::dyn.system)) || (unit_langs_ ? f->c_linkage == 1 : !cxx())))
             if (Func* r = runtime_func(interner().name(plain_name(f->name))); r && r != f && r->c_runtime
                 DYN_FN(&& !ftlx_not_c_library(interner().name(r->name)))
                 && none_of(prog_.funcs, [&](const Func* d) {
@@ -91,6 +91,10 @@ Program Parser::run() {
                 while (r->link) r = r->link;
                 if (!r->body) f->link = nullptr, r->link = f;
             }
+#ifdef FTLC_EXT_LIBC
+    const bool ftlx_calloc = !user_malloc_ && Ftlx::dyn.system && !Ftlx::dyn.own_memory;  // the system's: it knows which memory is zero already
+    user_malloc_ |= Ftlx::dyn.system && !Ftlx::dyn.own_memory;
+#endif
     if (user_malloc_ && runtime_func("__ftl_um_all"))
         for (auto [from, to] : {Pair<const char*, const char*>{"alloc", "alloc"}, {"node_take", "alloc"},
                  {"node_alloc", "alloc"}, {"node_free", "node_free"}, {"", "calloc"}, {"alloc_exc", "alloc_exc"},
@@ -98,7 +102,7 @@ Program Parser::run() {
                  {"vec_set_capacity_slow", "vec_set_capacity"}, {"str_usable_for", "str_usable_for"}})
             if (String um = String("__ftl_um_all").substr(0, 9);
                 Func* r = runtime_func(*from ? um.substr(0, 6) + from : String(to)))
-                if (!r->link && !r->user_def) r->link = rt(um + to);
+                if (!r->link && !r->user_def SYS_FN(&& !(ftlx_calloc && !*from))) r->link = rt(um + to);
     if (!asm_files_.empty()) define_asm_functions();
     if (!vtmpl_pending_.empty()) define_pending_var_templates();
     for (Var* g : explicit_vtmpls_)

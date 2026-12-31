@@ -4561,8 +4561,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     Expr* cplx_make(Type* t, Expr* re, Expr* im, SrcLoc loc);
     Expr* cplx_part(Expr* e, u32 i);
     Expr* cplx_unary(const char* op, Expr* a, SrcLoc loc);
-    [[gnu::always_inline]] bool is_cplx(Type* t) const { return t->is_struct() && t->sd->name - S___ftl_cplx < 5u; }
-    bool is_cplx_f(Type* t) const { return t->is_struct() && t->sd->name == S___ftl_cplxf; }
+    [[gnu::always_inline]] bool is_cplx(Type* t) const { return t->is_struct() && t->sd->name - S___ftl_cplx < SYS_PICK(8u, 5u); }
+    bool is_cplx_f(Type* t) const { return t->is_struct() && (t->sd->name == S___ftl_cplxf SYS_FN(|| t->sd->name == S___ftl_cplxf32)); }
     Expr* cplx_lit(f64 re, f64 im, Type* t, SrcLoc loc);
     Expr* cplx_const(f64 re, f64 im, bool f, SrcLoc loc);
     bool cplx_const(Expr* e, f64* re, f64* im);

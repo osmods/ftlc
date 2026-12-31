@@ -39,6 +39,12 @@
 #ifdef FTLC_EXT_DYNAMIC
 #include "ftlx/dyn/dynamic.cpp"
 #endif
+#ifdef FTLC_EXT_LIBC
+#include "ftlx/libc/system.cpp"
+#include "ftlx/libc/own.cpp"
+#include "ftlx/libc/assigned.cpp"
+#include "ftlx/libc/complex.cpp"
+#endif
 #include "front/sema_exceptions.cpp"
 #include "front/sema_contracts.cpp"
 #include "front/sema_consteval.cpp"

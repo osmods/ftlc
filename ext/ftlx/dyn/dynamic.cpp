@@ -112,6 +112,7 @@ bool Parser::ftlx_offers(StringView n) {
         for (const Ftlx::Library& l : Ftlx::dyn.libs)
             for (const auto& [name, version] : l.defines) {
                 ftlx_offered_.insert(name);
+                SYS_NOTE(if (l.soname.starts_with("libm.so")) ftlx_math_.insert(name))
             }
     return ftlx_offered_.contains(String(n));
 }

@@ -2238,6 +2238,9 @@ Expr* Parser::sprintf_call(Vec<Expr*>& args, SrcLoc loc, StringView name) {
     if (args.size() <= fmt_at || args[fmt_at]->kind != ExprKind::Str) return nullptr;
     const String& fmt = lx_.strings[args[fmt_at]->ival];
     bool file = name == "fprintf", nul = fmt.find('\0') != String::npos;
+#ifdef FTLC_EXT_LIBC
+    if (Ftlx::dyn.none || (file && !Ftlx::files_apart())) return nullptr;
+#endif
     Type* s = args.size() == 3 ? args[2]->ty : void_type;
     if (file && (fmt == "%s" || fmt == "%s\n") && (s->is_ptr() || s->kind == TypeKind::Array))
         return rt_call("__ftl_fprint_s", {args[0], args[2], int_lit(fmt.size() == 3, int_type)}, loc);
@@ -2261,6 +2264,9 @@ Expr* Parser::printf_call(Vec<Expr*>& args, SrcLoc loc, usize fmt_at, bool to_fi
         warn_format_security(args, 0, 1, loc);
         check_format(args, 0, 1, false);
     }
+#ifdef FTLC_EXT_LIBC
+    if (!sink && !Ftlx::own_printf() && !in_runtime()) return ftlx_system_stdio("printf", args, loc);
+#endif
     if (args[0]->kind != ExprKind::Str && !sink) return rt_call(HookId::rt_printf, args, loc);
     if (!sink) {
         const String& f0 = lx_.strings[args[0]->ival];
@@ -2487,6 +2493,9 @@ Expr* Parser::scanf_call(Vec<Expr*>& args, SrcLoc loc) {
         warn_format_security(args, 0, 1, loc);
         check_format(args, 0, 1, true);
     }
+#ifdef FTLC_EXT_LIBC
+    if (!Ftlx::own_printf() && !in_runtime()) return ftlx_system_stdio("scanf", args, loc);
+#endif
     bool simple = !args.empty() && args[0]->kind == ExprKind::Str;
     if (simple) {
         const String& f = lx_.strings[args[0]->ival];
@@ -3790,7 +3799,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
     };
     if (!builtin_std_ && user_defined(sym) && !lib_format()) return nullptr;
     bool std_call = exchange(builtin_std_, false);
-    if (!cxx() && fold_wide() && peek(1).kind == Tok::LParen)
+    if (!cxx() && (fold_wide() SYS_FN(|| (Ftlx::dyn.system && x87_ld() && !in_runtime() && name[0] == 'c' && name.back() == 'l'))) && peek(1).kind == Tok::LParen)
         if (Expr* e = complex_builtin(name, loc)) return e;
     auto nullary = [&](StringView n) {
         if (name != n || peek(1).kind != Tok::LParen || peek(2).kind != Tok::RParen) return false;
@@ -4074,6 +4083,9 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         Expr* fixed = int_lit(i64(off), ulong_type, loc);
         return scaled ? binary(ExprKind::Add, scaled, fixed, loc) : fixed;
     }
+#ifdef FTLC_EXT_LIBC
+    if (Expr* e = ftlx_assigned_print(name, loc)) return e;
+#endif
     if (cxx() && name == "println" && peek(1).kind == Tok::LParen && peek(2).kind == Tok::RParen) {
         next();
         next();
@@ -4212,6 +4224,10 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         if (Type* t = quad ? sf_type(S___ftl_f128) : rvalue(a[0])->ty;
             quad || (name == "__builtin_complex" && is_sf(t) && !is_ld(t)))
             return cplx_make(cplx_type(t), a[0], a[1], loc);
+#ifdef FTLC_EXT_LIBC
+        if (Ftlx::dyn.system && !in_runtime() && x87_ld() && (name == "CMPLXL" || (name == "__builtin_complex" && is_ld(rvalue(a[0])->ty))))
+            return cplx_make(cplx_type(ld_type()), a[0], a[1], loc);
+#endif
         bool f32 = name == "CMPLXF"
             || (name == "__builtin_complex" && rvalue(a[0])->ty->kind == TypeKind::Float
                 && rvalue(a[1])->ty->kind == TypeKind::Float);

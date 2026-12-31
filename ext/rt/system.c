@@ -1,0 +1,215 @@
+// ftlc-ext: the runtime on top of the system's libc (--libc=system).
+// __ftl_x_g_NAME is the system's NAME. __ftl_x_s_NAME takes the place of the runtime's own NAME. All other public names used
+// here are the system's too (ftlx/libc/system.cpp decides which).
+int __ftl_x_g___libc_start_main(void* main, int argc, char** argv, void* init, void* fini, void* rtld_fini, void* stack_end);
+int* __ftl_x_g___errno_location(void);
+int* __ftl_x_g___h_errno_location(void);
+void* __ftl_x_g___tls_get_addr(void* slot);
+int __ftl_x_g___cxa_atexit(void (*f)(void*), void* arg, void* dso);
+int __ftl_x_g___cxa_at_quick_exit(void (*f)(void*), void* dso);
+int __ftl_x_g___register_atfork(void (*pre)(void), void (*parent)(void), void (*child)(void), void* dso);
+int __ftl_x_g___cxa_thread_atexit_impl(void (*f)(void*), void* arg, void* dso);
+unsigned long __ftl_x_g___ctype_get_mb_cur_max(void);
+unsigned long __ftl_x_g_getauxval(unsigned long type);
+int __ftl_x_g_pthread_create(unsigned long* t, const void* attr, void* (*f)(void*), void* arg);
+void __ftl_x_g_pthread_exit(void* r);
+int __ftl_x_g_pthread_rwlock_init(void* l, const void* attr);
+int __ftl_x_g_pthread_rwlockattr_init(void* attr);
+int __ftl_x_g_pthread_rwlockattr_setpshared(void* attr, int v);
+int __ftl_x_g_vfprintf(FILE* fp, const char* f, void* list);
+int __ftl_x_g_vfscanf(FILE* fp, const char* f, void* list);
+int __ftl_x_g_vfwprintf(FILE* fp, const wchar_t* f, void* list);
+int __ftl_x_g_vfwscanf(FILE* fp, const wchar_t* f, void* list);
+void __ftl_x_g_vsyslog(int priority, const char* f, void* list);
+
+// Start and end.
+void __ftl_x_s_begin(void* main, long* sp, void* rtld_fini) {
+  __ftl_x_g___libc_start_main(main, (int)sp[0], (char**)(sp + 1), 0, 0, rtld_fini, sp);
+}
+static pthread_key_t __ftl_x_tls_key;
+static void __ftl_x_tls_end(void* p) {
+  __ftl_tls_fini();
+  __ftl_free_later(0);
+}
+FILE* __ftl_x_cout;  // std::cout's stream: the one stdout named at the start, as with gcc
+void __ftl_x_s_start(void) {
+  if (__ftl_threaded) return;  // (a .o file's library variables are made before the rest: Parser::ftlx_std_init)
+  __ftl_x_cout = stdout;
+  __ftl_threaded = 1;  // (another module may start threads at any time)
+  pthread_key_create(&__ftl_x_tls_key, __ftl_x_tls_end);
+}
+// Called where a thread makes the module's thread-locals. (A thread may come from another module: __ftl_x_run sets it only for this one's.)
+void __ftl_x_s_thread_tls(void) {
+  if (__ftl_gettid() != getpid()) pthread_setspecific(__ftl_x_tls_key, (void*)1);
+}
+// The main thread's thread-locals are destroyed before any exit handler runs.
+// (The last argument names the module by an address in it; glibc crashes if the first one it ever gets is null.)
+void __ftl_x_s_main_tls(void (*f)(void)) { __ftl_x_g___cxa_thread_atexit_impl((void (*)(void*))f, 0, (void*)f); }
+void __ftl_x_s___ftl_exit(int code) { exit(code); }
+int __ftl_x_s_atexit(void (*f)(void)) { return __ftl_x_g___cxa_atexit((void (*)(void*))f, 0, 0); }
+int __ftl_x_s_at_quick_exit(void (*f)(void)) { return __ftl_x_g___cxa_at_quick_exit((void (*)(void*))f, 0); }
+int __ftl_x_s_pthread_atfork(void (*pre)(void), void (*parent)(void), void (*child)(void)) {
+  return __ftl_x_g___register_atfork(pre, parent, child, 0);
+}
+void __ftl_x_n_trap(void) { __builtin_trap(); }  // (-nostdlib: a pure virtual function)
+void __ftl_x_n_exit(int code) {  // (-nostdlib)
+  for (;;) __builtin_syscall(__FTL_NR_exit_group, code);
+}
+unsigned long __ftl_x_s___ftl_mb_cur_max(void) { return __ftl_x_g___ctype_get_mb_cur_max(); }
+unsigned long __ftl_x_s___ftl_auxval(unsigned long type) { return __ftl_x_g_getauxval(type); }
+
+// Threads: a handle of the runtime is the system's pthread_t.
+void (*__ftl_x_thread_begin)(void);  // (set by --own=memory)
+struct __ftl_x_job { void* (*fn)(void*); void* arg; int c11; };
+static void* __ftl_x_run(void* p) {
+  struct __ftl_x_job j = *(struct __ftl_x_job*)p;
+  free(p);
+  if (__ftl_x_thread_begin) __ftl_x_thread_begin();
+  pthread_setspecific(__ftl_x_tls_key, (void*)1);
+  __ftl_tls_init();
+  return j.c11 ? (void*)(long)((int (*)(void*))j.fn)(j.arg) : j.fn(j.arg);
+}
+static int __ftl_x_spawn(unsigned long* t, const void* attr, void* (*fn)(void*), void* arg, int c11) {
+  struct __ftl_x_job* j = (struct __ftl_x_job*)malloc(sizeof *j);
+  if (!j) return 11;
+  j->fn = fn, j->arg = arg, j->c11 = c11;
+  int r = __ftl_x_g_pthread_create(t, attr, __ftl_x_run, j);
+  if (r) free(j);
+  return r;
+}
+int __ftl_x_s_pthread_create(unsigned long* t, const pthread_attr_t* a, void* (*f)(void*), void* arg) {
+  return __ftl_x_spawn(t, a, f, arg, 0);
+}
+int __ftl_x_s_thrd_create(unsigned long* t, int (*f)(void*), void* arg) {
+  int r = __ftl_x_spawn(t, 0, (void* (*)(void*))f, arg, 1);
+  return r == 0 ? 0 : r == 12 ? 3 : 2;
+}
+struct __ftl_thread* __ftl_x_s___ftl_thread_create(void* (*fn)(void*), void* arg, long stack, unsigned long* out) {
+  unsigned long t;
+  pthread_attr_t a;
+  if (stack) pthread_attr_init(&a), pthread_attr_setstacksize(&a, (unsigned long)stack);
+  int r = __ftl_x_spawn(&t, stack ? &a : 0, fn, arg, 0);
+  if (stack) pthread_attr_destroy(&a);
+  if (r) return 0;
+  if (out) *out = t;
+  return (struct __ftl_thread*)t;
+}
+void* __ftl_x_s___ftl_thread_join(struct __ftl_thread* t) {
+  void* r = 0;
+  pthread_join((unsigned long)t, &r);
+  return r;
+}
+void __ftl_x_s___ftl_thread_detach(struct __ftl_thread* t) { pthread_detach((unsigned long)t); }
+void __ftl_x_s___ftl_thread_exit(void* r) { __ftl_x_g_pthread_exit(r); }
+void __ftl_x_s_pthread_exit(void* r) {
+  __ftl_cleanup_unwind();
+  __ftl_x_g_pthread_exit(r);
+}
+// (the runtime's pthread_rwlockattr_t is smaller than the system's)
+int __ftl_x_s_pthread_rwlock_init(pthread_rwlock_t* l, const pthread_rwlockattr_t* a) {
+  int shared = 0;
+  long attr[4];
+  if (!a) return __ftl_x_g_pthread_rwlock_init(l, 0);
+  pthread_rwlockattr_getpshared(a, &shared);
+  __ftl_x_g_pthread_rwlockattr_init(attr);
+  __ftl_x_g_pthread_rwlockattr_setpshared(attr, shared);
+  return __ftl_x_g_pthread_rwlock_init(l, attr);
+}
+
+// Output of the runtime itself (std::cout) goes through the system's stdout, and keeps nothing back.
+static FILE* __ftl_x_co(void) { return __ftl_x_cout ? __ftl_x_cout : stdout; }
+int __ftl_x_s___ftl_stdout_is_tty(void) { return 1; }
+int __ftl_x_s___ftl_sync_eager(void) { return 1; }
+void __ftl_x_s___ftl_put_buf(const char* s, long n) {
+  if ((long)fwrite(s, 1, (unsigned long)n, __ftl_x_co()) < n) __ftl_std_err |= 2;
+}
+void __ftl_x_s___ftl_flush_raw(void) { fflush(__ftl_x_co()); }
+void __ftl_x_s___ftl_flush(void) { fflush(__ftl_x_co()); }
+void __ftl_x_s___ftl_flush_synced(void) { fflush(__ftl_x_co()); }
+void __ftl_x_s___ftl_before_stderr(void) {}
+long __ftl_x_s___ftl_fd_write(FILE* fp, const char* p, long n) { return (long)fwrite(p, 1, (unsigned long)n, fp); }
+int __ftl_x_s___ftl_fd_write_nl(FILE* fp, const char* s, long n) {
+  flockfile(fp);
+  int ok = (long)fwrite(s, 1, (unsigned long)n, fp) == n && fputc('\n', fp) >= 0;
+  funlockfile(fp);
+  return ok;
+}
+long __ftl_x_s___ftl_fputwn(const int* s, long n, FILE* fp) {
+  for (long i = 0; i < n; i++)
+    if (fputwc((wchar_t)s[i], fp) == (wint_t)-1) return -1;
+  return n;
+}
+// std::cin: one character at a time, so that the system's functions find the rest.
+int __ftl_x_s___ftl_getc(void) {
+  if (__ftl_ipos == __ftl_ilen) {
+    int c = -1;
+    if (!__ftl_ieof && !__ftl_isrc) c = getc(stdin);
+    if (c < 0) {
+      __ftl_ieof = 1;
+      __ftl_eof_hits++;
+      return -1;
+    }
+    __ftl_ibuf[0] = __ftl_ilen ? __ftl_ibuf[__ftl_ilen - 1] : 0;
+    __ftl_ibuf[1] = (char)c;
+    __ftl_idrop += __ftl_ilen - 1;
+    __ftl_ilen = 2;
+    __ftl_ipos = 1;
+  }
+  return (unsigned char)(__ftl_isrc ? __ftl_isrc : __ftl_ibuf)[__ftl_ipos++];
+}
+int __ftl_x_s_fgetpos(FILE* fp, void* pos) {
+  long at = ftell(fp);
+  if (at < 0) return -1;
+  *(long*)pos = at;
+  return 0;
+}
+int __ftl_x_s_fsetpos(FILE* fp, const void* pos) { return fseek(fp, *(const long*)pos, 0); }
+
+// The system's v* functions get a va_list whose registers are used up: the rest are the 8-byte slots of ftlc.
+struct __ftl_x_list { unsigned int gp, fp; void* over; void* regs; };
+#define __FTL_X_ROOM _Alignas(16) long room[258]; struct __ftl_x_list l = {48, 176, 0, 0}
+static void* __ftl_x_sysv(struct __ftl_x_list* l, const char* f, char* ap, int scan, long* room) {
+  unsigned char kinds[128] = {0};
+  void* tmp[3];
+  long n = __ftl_x_kinds(f, scan, kinds, 128), at = 0;
+  if (n < 0) __builtin_trap();
+  for (long k = 0; k < n; k++) {
+    int kind = kinds[k] ? kinds[k] : 1, big = kind == 3;
+    long* p = (long*)__ftl_x_va_next(&ap, big ? 0 : kind, 0, big ? 16 : 8, big ? 16 : 8, tmp, big ? 2 : 0);
+    if (big) at += at & 1;
+    room[at++] = p[0];
+    if (big) room[at++] = p[1];
+  }
+  l->over = room;
+  return l;
+}
+static void* __ftl_x_sysv_wide(struct __ftl_x_list* l, const wchar_t* f, char* ap, int scan, long* room) {
+  char narrow[1024];
+  long n = 0;
+  for (; f[n]; n++) {
+    if (n == 1023) __builtin_trap();
+    narrow[n] = f[n] < 128 ? (char)f[n] : '_';
+  }
+  narrow[n] = 0;
+  return __ftl_x_sysv(l, narrow, ap, scan, room);
+}
+int __ftl_x_s_vfprintf(FILE* fp, const char* f, va_list ap) { __FTL_X_ROOM; return __ftl_x_g_vfprintf(fp, f, __ftl_x_sysv(&l, f, ap, 0, room)); }
+int __ftl_x_s___ftl_vfprintf(FILE* fp, const char* f, va_list ap) { return __ftl_x_s_vfprintf(fp, f, ap); }
+int __ftl_x_s_vprintf(const char* f, va_list ap) { return __ftl_x_s_vfprintf(stdout, f, ap); }
+int __ftl_x_s_vfscanf(FILE* fp, const char* f, va_list ap) { __FTL_X_ROOM; return __ftl_x_g_vfscanf(fp, f, __ftl_x_sysv(&l, f, ap, 1, room)); }
+int __ftl_x_s_vscanf(const char* f, va_list ap) { return __ftl_x_s_vfscanf(stdin, f, ap); }
+int __ftl_x_s_vfwprintf(FILE* fp, const wchar_t* f, va_list ap) { __FTL_X_ROOM; return __ftl_x_g_vfwprintf(fp, f, __ftl_x_sysv_wide(&l, f, ap, 0, room)); }
+int __ftl_x_s_vwprintf(const wchar_t* f, va_list ap) { return __ftl_x_s_vfwprintf(stdout, f, ap); }
+int __ftl_x_s_wprintf(const wchar_t* f, ...) {
+  va_list ap;
+  va_start(ap, f);
+  return __ftl_x_s_vfwprintf(stdout, f, ap);
+}
+int __ftl_x_s_vfwscanf(FILE* fp, const wchar_t* f, va_list ap) { __FTL_X_ROOM; return __ftl_x_g_vfwscanf(fp, f, __ftl_x_sysv_wide(&l, f, ap, 1, room)); }
+int __ftl_x_s_vwscanf(const wchar_t* f, va_list ap) { return __ftl_x_s_vfwscanf(stdin, f, ap); }
+int __ftl_x_s_wscanf(const wchar_t* f, ...) {
+  va_list ap;
+  va_start(ap, f);
+  return __ftl_x_s_vfwscanf(stdin, f, ap);
+}
+void __ftl_x_s_vsyslog(int priority, const char* f, va_list ap) { __FTL_X_ROOM; __ftl_x_g_vsyslog(priority, f, __ftl_x_sysv(&l, f, ap, 0, room)); }

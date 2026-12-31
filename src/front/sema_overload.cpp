@@ -3162,6 +3162,7 @@ Expr* Parser::floatn_call(StringView name, SrcLoc loc) {
 }
 
 Expr* Parser::call_func(Func* f, Vec<Expr*> args, SrcLoc loc, bool obj_first) {
+    SYS_NOTE(if (f->c_runtime && Ftlx::dyn.system && !in_runtime() && x87_ld() && !f->cls) if (Func* l = ftlx_complex_long(f, loc)) f = l)
     if (fold_wide() && !cxx() && f->c_runtime && !rt_folding_ && !in_runtime() && !unevaluated())
         if (Expr* e = rt_fold(f, args, loc)) return e;
     if (f->attrs & FnAttr::Deprecated) warn_deprecated_call(f, loc);

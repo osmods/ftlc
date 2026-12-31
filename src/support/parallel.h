@@ -75,6 +75,15 @@ void run_on_workers(usize extra, const Function<void()>& job);
 #define DYN_FN(...)
 #define DYN_PICK(with, without) without
 #endif
+#ifdef FTLC_EXT_LIBC  // the system's C library, or none
+#define SYS_NOTE(...) __VA_ARGS__;
+#define SYS_FN(...) __VA_ARGS__
+#define SYS_PICK(with, without) with
+#else
+#define SYS_NOTE(...)
+#define SYS_FN(...)
+#define SYS_PICK(with, without) without
+#endif
 
 struct SrcLoc;
 extern thread_local jmp_buf* worker_fatal_jmp;
