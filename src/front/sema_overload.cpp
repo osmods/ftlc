@@ -614,8 +614,9 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
             : e->kind == EntryKind::Func ? static_cast<Func*>(e->p)->ns != cur_ns_
                                          : e->kind == EntryKind::Template && static_cast<TemplateDef*>(e->p)->ns != cur_ns_))
         for (const Entry& o : table_[name])
-            if (o.kind == EntryKind::Func && o.ns == cur_ns_ && &o != e && o.depth == e->depth)
-                for (Func* f = static_cast<Func*>(o.p); f; f = f->next_overload)
+            if ((o.kind == EntryKind::Func || (o.kind == EntryKind::Template && !static_cast<TemplateDef*>(o.p)->is_class && !o.rt))
+                && o.ns == cur_ns_ && &o != e && o.depth == e->depth)
+                for (Func* f = o.kind == EntryKind::Func ? static_cast<Func*>(o.p) : static_cast<TemplateDef*>(o.p)->plain; f; f = f->next_overload)
                     if (f->ns == cur_ns_ && same_redecl_signature(f) && !cv_differs(f)) return set_defaults(f, params), f;
     Func** chain = nullptr;
     bool used_chain = false;
@@ -841,7 +842,8 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
             usize n = 0;
             for (; *chain; ++n) used |= any && used_decl_funcs_.contains(*chain), chain = &(*chain)->next_overload;
             if (n >= 32 && !(n & (n - 1)) && !used && cxx()) index_overloads(head, f);
-            if (used) f->next_overload = static_cast<Func*>(e->p), const_cast<Entry*>(e)->p = f, forget_lookup(name);
+            if (used && e->kind == EntryKind::Template) f->next_overload = head, static_cast<TemplateDef*>(e->p)->plain = f, forget_lookup(name);
+            else if (used) f->next_overload = static_cast<Func*>(e->p), const_cast<Entry*>(e)->p = f, forget_lookup(name);
             else *chain = f;
         }
         if (cxx() && depth() == 0 && !in_runtime() && pos_ >= first_pass_end_)
@@ -1086,8 +1088,12 @@ bool Parser::list_fits_aggregate(Expr* a, Type* b) {
             return true;
     }
     if (a->args().size() > sd->fields.size()) return false;
-    for (usize i = 0; i < a->args().size(); ++i)
+    for (usize i = 0; i < a->args().size(); ++i) {
         if (simple_elem_mismatch(a->args()[i], sd->fields[i].ty)) return false;
+        Type* t = sd->fields[i].ty;
+        if (a->args()[i]->kind != ExprKind::InitList || !t->is_struct() || !t->sd || !t->sd->user_class || in_runtime()) continue;
+        if (has_user_ctor(t) ? !list_would_convert(t, a->args()[i]) : !t->sd->polymorphic && !list_fits_aggregate(a->args()[i], t)) return false;
+    }
     return true;
 }
 
@@ -1346,6 +1352,14 @@ bool Parser::object_cv_dropped(const Func* f, const Expr* a) const {
         || (!f->vol_method && !f->runtime && (cv & Type::cv_volatile));
 }
 
+bool Parser::list_would_convert(Type* b, Expr* a) {
+    Override probe(temp_probe_, true), probed(temp_probed_, false);
+    Override in(temp_probe_fn_, fn_);
+    usize mark = temps_.size();
+    bool ok = list_converts(b, a);
+    if (temps_.size() > mark) temps_.resize(mark);
+    return ok;
+}
 bool Parser::list_converts(Type* b, Expr* a) {
     complete_lazy(b);
     if (!b->sd->complete) return false;
@@ -1384,7 +1398,7 @@ bool Parser::list_converts(Type* b, Expr* a) {
             user_ctor = true;
             dflt |= !m->always_explicit && m->sig_required == 0;
         }
-    if (!user_ctor) return list_fits_aggregate(a, b);
+    if (!user_ctor && (a->args().empty() || !b->sd->inherit_ctors || !has_user_ctor(b))) return list_fits_aggregate(a, b);
     if (a->args().empty()) return dflt || il_ctor;
     InitKind k = b->sd->user_class || lib_tmpl(b, "pair") ? InitKind::List : InitKind::CopyList;
     bool sv = exchange(ics_list_probe_, true);
@@ -1447,6 +1461,11 @@ ConvSeq Parser::conv_seq(Func* f, Type* p, Expr* a, bool is_this, bool std_only,
     if (f && f->runtime && uat->is_class() && uat->sd->user_class && is_str_view(unref(p)) && !string_like_base(uat)
         && (f->inst_of ? f->inst_of->name : f->name) == interner().intern("operator<<"))
         return bad;
+    if (f && f->runtime && !std_only && uat->is_class() && uat->sd->user_class && is_str_view(unref(p)) && string_like_base(uat)
+        && compares_strings(f)) {
+        s.rank = ConvSeq::Conversion;  // std::string's own comparison, a template there: deduced for a class derived from it, no conversion by the user
+        return s;
+    }
     bool verifying = exchange(verifying_unrelated_, false);
     if (!verifying && unrelated_classes(p, a, std_only)) {
         if (verify_memos()) [[unlikely]] {
@@ -1933,8 +1952,13 @@ class_ref:
             Vec<Type*> from;
             if (b->sd->inherit_ctors && b->sd->inherit_ctors->sd != b->sd) from.push_back(b->sd->inherit_ctors);
             from.insert(from.end(), b->sd->inherit_more.begin(), b->sd->inherit_more.end());
+            for (usize i = 0; i < from.size(); ++i) {
+                complete_lazy(from[i]);
+                auto add = [&](Type* n) { if (n && n->is_struct() && n->sd != from[i]->sd && !std::ranges::contains(from, n)) from.push_back(n); };
+                add(from[i]->sd->inherit_ctors);
+                for (Type* n : from[i]->sd->inherit_more) add(n);
+            }
             for (Type* ib : from) {
-                complete_lazy(ib);
                 for (usize k = 0; k < methods_named(ib->sd, ib->sd->name).size(); ++k) {
                     Func* c = methods_named(ib->sd, ib->sd->name)[k];
                     usize first = (c->ty->base->kind == TypeKind::Void ? 0 : sret_count(c)) + 1;
@@ -2493,14 +2517,15 @@ bool Parser::narrow_by_class(const Vec<Func*>& cands, const Vec<Expr*>& args, Ve
         if (!a) return true;
         if (!c) c = closed_param(f, i);
         if (c == any || (ctor_defaults_changed_ && c->is_struct() && (!c->sd->method_index || c->sd->method_index->ctor_defaults_changed))) return true;
+        if (!i && f->is_static && f->cls && a->is_struct() && (a->sd == f->cls->sd || is_base_of(f->cls, a, nullptr)))
+            return true;
         if (c->is_enum) return Types::unqual(a) == c;
         if (c->is_ptr())
             return a->is_arith()
                 || (a->is_ptr() && (!to_class(a) || a->base->sd->lazy || !a->base->sd->complete || a->base->sd == c->base->sd
                                     || is_base_of(c->base, a->base, nullptr)));
         if (!a->is_struct()) return !c->sd->user_class;
-        return c->sd == a->sd || (!a->sd->bases.empty() && is_base_of(c, a, nullptr))
-            || (!i && f->is_static && f->cls && (a->sd == f->cls->sd || is_base_of(f->cls, a, nullptr)));
+        return c->sd == a->sd || (!a->sd->bases.empty() && is_base_of(c, a, nullptr));
     };
     for (Func* f : cands)
         if (takes(f, 0) && takes(f, 1)) out.push_back(f);
@@ -4099,7 +4124,19 @@ Expr* Parser::call_overload_set_impl(const Entry* e0, Vec<Expr*>& args, Vec<TArg
         name = first->name;
         if (!ns_used_lib_at_.empty() && !e->rt && e->ns && ns_used_lib_at_.contains(u64(e->ns) << 32 | name))
             add_used_lib_cands(name, args, explicit_args, cands);
-        u32 at = two_phase_at(e, args, explicit_args ? nullptr : first->plain, first, cands.size(), callee.line ? callee : loc);
+        Vec<TemplateDef*> heads;
+        if (!e->rt && first->name < table_.size())
+            for (const Entry& o : table_[first->name])
+                if (o.kind == EntryKind::Template && !o.rt && o.ns == e->ns && o.depth == e->depth
+                    && !static_cast<TemplateDef*>(o.p)->is_class && !contains(heads, o.p))
+                    heads.push_back(static_cast<TemplateDef*>(o.p));
+        usize visible = cands.size();
+        if (pos_ < first_pass_end_)
+            for (TemplateDef* head : heads)  // (the namespace's other entries of the name)
+                for (TemplateDef* td = head == first ? nullptr : head; td; td = td->next)
+                    visible += !late_overload(td->seq, td->ns, seq_at(pos_), args);
+        u32 at = two_phase_at(e, args, explicit_args ? nullptr : first->plain, first, visible, callee.line ? callee : loc);
+        if (at == UINT32_MAX && visible > cands.size()) at = seq_at(pos_);
         if (!explicit_args) {
             for (Func* f = first->plain; f; f = f->next_overload)
                 if (!late_overload(f->seq, f->ns, at, args)) cands.push_back(f);
@@ -4108,12 +4145,6 @@ Expr* Parser::call_overload_set_impl(const Entry* e0, Vec<Expr*>& args, Vec<TArg
                     if (o.kind == EntryKind::Func && o.ns == e->ns && o.depth == e->depth)
                         append_chain(cands, static_cast<Func*>(o.p), [](const Func*) { return true; });
         }
-        Vec<TemplateDef*> heads;
-        if (!e->rt && first->name < table_.size())
-            for (const Entry& o : table_[first->name])
-                if (o.kind == EntryKind::Template && !o.rt && o.ns == e->ns && o.depth == e->depth
-                    && !static_cast<TemplateDef*>(o.p)->is_class && !contains(heads, o.p))
-                    heads.push_back(static_cast<TemplateDef*>(o.p));
         if (!contains(heads, first)) heads.insert(heads.begin(), first);
         Vec<TemplateDef*> seen;
         for (usize h = 0; h < heads.size(); ++h) {
@@ -4598,7 +4629,10 @@ Vec<Entry> Parser::directive_mates(u32 sym, const Entry* e) {
     for (usize i = 0; i < nom.size(); ++i)
         for (usize j = 0; j < nss_[nom[i]].usings.size(); ++j)
             if (u32 u = nss_[nom[i]].usings[j]; !contains(nom, u)) nom.push_back(u);
-    auto nominated = [&](u32 n) { return contains(nom, n) || contains(nom, ns_effective(n)); };
+    auto nominated = [&](u32 n) {
+        while (!contains(nom, n) && n && nss_[n].inl) n = nss_[n].parent;  // (named by an inline namespace around it: std::literals)
+        return contains(nom, n) || contains(nom, ns_effective(n));
+    };
     bool via = nominated(e->ns);
     u32 at = via ? ns_effective(e->ns) : 0;
     while (at && !encloses(at, cur_ns_)) at = ns_effective(nss_[at].parent);
@@ -4775,7 +4809,16 @@ Expr* Parser::user_operator_found(u32 sym, Vec<Expr*> operands, SrcLoc loc, bool
         drop_hidden(0);
         keep_operand_matches(cands, 0, operands, viable);
     }
+    // std::string's comparisons are templates: with a class that only converts to a string view beside one derived
+    // from std::string nothing is deduced, so they are no candidates
+    auto drop_undeduced = [&](Vec<Func*>& v) {
+        if (operands.size() != 2) return;
+        auto user = [](Expr* o) { return unref(o->ty)->is_class() && unref(o->ty)->sd && unref(o->ty)->sd->user_class; };
+        if (user(operands[0]) && user(operands[1]) && string_like_base(unref(operands[0]->ty)) != string_like_base(unref(operands[1]->ty)))
+            erase_if(v, [&](Func* f) { return f->runtime && compares_strings(f); });
+    };
     auto string_exact = [&](Vec<Func*>& v) {
+        drop_undeduced(v);
         static constexpr StringView ops[] = {"operator+", "operator==", "operator!=", "operator<", "operator>",
                                              "operator<=", "operator>="};
         StringView name = interner().name(sym);

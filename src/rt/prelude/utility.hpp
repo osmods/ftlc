@@ -9,6 +9,8 @@ struct output_iterator_tag {};
 struct forward_iterator_tag : input_iterator_tag {};
 struct bidirectional_iterator_tag : forward_iterator_tag {};
 struct random_access_iterator_tag : bidirectional_iterator_tag {};
+template <class It, class Tag> concept __ftl_not_below = !requires { typename It::iterator_category; } || requires { requires is_base_of_v<Tag, typename It::iterator_category>; };
+template <class It, class S = It> concept __ftl_minus = __ftl_not_below<It, random_access_iterator_tag> && requires(It& f, S& l) { l - f; };
 struct contiguous_iterator_tag : random_access_iterator_tag {};
 template <class T, unsigned long B, bool C> struct __ftl_deque_iter;
 template <class It> constexpr bool __ftl_seg_v = false;

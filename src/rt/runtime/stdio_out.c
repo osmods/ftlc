@@ -321,6 +321,17 @@ __attribute__((noinline)) void __ftl_out_end(void) {
     __ftl_mutex_unlock(&__ftl_out_mu);
   }
 }
+// A program may assign stdout: what printf and the like write goes there, other output stays on the stream it was for.
+// (No locals in these branches: they would take room in the frame of programs that assign nothing.)
+extern FILE* stdout;
+int fputc(int c, FILE* fp);
+long __ftl_fd_write(FILE* fp, const char* p, long n);
+#define __FTL_AWAY(std, own) if (__builtin_ftl_assigned(std) && std != (FILE*)own)
+void __ftl_put_away(const char* s, long n) { __ftl_oflushed += __ftl_fd_write(stdout, s, n); }
+void __ftl_put_own(const char* s, long n) {
+  __FTL_OSB(0);
+  __ftl_put_shared(s, n);
+}
 void __ftl_put_char(int c) {
   if (__builtin_ftl_written(__ftl_cap) && __ftl_cap) {
     if (__ftl_cap == __ftl_sink_cap) {
@@ -329,6 +340,10 @@ void __ftl_put_char(int c) {
     } else {
       __ftl_str_push(__ftl_cap, c);
     }
+    return;
+  }
+  __FTL_AWAY(stdout, 2) {
+    if (fputc(c, stdout) >= 0) __ftl_oflushed++;
     return;
   }
   __FTL_OSB(0);
@@ -345,6 +360,10 @@ __attribute__((noinline)) void __ftl_put_str(const char* s, long n) {
   if (__builtin_ftl_written(__ftl_cap) && __ftl_cap) {
     if (__ftl_cap == __ftl_sink_cap) __ftl_sink_put(s, n);
     else __ftl_str_append_raw(__ftl_cap, s, n);
+    return;
+  }
+  __FTL_AWAY(stdout, 2) {
+    __ftl_put_away(s, n);
     return;
   }
   __FTL_OSB(0);
@@ -417,6 +436,10 @@ static void __ftl_put_dec(unsigned long u, int neg) {
   char b[48];
   int i = __ftl_fmt_u64(b, u);
   if (neg) b[--i] = '-';
+  __FTL_AWAY(stdout, 2) {
+    __ftl_put_str(b + i, 24 - i);
+    return;
+  }
   if (!__ftl_cap) __FTL_OSB(0);
   if (!__ftl_cap && !__ftl_threaded && !__ftl_obuf_mode && __ftl_olen <= __FTL_OBUF_SIZE - 24) {
     memcpy(__ftl_obuf + __ftl_olen, b + i, 24);

@@ -626,7 +626,13 @@ const Entry* Parser::lookup_in_ns(u32 ns, u32 sym, bool via_using, NsSeen* seen)
     need_decl(sym);
     if (sym >= table_.size()) return nullptr;
     const auto& st = table_[sym];
-    const Entry *unnamed = nullptr, *unread = nullptr;
+    const Entry *unnamed = nullptr, *unread = nullptr, *friends = nullptr;
+    auto hidden = [](const Entry& x) {  // (only friends defined in classes: not a name of the namespace)
+        if (x.kind != EntryKind::Func || x.rt) return false;
+        const Func* f = static_cast<const Func*>(x.p);
+        while (f && f->hidden_in && f->hidden_in->is_class()) f = f->next_overload;
+        return !f;
+    };
     for (usize i = st.size(); i-- > 0;) {
         if (st[i].depth != 0 || type_lookup_hides(st[i])) continue;
         if (view_filter_ && st[i].kind == EntryKind::Type && !st[i].rt && view_hides(st[i].p)) [[unlikely]]
@@ -646,9 +652,15 @@ const Entry* Parser::lookup_in_ns(u32 ns, u32 sym, bool via_using, NsSeen* seen)
             unread = &st[i];
             continue;
         }
+        if (i && hidden(st[i])) {
+            if (!friends) friends = &st[i];
+            continue;
+        }
+        if (friends && (st[i].kind == EntryKind::Func || st[i].kind == EntryKind::Template)) return friends;
         if (!via_unnamed) return &st[i];
         if (!unnamed) unnamed = &st[i];
     }
+    if (friends && !unnamed) return friends;
     if (unnamed) return unnamed;
     if (unread) return unread;
     if (via_using && !nss_[ns].usings.empty()) {
@@ -1013,8 +1025,10 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
         return;
     }
     bool no_conflict = cxx() && (kind == EntryKind::Var || kind == EntryKind::EnumConst) && !stack.empty()
-        && stack.back().kind == EntryKind::Type && class_body_depth_ == 0 && (!stack.back().rt || in_runtime())
-        && class_head_name(static_cast<Type*>(stack.back().p), sym);
+        && stack.back().kind == EntryKind::Type
+        && (class_body_depth_ == 0
+            || (kind == EntryKind::EnumConst && stack.back().member && static_cast<Type*>(stack.back().p)->is_enum))
+        && (!stack.back().rt || in_runtime()) && class_head_name(static_cast<Type*>(stack.back().p), sym);
     no_conflict |= !cxx()
         && (kind == EntryKind::Var || kind == EntryKind::EnumConst
             || (kind == EntryKind::Type && value == 0 && !stack.empty() && stack.back().value == 1
@@ -1059,8 +1073,10 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
             class_body_depth_ > 0 && kind == EntryKind::EnumConst && stack.back().kind == EntryKind::EnumConst
             && stack.back().member
         )
-        && !(base_scope_ && kind == EntryKind::EnumConst
-             && (stack.back().kind == EntryKind::Type || stack.back().kind == EntryKind::Template))
+        && !(kind == EntryKind::EnumConst
+             && (stack.back().kind == EntryKind::Type || stack.back().kind == EntryKind::Template)
+             && (base_scope_ || (enums_of_ && !enums_of_->nested_named(sym)
+                                 && !contains(enums_of_->nested_templates, sym, &PlainPair<u32, TemplateDef*>::first))))
         && !(class_body_depth_ > 0 && kind == EntryKind::Type && stack.back().kind == EntryKind::EnumConst)
         && !(class_body_depth_ == 0 && stack.back().member)
         && !(view_filter_ && stack.back().kind == EntryKind::EnumConst && view_hides(stack.back().p, true)

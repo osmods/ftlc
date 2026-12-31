@@ -807,7 +807,7 @@ struct __ftl_assoc {
   template <class It, class S, class... B> void __put_range(It f, S l, B... counted) {
     using R = remove_cvref_t<decltype(*f)>;
     using X = conditional_t<__set, K, pair<K, V>>;
-    if constexpr (sizeof...(B) && requires { l - f; })
+    if constexpr (sizeof...(B) && __ftl_minus<It, S>)
       if ((counted && ...) && l - f > 0) t.reserve(__ftl_range_room(t.n, (unsigned long)(l - f), __multi));
     for (; f != l; ++f) {
       if constexpr (is_lvalue_reference_v<decltype(*f)> && (is_same_v<R, X> || (!__set && is_same_v<R, pair<const K, V>>))) {

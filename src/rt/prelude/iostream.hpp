@@ -2002,24 +2002,30 @@ void __ftl_before_stderr();
 int __ftl_stdout_is_tty();
 int __ftl_sync_eager();
 extern void (*__ftl_osb_hook)(int);
+void __ftl_put_own(const char* s, long n);
+extern FILE* stdout;
+#define __FTL_PUT_OWN(s, n) if (__builtin_ftl_assigned(stdout)) __ftl_put_own(s, n); else __ftl_put_str(s, n)
 struct __ftl_stdoutbuf : streambuf {
   char __b[4096];
   explicit __ftl_stdoutbuf(int);
   void __drain() {
     long n = __p - __pb;
-    if (n) __p = __pb, __ftl_put_str(__pb, n);
+    if (n) {
+      __p = __pb;
+      __FTL_PUT_OWN(__pb, n);
+    }
   }
   int overflow(int c) override {
     __drain();
     if (c != -1) {
       if (__p < __ep) *__p++ = (char)c;
-      else { char b = (char)c; __ftl_put_str(&b, 1); }
+      else { char b = (char)c; __FTL_PUT_OWN(&b, 1); }
     }
     return c == -1 ? 0 : c;
   }
   long xsputn(const char* s, long n) override {
     __drain();
-    __ftl_put_str(s, n);
+    __FTL_PUT_OWN(s, n);
     return n;
   }
   int sync() override {

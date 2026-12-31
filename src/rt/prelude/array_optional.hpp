@@ -386,7 +386,7 @@ template <class V, class It, bool R20 = false> requires requires(It i) { *i; ++i
   }
   if constexpr (is_same_v<V, vector<typename V::value_type>> && (R20 ? __ftl_fwd20<It>() : __ftl_fwd17<It>())) {
     unsigned long n = 0;
-    if constexpr (requires { l - f; }) n = (unsigned long)(l - f);
+    if constexpr (__ftl_minus<It>) n = (unsigned long)(l - f);
     else for (It i = f; i != l; ++i) ++n;
     if (!n) return;
     if constexpr (is_move_constructible_v<typename V::value_type>) v.reserve(n);
@@ -424,7 +424,7 @@ template <class T, class It, bool R20 = false, bool Copy = false> void __ftl_vec
   constexpr bool bytes = __ftl_direct_v<It> && is_trivially_copyable_v<T> && is_same_v<remove_cv_t<__ftl_elem_t<It>>, T>;
   if constexpr (R20 ? __ftl_fwd20<It>() : __ftl_fwd17<It>()) {
     unsigned long n = 0;
-    if constexpr (requires { l - f; }) n = (unsigned long)(l - f);
+    if constexpr (__ftl_minus<It>) n = (unsigned long)(l - f);
     else for (It i = f; i != l; ++i) ++n;
     if (n > v.capacity()) {
       vector<T> t;

@@ -866,6 +866,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     ConvSeq conv_seq(Func* f, Type* p, Expr* a, bool is_this, bool std_only = false, bool strict = true);
     ConvSeq conv_seq_full(Func* f, Type* p, Expr* a, bool is_this, bool std_only, bool strict);
     bool list_converts(Type* b, Expr* a);
+    bool list_would_convert(Type* b, Expr* a);  // the same, and leaves no temporaries in the function
     ConvSeq implicit_seq(Expr* a, Type* p) { return conv_seq(nullptr, p, a, false); }
     bool converts(Expr* a, Type* p) { return implicit_seq(a, p).viable(); }
     static int seq_rank(const ConvSeq& s) {
@@ -1886,12 +1887,20 @@ class Parser : TokenCursor, ParseState, SoftState {
         StructDef* owner;
         SrcLoc loc;
         const TemplateDef* def = nullptr;
+        bool late = false;
     };
     Vec<DeferredStaticInit> deferred_static_inits_;
     Vec<StructDef*> basing_;
     StructDef* defining_argument(const StructDef* sd) const;
     void flush_static_inits(StructDef* owner);
     bool run_static_inits();
+    // C++ evaluates a static constexpr member of a class template's instance when it's used, not with the class
+    // (DenseMapInfo<Node*>'s alignof(Node) in a class that only points to Node). Where a template argument is an
+    // incomplete class the initializer is tried, and kept for the first use after it can be evaluated.
+    bool late_try_ = false, late_missed_ = false;
+    static bool incomplete_arg(const StructDef* sd, int depth = 0);
+    bool late_ready(usize pos);
+    void late_static(Var* g);
     bool use_crtp_members();
     Vec<StructDef*> defining_;
     Vec<StructDef*> instantiating_;
@@ -3363,6 +3372,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     mutable usize read_line_unit_ = SIZE_MAX;
     mutable bool view_late_ = false;
     bool read_reached(u32 read, bool exact) const;
+    usize line_place(u32 line) const;
     Vec<bool> ns_dup_syms_;
     bool ns_view_hides(u64 id) const;
     bool anon_ns_unseen(u32 id) const;
@@ -4185,6 +4195,18 @@ class Parser : TokenCursor, ParseState, SoftState {
     mutable usize seq_hit_ = 0;
     usize first_pass_end_ = 0;
     u32 seq_at(usize pos) const {
+        u32 seq = seq_of_text(pos);
+        return tu_main_lines_ && pos < tu_start_ && pos >= user_start_ && seq != UINT32_MAX ? max(seq, seq_included(pos)) : seq;
+    }
+    [[gnu::noinline]] u32 seq_included(usize pos) const;
+    struct UnitFile {
+        u32 after = 0;
+        Vec<Pair<u32, u32>> decls;
+    };
+    mutable UnorderedMap<String, UnitFile> unit_files_;
+    mutable UnorderedMap<u32, u32> read_line_;
+    mutable usize unit_files_of_ = SIZE_MAX, unit_files_to_ = 0, reads_listed_ = 0;
+    u32 seq_of_text(usize pos) const {
         if (seq_hit_ && seq_hit_ <= decl_ranges_.size())
             if (const DeclRange& r = decl_ranges_[seq_hit_ - 1]; pos >= r.start && pos < r.end) return r.seq;
         return seq_at_search(pos);
@@ -4473,7 +4495,8 @@ class Parser : TokenCursor, ParseState, SoftState {
         Var* v;
     };
     Vec<WrGated> wr_gated_;
-    bool wr_open(const Var* v) const { return unit_langs_ || v->written || v->addr_taken || v->has_init; }
+    UnorderedSet<const Var*> wr_own_init_;
+    bool wr_open(const Var* v) const { return unit_langs_ || v->written || v->addr_taken || (v->has_init && !wr_own_init_.contains(v)); }
     void empty_if(Stmt* s);
     void finish_gates();
     Expr* sf_const(Type* t, SfBits b, SrcLoc loc);
@@ -4790,6 +4813,12 @@ class Parser : TokenCursor, ParseState, SoftState {
     Expr* view_template_arg(Expr* e);
     Expr* direct_string_arg(Type* ty, Expr* e) { return ty->is_string() && e->ty->is_class() ? view_template_arg(e) : e; }
     bool string_like_base(Type* t);
+    bool compares_strings(const Func* f) {
+        static const u32 ops[] = {interner().intern("operator=="), interner().intern("operator!="), interner().intern("operator<"),
+                                  interner().intern("operator>"), interner().intern("operator<="), interner().intern("operator>="),
+                                  interner().intern("operator<=>")};
+        return std::ranges::contains(ops, f->inst_of ? f->inst_of->name : f->name);
+    }
     Expr* string_conversion(Expr* e, bool copy_init, SrcLoc loc, bool member = false);
     Expr* string_arg(Expr* e, bool copy_init, SrcLoc loc);
     Expr* once_lvalue(Expr* l, Expr** pre);
@@ -5517,6 +5546,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool owning_value_member(const Entry* e, usize k) const;
     bool class_member_named(Type* cls, u32 sym) const;
     bool member_hides_outer_name(const Entry* e, u32 sym) const;
+    int member_before_type(const Type* c, u32 sym, const Entry* e) const;
     usize concept_args_end(usize k) const;
     bool member_hides_base_type(const Entry* e, u32 sym) const;
     bool only_in_dependent_base(Type* cls, u32 sym) const;
@@ -5686,6 +5716,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     [[gnu::noinline]] Type* array_suffix_slow(Type* base);
     void skip_method_body();
     void skip_declaration();
+    usize enum_name_index(usize k);
     Type* enum_spec(StructDef* owner = nullptr);
     struct EnumOutOfClass {
         Type* t = nullptr;
@@ -5717,6 +5748,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     NameSlots no_slots_;
     const i64* enumerator_value(const EnumDef& d, u32 name);
     const Type* enum_open_ = nullptr;
+    usize enum_name_at_ = 0;
+    StructDef* enums_of_ = nullptr;
     Type* enum_fixed_ = nullptr;
     UnorderedSet<Func*> gnu_inline_only_;
     UnorderedMap<u32, Type*> anon_enum_defs_;

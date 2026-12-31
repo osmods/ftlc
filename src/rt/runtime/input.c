@@ -204,14 +204,33 @@ lex:
 
 __thread int __ftl_scan_n;
 __thread int __ftl_scan_stop;
+extern FILE* stdin;
+struct __ftl_stream* __ftl_rf(FILE* fp);
+struct __ftl_fsave { char* src; struct __ftl_stream* file; long pos, len, hits; int eof; struct __ftl_flock* lock; };
+void __ftl_fpush(FILE* fp, struct __ftl_stream* r, struct __ftl_fsave* s);
+void __ftl_fpop(struct __ftl_stream* r, struct __ftl_fsave* s);
+static __thread struct __ftl_stream* __ftl_scan_to;
+static __thread struct __ftl_fsave __ftl_scan_save;
 long __ftl_scan_begin(void) {
   struct __ftl_flock* l = 0;
   __ftl_scan_n = 0;
   __ftl_scan_stop = 0;
+  __FTL_AWAY(stdin, 1) {
+    __ftl_scan_to = __ftl_rf(stdin);
+    if (__ftl_scan_to) {
+      __ftl_fpush(stdin, __ftl_scan_to, &__ftl_scan_save);
+      return 0;
+    }
+  }
   __FTL_SIN_IN(l);
   return (long)l;
 }
 int __ftl_scan_end(long l) {
+  if (__builtin_ftl_assigned(stdin) && __ftl_scan_to) {
+    __ftl_fpop(__ftl_scan_to, &__ftl_scan_save);
+    __ftl_scan_to = 0;
+    return __ftl_scan_n;
+  }
   __FTL_SIN_OUT((struct __ftl_flock*)l);
   return __ftl_scan_n;
 }
@@ -284,7 +303,6 @@ void __ftl_scan_lit(int ch) {
   else __ftl_scan_stop = 1;
 }
 
-struct __ftl_fsave { char* src; struct __ftl_stream* file; long pos, len, hits; int eof; struct __ftl_flock* lock; };
 struct __ftl_flock { int owner, depth, waiters; };
 extern struct __ftl_flock __ftl_flocks[__FTL_STREAMS + 1];
 extern __thread int __ftl_tid;
@@ -1011,7 +1029,9 @@ int sscanf(const char* s, const char* f, ...) {
   va_start(ap, f);
   return vsscanf(s, f, ap);
 }
+int vfscanf(FILE* fp, const char* f, va_list ap);
 int vscanf(const char* f, va_list ap) {
+  __FTL_AWAY(stdin, 1) return vfscanf(stdin, f, ap);
   __FTL_SIN_RETURN(int, __ftl_vscan(f, ap))
 }
 int __ftl_scanf(const char* f, ...) {
@@ -1019,8 +1039,12 @@ int __ftl_scanf(const char* f, ...) {
   va_start(ap, f);
   return vscanf(f, ap);
 }
+static int __ftl_vscan_own(const char* f, va_list ap) {
+  __FTL_SIN_RETURN(int, __ftl_vscan(f, ap))
+}
 int vfscanf(FILE* fp, const char* f, va_list ap) {
   struct __ftl_stream* r = __ftl_rf(fp);
+  if (__builtin_ftl_assigned(stdin) && !r) return __ftl_vscan_own(f, ap);
   if (!r) return vscanf(f, ap);
   struct __ftl_fsave s;
   __ftl_fpush(fp, r, &s);
@@ -1034,6 +1058,7 @@ int fscanf(FILE* fp, const char* f, ...) {
   return vfscanf(fp, f, ap);
 }
 int getchar(void) {
+  __FTL_AWAY(stdin, 1) return fgetc(stdin);
   if (__FTL_THREADS_ON) return getc_unlocked((FILE*)1);
   return __ftl_getc();
 }
@@ -1046,6 +1071,7 @@ void __ftl_out_begin(void);
 void __ftl_out_end(void);
 int puts(const char* s) {
   unsigned long n = strlen(s);
+  __FTL_AWAY(stdout, 2) return !__ftl_fd_write_nl(stdout, s, (long)n) ? -1 : n < 0x7fffffffUL ? (int)n + 1 : 0x7fffffff;
   if (__builtin_ftl_threads_used() && __ftl_threaded) {
     if (__builtin_ftl_written(__ftl_cap) && __ftl_cap) {
       __ftl_put_str(s, (long)n);

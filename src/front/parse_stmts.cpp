@@ -3085,7 +3085,9 @@ bool Parser::starts_decl() {
             return false;
         if (cxx() && cur_class_ && k == 0) {
             u32 off;
-            if (find_field(cur_class_, peek(k).sym, &off) && !block_type_in_method(lookup(peek(k).sym))) return false;
+            if (peek(k + 1).kind != Tok::ColonColon && find_field(cur_class_, peek(k).sym, &off)
+                && !block_type_in_method(lookup(peek(k).sym)) && member_before_type(cur_class_, peek(k).sym, lookup(peek(k).sym)) != 0)
+                return false;
         }
         ++k;
         if (peek(k).kind == Tok::Lt) {
@@ -3493,9 +3495,12 @@ Stmt* Parser::finish_return(Expr* e, const ReturnSyntax& syntax) {
         check_owning_init(rt, e, OwnInit::Copy);
         conv_ctx_ = {};
     }
+    if (e && cxx() && is_cplx(Types::unqual(rt)) && !same_type(Types::unqual(e->ty), Types::unqual(rt)) && (is_cplx(Types::unqual(e->ty)) || e->ty->is_arith() || is_sf(e->ty)))
+        e = to_cplx(e, Types::unqual(rt));
     if (e && e->kind != ExprKind::InitList && (is_sf(rt) || is_sf(e->ty)) && !same_sf(rt, e->ty)) {
         if (is_number(is_sf(rt) ? e->ty : rt)) e = cast_full(e, rt);
     }
+    if (e && e->kind != ExprKind::InitList && rt && is_i128(rt) && e->ty && is_i128(e->ty) && i128_unsigned(rt) != i128_unsigned(e->ty)) e = cast(e, Types::unqual(rt));
     if (e && cxx() && e->kind != ExprKind::InitList && is_i128(rt) != is_i128(e->ty)) {
         Type* o = is_i128(rt) ? e->ty : rt;
         if (o->is_arith() || o->kind == TypeKind::Bool || o->is_enum) e = cast_full(e, rt);
@@ -3826,7 +3831,7 @@ Stmt* Parser::statement_inner() {
             }
             bool ld_gate = ld_used_seen_ && fn_ && fn_->c_runtime;
             bool thr_gate = thr_used_seen_ && fn_ && fn_->c_runtime;
-            Var* wr_gate = fn_ && fn_->c_runtime ? wr_seen_ : nullptr;
+            Var* wr_gate = fn_ && (fn_->c_runtime || in_runtime()) ? wr_seen_ : nullptr;
             bool hard_gate = hard_off_seen_ && fn_ && fn_->c_runtime;
             ld_used_seen_ = thr_used_seen_ = hard_off_seen_ = false;
             wr_seen_ = nullptr;

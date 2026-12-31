@@ -106,8 +106,10 @@ Expr* Parser::var_node(Var* v, Type* ty, SrcLoc loc) {
 }
 
 Expr* Parser::var_ref(Var* v, SrcLoc loc) {
-    if (v->header_static) [[unlikely]]
-        v = header_static_use(v, loc);
+    if (v->header_static) [[unlikely]] {
+        if (v->header_static == Var::late) late_static(v);
+        else v = header_static_use(v, loc);
+    }
     v->referenced |= !unevaluated() && !in_requires_;
     if (v->unused_cand) v->dflt_pos = u32(pos_ - 1);
     if (v->ty->kind == TypeKind::Ref) return ref_var_use(v, loc);
@@ -1713,9 +1715,17 @@ Expr* Parser::binary_class_operands(ExprKind op, Expr*& l, Expr*& r, SrcLoc loc)
             if (is_i128(l->ty)) l = cast(l, long_type);
             if (is_i128(r->ty)) r = cast(r, long_type);
         } else {
-            if (Type* o = (is_i128(l->ty) ? r : l)->ty; cxx() && (o->is_class() || o->is_enum) && !is_i128(o))
+            Type* o = (is_i128(l->ty) ? r : l)->ty;
+            bool rewritten = false;
+            if (cxx() && (o->is_class() || o->is_enum) && !is_i128(o)) {
                 if (Expr* u = user_operator(op_name(op), {l, r}, loc)) return u;
-            return i128_binary(op, l, r, loc);
+                if (o->is_class() && op >= ExprKind::Eq && op <= ExprKind::Ge)
+                    rewritten = softly([&] {
+                        StringView n = op == ExprKind::Eq || op == ExprKind::Ne ? "operator==" : "operator<=>";
+                        return user_operator(n, {l, r}, loc) || user_operator(n, {r, l}, loc);
+                    });
+            }
+            if (!rewritten) return i128_binary(op, l, r, loc);
         }
     }
     if (is_cplx(l->ty) || is_cplx(r->ty)) return cplx_binary(op, l, r, loc);

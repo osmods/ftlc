@@ -788,7 +788,7 @@ Expr* Parser::generic_lambda(LambdaCtx* L, Vec<Pair<u32, Var*>>& init_vars, SrcL
                 continue;
             }
             StringView n = interner().name(v->name);
-            if (n.starts_with("__") && v != this_var_) continue;
+            if (n.starts_with("__") && in_runtime() && v != this_var_) continue;
             const Entry* e = lookup(v == this_var_ ? S_this : v->name);
             if (!e || e->kind != EntryKind::Var || e->p != v) continue;
             if (captured(v) || constexpr_image_of_.contains(v)) continue;
@@ -801,7 +801,7 @@ Expr* Parser::generic_lambda(LambdaCtx* L, Vec<Pair<u32, Var*>>& init_vars, SrcL
                 const Entry* e = lookup(sym);
                 if (!e || e->depth != d || e->kind != EntryKind::Var) continue;
                 Var* v = static_cast<Var*>(e->p);
-                if (v->global || interner().name(sym).starts_with("__")) continue;
+                if (v->global || (in_runtime() && interner().name(sym).starts_with("__"))) continue;
                 if (!v->bf() && !owns_var(fn_, v) && !mentioned(sym)) see_unevaluated(v);
                 if (v->bf() ? !v->bf()->bit_width || v->bf_obj()->global : !in_lambda || owns_var(fn_, v)) continue;
                 const bool self = v->name == S_this || sym == S_this;

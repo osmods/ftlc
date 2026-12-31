@@ -815,6 +815,10 @@ Expr* Parser::finish_cond(Expr* c, Expr* a, Expr* b, const CondSyntax& syntax) {
             instantiate_conversion(x->ty, to);
             Func* m = operand_conversion(x, [&](Type* r) { return same_type(Types::unqual(unref(r)), Types::unqual(to)); });
             bool exact = m;
+            if (!m && to_ptr && !arm_converts_to_class(y, cls)) m = operand_conversion(x, [&](Type* r) {
+                    r = Types::unqual(unref(r));
+                    return to->nullp ? r->is_ptr() : composite_ptr(r, Types::unqual(to)) != nullptr;
+                });
             if (!m && !to_ptr && !(Types::unqual(to)->is_enum && arm_converts_to_class(y, cls)))
                 m = operand_conversion(x, [&](Type* r) { return unref(r)->is_arith() || is_sf(unref(r)); });
             if (!m) return false;
@@ -1730,9 +1734,10 @@ Expr* Parser::unary_full() {
                     pos_ = save;
                     break;
                 }
+                const bool failed = sfinae_fail_, sure = sure_fail_;
                 t = type_name();
                 if (cxx() && (!is(Tok::RParen) || t->kind == TypeKind::Func)) {
-                    pos_ = save;
+                    pos_ = save, sfinae_fail_ = failed, sure_fail_ = sure;  // (no cast: what failed in reading it as one, as a pack not yet taken apart, says nothing)
                     break;
                 }
                 expect(Tok::RParen);
@@ -3554,6 +3559,9 @@ Expr* Parser::primary_member_paths(const Token& id, const Entry* e, bool qualifi
             || (this_var_ && any_of(cur_class_->sd->fields, [&](const Field& f) {
                    return f.name == id.sym;
                })));
+    if (!fn_hides_type && e && !e->rt && e->kind == EntryKind::Type && peek(1).kind != Tok::ColonColon && cur_class_ && this_var_
+        && cur_class_->is_struct() && !cur_class_->sd->bases.empty() && !block_type_in_method(e))
+        if (u32 o; find_field(cur_class_, id.sym, &o)) fn_hides_type = member_before_type(cur_class_, id.sym, e) == 1;
     if (cur_class_ && !qualified
         && (outer_name || member_hides_base_type(e, id.sym) || fn_hides_type || enum_hidden(e, id.sym))
         && !lib_using(id.sym) && !dep_base_only) {
@@ -3622,6 +3630,7 @@ Expr* Parser::primary_member_paths(const Token& id, const Entry* e, bool qualifi
                 auto no_object = [](Func* m) { return m->is_static && !m->xobj; };
                 bool statics = !member_tmpl && !cands.empty() && std::ranges::all_of(cands, no_object);
                 if (this_var_ && !statics) return method_call(this_object(loc), id.sym, args, loc, true);
+                if (!this_var_ && !statics && any_of(cands, no_object)) erase_if(cands, [&](Func* m) { return !no_object(m); });
                 Func* f = pick_overload(cands, args, loc, "member function", id.sym);
                 check_func_access(cur_class_, f, loc);
                 return call_func(f, std::move(args), loc);
@@ -3695,6 +3704,10 @@ Expr* Parser::primary_member_paths(const Token& id, const Entry* e, bool qualifi
         for (Type* c = body_class_; c; c = c->sd->outer) {
             Vec<TemplateDef*> tds;
             static_member_templates(c, id.sym, tds);
+            if (tds.empty() && c->is_struct()) {
+                Override of(cur_class_, c);
+                tds = first_base_member_templates(id.sym, true);
+            }
             if (tds.empty()) continue;
             usize at = pos_;
             next();
@@ -4711,8 +4724,13 @@ Expr* Parser::primary_full() {
             return (o.kind == EntryKind::Func || (o.kind == EntryKind::Template && !static_cast<TemplateDef*>(o.p)->is_class))
                 && o.ns == e->ns && o.depth == e->depth;
         };
-        bool usings = cxx() && e->ns != static_cast<Func*>(e->p)->ns && !e->rt
-            && any_of(table_[id.sym], [&](const Entry& o) { return sibling(o) && o.p != e->p; });
+        const bool by_using = e->ns != static_cast<Func*>(e->p)->ns;
+        bool usings = cxx() && !e->rt && table_[id.sym].size() > 1 && any_of(table_[id.sym], [&](const Entry& o) {
+            if (!sibling(o) || o.p == e->p) return false;
+            if (by_using || o.kind == EntryKind::Template) return true;
+            for (const Func* f = static_cast<Func*>(e->p); f; f = f->next_overload) if (f == o.p) return false;
+            return !o.rt;
+        });
         if (usings && peek(1).kind == Tok::LParen) [[unlikely]] {
             auto args = call_args();
             adl_ = adl;
@@ -5489,6 +5507,8 @@ Expr* Parser::exception_ptr_call(StringView name, Type* pt, Type* et, Vec<Expr*>
 
 Expr* Parser::finish_alignof(Expr* x, Type* t, SrcLoc loc) {
     if (t->kind == TypeKind::Ref) t = t->base;
+    if (late_try_ && t->elem()->is_struct() && t->elem()->sd && !t->elem()->sd->complete && !t->elem()->sd->lazy) [[unlikely]]
+        fatal(loc, "invalid application of 'alignof' to incomplete type '{}'", Types::display(t));
     if (x && x->kind == ExprKind::FuncRef && x->fn) {
         u32 a = target_function_align;
         if (auto it = prog_.fn_align.find(x->fn); it != prog_.fn_align.end()) a = max(a, it->second);

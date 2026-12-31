@@ -1674,6 +1674,35 @@ int Parser::param_count_at(usize k) { return int(params_at(toks_, k, false)); }
 
 void Parser::specialization() {
     while (cxx() && is(Tok::KwTemplate) && peek(1).kind == Tok::Lt && peek(2).kind == Tok::Gt) pos_ += 3;
+    auto member_class = [&](Type* inst) {
+        complete_lazy(inst);
+        Type* nt = inst->is_struct() ? inst->sd->nested_named(peek(1).sym) : nullptr;
+        if (!nt || !nt->is_class())
+            fatal(peek(1).loc(), "no member class '{}'", interner().name(peek(1).sym));
+        pos_ += 2;
+        StructDef* old = nt->sd;
+        nt->size = 0, nt->align = 1;
+        nt->sd = arena().make<StructDef>();
+        nt->sd->name = old->name, nt->sd->ctor_name = old->ctor_name, nt->sd->is_union = old->is_union;
+        nt->sd->ns = old->ns, nt->sd->outer = inst;
+        if (accept(Tok::Semi)) return;
+        push_scope();
+        enter_class_scope(inst);
+        push_scope();
+        class_body(nt, nt->sd->name);
+        pop_scope(), pop_scope();
+        expect(Tok::Semi);
+    };
+    if (cxx() && (is(Tok::KwStruct) || is(Tok::KwClass)) && peek(1).kind == Tok::Ident && peek(2).kind == Tok::ColonColon) {
+        // the class template's instance by another name: typedef T<int> TI; template <> class TI::Nested { ... };
+        usize k = past_qualifier_ids(pos_ + 1);
+        Tok nx = toks_[k + 1].kind;
+        if (toks_[k].kind == Tok::Ident && (nx == Tok::LBrace || nx == Tok::Colon || nx == Tok::Semi))
+            if (Type* c = qualified_class_before(k - 2); c && c->is_struct() && c->sd && c->sd->tmpl) {
+                pos_ = k - 1;
+                return member_class(c);
+            }
+    }
     skip_class_qualifier();
     if ((is(Tok::KwStruct) || is(Tok::KwClass) || is_ident(S_union)) && peek(1).kind == Tok::Ident
         && peek(2).kind == Tok::Lt) {
@@ -1717,25 +1746,7 @@ void Parser::specialization() {
         if (!outer && td->owner && td->owner->is_struct()) outer = td->owner;
         if (td->is_class && is(Tok::ColonColon) && peek(1).kind == Tok::Ident
             && (peek(2).kind == Tok::LBrace || peek(2).kind == Tok::Colon || peek(2).kind == Tok::Semi)) {
-            Type* inst = instantiate_class(td, args);
-            complete_lazy(inst);
-            Type* nt = inst->is_struct() ? inst->sd->nested_named(peek(1).sym) : nullptr;
-            if (!nt || !nt->is_class())
-                fatal(peek(1).loc(), "no member class '{}'", interner().name(peek(1).sym));
-            pos_ += 2;
-            StructDef* old = nt->sd;
-            nt->size = 0, nt->align = 1;
-            nt->sd = arena().make<StructDef>();
-            nt->sd->name = old->name, nt->sd->ctor_name = old->ctor_name, nt->sd->is_union = old->is_union;
-            nt->sd->ns = old->ns, nt->sd->outer = inst;
-            if (accept(Tok::Semi)) return;
-            push_scope();
-            enter_class_scope(inst);
-            push_scope();
-            class_body(nt, nt->sd->name);
-            pop_scope(), pop_scope();
-            expect(Tok::Semi);
-            return;
+            return member_class(instantiate_class(td, args));
         }
         String key = targ_key(args);
         auto prev = td->class_inst.find(key);
@@ -3013,7 +3024,7 @@ void Parser::template_decl(TemplateDef* pre) {
             if (const Entry* qe = lookup_in(qns, name, false); qe && qe->kind == EntryKind::Template
                 && !static_cast<TemplateDef*>(qe->p)->is_class && !td->fwd_decl)
                 if (TemplateDef* f = decl_of(static_cast<TemplateDef*>(qe->p), qns)) {
-                    f->def = td;
+                    f->def = td, inherit_template_defaults(f->params, td->params);
                     return;
                 }
         }
@@ -3041,7 +3052,7 @@ void Parser::template_decl(TemplateDef* pre) {
                 }
         if (!td->fwd_decl) {
             if (TemplateDef* f = decl_of(t, UINT32_MAX)) {
-                f->def = td;
+                f->def = td, inherit_template_defaults(f->params, td->params);
                 return;
             }
         } else if (!in_runtime() && [&] {
@@ -3365,6 +3376,7 @@ bool Parser::is_dependent(Type* t) {
 
 static bool int_constant(const Expr* e) { return e->kind == ExprKind::Int && !e->var && e->ty->is_integer(); }
 
+[[gnu::always_inline]] static const TParamDef* tparam_at(const TemplateDef* o, usize i);
 bool Parser::expand_pattern_arg(Vec<TArg>& v, bool value, const TParamDef* tp, bool in_parens, TemplateDef* td) {
     usize start = pos_, k = pos_;
     if (no_pattern_at_.has(start)) return false;
@@ -3451,7 +3463,9 @@ bool Parser::expand_pattern_arg(Vec<TArg>& v, bool value, const TParamDef* tp, b
                 }
             }
             v.push_back({nullptr, const_int(e)});
-            if (Type* et = Types::unqual(e->ty); et->is_enum
+            // an enumerator takes the type of the parameter it's for (template_args), where that is known here
+            const TParamDef* to = td ? tparam_at(td, v.size() - 1) : nullptr;
+            if (Type* et = Types::unqual(e->ty); (et->is_enum && !(to && nttp_declared_int(td, to)))
                 || (tp && tp->type_pos && toks_[tp->type_pos].kind == Tok::KwAuto && et != int_type && et->is_integer()))
                 v.back().vty = et;
             continue;
@@ -5109,6 +5123,10 @@ Vec<TArg> Parser::template_args(TemplateDef* td, Vec<TArg> given, usize upto) {
         if (!p.dflt_pos) {
             StringView n = interner().name(td->name);
             fatal(peek().loc(), "too few template arguments for '{}'", n);
+        }
+        if (sfinae_ && sfinae_fail_ && !p.is_template) {  // (the first failure ends it: a later one may ask the same question again without end)
+            given.push_back({p.is_type ? int_type : nullptr, 0});
+            continue;
         }
         SavedState st = save();
         split_pos_ = SIZE_MAX;
@@ -8647,7 +8665,12 @@ int Parser::constraint_cmp(Func* f, Func* g, bool* unordered) {
     bool equivalent = false;
     auto clause = [&](Func* h) {
         NormForm nf;
-        if (h->req_pos) norm_constraint(h->req_pos, requires_clause_end(h->req_pos), {}, nullptr, nf, 0);
+        if (h->req_pos) {  // (its names are those of the class's namespace, not of the call)
+            SavedState st = enter_template(h->cls && h->cls->is_struct() ? h->cls->sd->ns : h->ns);
+            norm_constraint(h->req_pos, requires_clause_end(h->req_pos), {}, nullptr, nf, 0);
+            pop_scope();
+            restore(st);
+        }
         return nf;
     };
     int o = ft ? subsumption_order(ft, gt, &equivalent) : subsumption_order(clause(f), clause(g), &equivalent);
@@ -8897,7 +8920,7 @@ bool Parser::alias_body_may_fail(const TemplateDef* a, u32 sym, int depth) {
         }
         return false;
     };
-    if (any_of(a->params, dflt_may_fail)) return true;
+    if (a->constraints() || any_of(a->params, dflt_may_fail)) return true;
     int d = 0;
     for (usize k = a->pos; toks_[k].kind != Tok::Eof; ++k) {
         Tok t = toks_[k].kind;

@@ -1219,10 +1219,20 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
             String label;
             while (j < t.size() && t[j].kind == Tok::StrLit) label += lx.strings[t[j++].str];
             bool is_label = j < t.size() && t[j].kind == Tok::RParen;
-            const Token& prev = t[w - 1];
+            usize dw = w;  // the end of the declarator: before noexcept and noexcept(...)
+            if (is_label && t[dw - 1].kind == Tok::KwNoexcept) --dw;
+            else if (is_label && t[dw - 1].kind == Tok::RParen) {
+                usize k = dw - 1;
+                for (int d = 0; k > from; --k) {
+                    if (t[k].kind == Tok::RParen) ++d;
+                    if (t[k].kind == Tok::LParen && --d == 0) break;
+                }
+                if (k > from + 1 && t[k - 1].kind == Tok::KwNoexcept) dw = k - 1;
+            }
+            const Token& prev = t[dw - 1];
             usize open = from;
             if (is_label && prev.kind == Tok::RParen) {
-                open = w - 1;
+                open = dw - 1;
                 for (int d = 0; open > from; --open) {
                     if (t[open].kind == Tok::RParen) ++d;
                     if (t[open].kind == Tok::LParen && --d == 0) break;
@@ -1549,6 +1559,11 @@ bool Parser::read_reached(u32 read, bool exact) const {
     u32 line = here ? after[usize(it - reads.begin())] : 0;
     if (!line) return true;
     view_late_ = true;
+    return pos_ > line_place(line);
+}
+
+usize Parser::line_place(u32 line) const {
+    const Vec<u32>& after = (*parse_setup.read_after)[tu_count_];
     if (read_line_unit_ != tu_count_) {
         read_line_unit_ = tu_count_;
         read_line_at_.clear();
@@ -1559,7 +1574,38 @@ bool Parser::read_reached(u32 read, bool exact) const {
             if (auto at = read_line_at_.find(toks_[i].line); at != read_line_at_.end()) at->second = i;
         }
     }
-    return pos_ > read_line_at_[line];
+    return read_line_at_[line];
+}
+
+// Where this unit has the header that the text at pos is from: its own copy of the text, or the place of the #include.
+u32 Parser::seq_included(usize pos) const {
+    if (!parse_setup.read_after || !parse_setup.exact_reads || !parse_setup.line_reads
+        || tu_count_ >= parse_setup.read_after->size())
+        return 0;
+    const Vec<u32>& reads = (*parse_setup.exact_reads)[tu_count_];
+    const Vec<u32>& after = (*parse_setup.read_after)[tu_count_];
+    const char* file = nullptr;
+    u32 at = 0;
+    if (unit_files_of_ != tu_count_) {
+        unit_files_of_ = tu_count_, unit_files_.clear();
+        unit_files_to_ = usize(std::ranges::lower_bound(decl_ranges_, tu_start_, {}, &DeclRange::start) - decl_ranges_.begin());
+        const auto& lr = *parse_setup.line_reads;
+        for (; reads_listed_ < lr.size(); ++reads_listed_) read_line_.try_emplace(lr[reads_listed_].second, lr[reads_listed_].first);
+        for (usize i = 0; i < reads.size(); ++i)
+            if (auto r = read_line_.find(reads[i]); r != read_line_.end() && reads[i] && diag_line_file(r->second, &file, &at) && file)
+                unit_files_[file].after = after[i];
+    }
+    for (; unit_files_to_ < decl_ranges_.size(); ++unit_files_to_)
+        if (const DeclRange& r = decl_ranges_[unit_files_to_]; diag_line_file(toks_[r.start].line, &file, &at) && file)
+            unit_files_[file].decls.push_back({at, r.seq});
+    if (!diag_line_file(toks_[pos].line, &file, &at) || !file) return 0;
+    auto it = unit_files_.find(file);
+    if (it == unit_files_.end()) return 0;
+    const auto& own = it->second.decls;
+    if (auto d = std::ranges::upper_bound(own, at, {}, &Pair<u32, u32>::first); d != own.begin()) return std::prev(d)->second;
+    if (!it->second.after) return 0;
+    auto r = std::ranges::upper_bound(decl_ranges_, line_place(it->second.after), {}, &DeclRange::start);
+    return r == decl_ranges_.begin() ? 0 : std::prev(r)->seq;
 }
 
 bool Parser::unseen_exact(const void* p) const {
@@ -2008,7 +2054,7 @@ void Parser::set_lang(bool cxx) {
         for (auto& [sym, e] : es) {
             auto& st = table_[sym];
             for (usize i = st.size(); i-- > 0;)
-                if (st[i].p == e.p && st[i].depth == 0 && st[i].kind == e.kind) {
+                if (st[i].p == e.p && st[i].depth == 0 && st[i].kind == e.kind && st[i].rt == e.rt && st[i].ns == e.ns) {
                     st.erase(st.begin() + i);
                     break;
                 }

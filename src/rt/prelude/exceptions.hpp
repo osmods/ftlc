@@ -314,11 +314,11 @@ template <class T> struct __ftl_mv_ptr {
   T&& operator[](long i) const { return static_cast<T&&>(p[i]); }
 };
 template <bool End = false, class V, class It> void __ftl_insert_range(V& v, long at, It f, It l) {
-  if constexpr (requires { l - f; } && !__builtin_ftl_lvalue(*declval<It&>())) {
+  if constexpr (__ftl_minus<It> && !__builtin_ftl_lvalue(*declval<It&>())) {
     long k = l - f;
     if (k > 0) __ftl_insert_k<End>(v, at, k, __ftl_fwd_at<It>{f, f});
     return;
-  } else if constexpr (requires { l - f; v.data(); } && __ftl_fwd17<It>()) {
+  } else if constexpr (__ftl_minus<It> && requires { v.data(); } && __ftl_fwd17<It>()) {
     long old = v.size(), k = l - f;
     if (k <= 0) return;
     const void* src = &*f;
@@ -335,7 +335,7 @@ template <bool End = false, class V, class It> void __ftl_insert_range(V& v, lon
       return;
     }
   }
-  if constexpr (!requires { l - f; } && __ftl_fwd17<It>()) {
+  if constexpr (!__ftl_minus<It> && __ftl_fwd17<It>()) {
     long k = 0;
     for (It i = f; i != l; ++i) ++k;
     if (k) __ftl_insert_k<End>(v, at, k, __ftl_fwd_at<It>{f, f});

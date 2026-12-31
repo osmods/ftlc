@@ -135,10 +135,26 @@ bool Parser::member_hides_base_type(const Entry* e, u32 sym) const {
     return hides(hides, cur_class_);
 }
 
+// What the name is in the nearest class that declares it, c or a base: 1 a member that isn't a type, 0 a type (or the class e itself), -1 not declared.
+int Parser::member_before_type(const Type* c, u32 sym, const Entry* e) const {
+    if (!c->is_struct()) return -1;
+    if (e && (e->kind == EntryKind::Type ? static_cast<const Type*>(e->p)->is_struct() && static_cast<const Type*>(e->p)->sd == c->sd
+                                         : e->kind == EntryKind::Template && c->sd->tmpl && c->sd->tmpl == e->p))
+        return 0;
+    const_cast<Parser*>(this)->lazy_named(c->sd, sym);
+    if (own_member_named(c->sd, sym)) return 1;
+    if (c->sd->nested_named(sym) || contains(c->sd->nested_templates, sym, &PlainPair<u32, TemplateDef*>::first)) return 0;
+    for (const BaseSpec& b : c->sd->bases)
+        if (int r = member_before_type(b.ty, sym, e); r >= 0) return r;
+    return -1;
+}
+
 bool Parser::member_hides_outer_name(const Entry* e, u32 sym) const {
     if (e && cxx() && !cur_class_ && body_class_ && body_class_->is_struct() && body_class_->sd && e->depth == 0
         && (e->kind == EntryKind::Type || e->kind == EntryKind::Template) && !in_runtime())
-        return any_of(body_class_->sd->fields, [&](const Field& f) { return f.name == sym; });
+        return any_of(body_class_->sd->fields, [&](const Field& f) { return f.name == sym; })
+            || any_of(body_class_->sd->statics, [&](const auto& s) { return s.first == sym; })
+            || any_of(body_class_->sd->enumerators, [&](const auto& c) { return c.sym == sym; });
     if (!e || !cxx() || !cur_class_ || !cur_class_->is_struct()) return false;
     if (e->rt) return class_member_named(cur_class_, sym);
     if ((e->kind != EntryKind::Type && e->kind != EntryKind::Template) || e->depth != 0) return false;
@@ -161,7 +177,8 @@ bool Parser::member_hides_outer_name(const Entry* e, u32 sym) const {
         return false;
     };
     if (e->kind == EntryKind::Template && !e->rt && function_named(function_named, cur_class_)) return true;
-    return const_cast<Parser*>(this)->find_field_any(cur_class_, sym) || object_named(object_named, cur_class_);
+    return (const_cast<Parser*>(this)->find_field_any(cur_class_, sym) || object_named(object_named, cur_class_))
+        && member_before_type(cur_class_, sym, e) != 0;
 }
 
 void Parser::check_placeholder_constraint(const DeclSpec& ds, Type* t) {
@@ -259,7 +276,10 @@ bool Parser::is_type_start(usize k) const {
                 Pair<Type*, Type*> amb{};
                 Type* c = static_cast<Type*>(e->p);
                 Type* d = c->is_struct() ? const_cast<Parser*>(this)->member_class(c, peek(k + 2).sym, &amb, 0) : nullptr;
-                if (!d || !d->sd->nested_named(peek(k + 2).sym)) return false;
+                const Type* t2 = d ? d->sd->nested_named(peek(k + 2).sym) : nullptr;
+                if (!t2 || (t2->is_enum && peek(k + 3).kind != Tok::ColonColon
+                            && contains(d->sd->enumerators, peek(k + 2).sym, &StructDef::Enumerator::sym)))
+                    return false;
             }
             if (e && !e->rt && peek(k + 1).kind == Tok::Lt && is_concept_sym(t.sym) && in_runtime()) return false;
             if (e) return names_type(e) && !owning_value_member(e, k);
@@ -336,6 +356,11 @@ Type* Parser::nested_type_full(Type* base) {
     while (is(Tok::ColonColon) && peek(1).kind == Tok::Ident && !base->is_enum) {
         TemplateDef* tmpl = nullptr;
         Type* found = member_type(base, peek(1).sym, peek(1).loc(), tmpl);
+        if (found && found->is_enum && pos_ + 1 != enum_name_at_ && peek(2).kind != Tok::ColonColon
+            && class_or_base(base, [n = peek(1).sym, found](Type* c) {
+                   return c->sd->nested_named(n) == found && contains(c->sd->enumerators, n, &StructDef::Enumerator::sym);
+               }))
+            break;
         if (found && peek(2).kind == Tok::Lt && found->is_struct() && found->sd->tmpl
             && found->sd->tmpl->name == peek(1).sym)
             tmpl = found->sd->tmpl;
@@ -720,6 +745,7 @@ DeclSpec Parser::decl_spec_impl(Type* base, bool is_const) {
                 continue;
             case Tok::KwEnum: {
                 if (cxx() && peek(1).kind == Tok::ColonColon) {
+                    enum_name_at_ = enum_name_index(pos_ + 2);
                     next();
                     continue;
                 }
@@ -1867,6 +1893,14 @@ void Parser::skip_declaration() {
     else next();
 }
 
+usize Parser::enum_name_index(usize k) {
+    for (;;) {
+        usize e = toks_[k + 1].kind == Tok::Lt ? targs_end(k + 1) : k + 1;
+        if (toks_[k].kind != Tok::Ident || !e || toks_[e].kind != Tok::ColonColon) return k;
+        k = e + 1 + (toks_[e + 1].kind == Tok::KwTemplate);
+    }
+}
+
 Type* Parser::enum_spec(StructDef* owner) {
     usize enum_at = pos_;
     next();
@@ -1877,6 +1911,7 @@ Type* Parser::enum_spec(StructDef* owner) {
     u32 sv_ns = cur_ns_;
     bool member_def = false;
     Type* member_cls = nullptr;
+    if (cxx() && is(Tok::Ident)) enum_name_at_ = enum_name_index(pos_);
     if (enum_out_of_class_.t) [[unlikely]] {
         qual = enum_out_of_class_.t, member_cls = enum_out_of_class_.cls, owner = member_cls->sd, member_def = true;
         pos_ = enum_out_of_class_.name_at;
@@ -1897,6 +1932,8 @@ Type* Parser::enum_spec(StructDef* owner) {
             if (in) owner = in, member_def = true;
             else if (q >= 0) cur_ns_ = u32(q);
         } else return nullptr;
+    } else if (cxx() && is(Tok::Ident) && peek(1).kind == Tok::Lt && enum_name_at_ > pos_) {
+        return nullptr;
     }
     SrcLoc name_at = peek().loc();
     u32 name = is(Tok::Ident) ? next().sym : 0;
@@ -3244,7 +3281,19 @@ Type* Parser::paren_declarator(Type* base, Type* refd, u32* name, Vec<Var*>* par
     } member_scope;
     auto qualified_id = [&](u32 inner) {
         Type* qcls = nullptr;
-        for (int qns = -1; cxx() && inner && is(Tok::ColonColon) && peek(1).kind == Tok::Ident;) {
+        for (int qns = -1; cxx() && inner && (is(Tok::Lt) || (is(Tok::ColonColon) && peek(1).kind == Tok::Ident));) {
+            if (is(Tok::Lt)) {
+                const Entry* te = skip_decl_t_args_ ? nullptr : lookup_q(qns, inner);
+                auto* td = te && te->kind == EntryKind::Template ? static_cast<TemplateDef*>(te->p) : nullptr;
+                usize k = td && td->is_class ? angle_end(pos_) : 0;
+                if (!k || toks_[k].kind != Tok::ColonColon || toks_[k + 1].kind != Tok::Ident) break;
+                Type* in = scope_instance(td);
+                if (!in || !in->is_class()) break;
+                qual_class_ = qcls = in;
+                next();
+                inner = next().sym;
+                continue;
+            }
             Type* cls = qual_class_ && qual_class_->is_struct() ? qual_class_->sd->nested_named(inner) : nullptr;
             const Entry* qe = cls ? nullptr : lookup_q(qns, inner);
             if (qe && qe->kind == EntryKind::Namespace) qns = decl_ns_ = int(qe->value);
@@ -4890,7 +4939,17 @@ void Parser::using_declaration() {
     if (!e)
         fatal(sym_loc, "'{}{}' has not been declared", ns_prefix(u32(q)),
               interner().name(sym));
-    merge(sym, e, sym_loc);
+    // The namespace's own overloads can stand in several entries, when it has a using-declaration of the name itself: all of them are brought here.
+    Vec<Entry> rest;
+    auto overload = [](const Entry& o) {
+        return o.kind == EntryKind::Func || (o.kind == EntryKind::Template && !static_cast<TemplateDef*>(o.p)->is_class);
+    };
+    if (cxx() && !lib && !in_runtime() && !e->rt && overload(*e) && (u32(q) != cur_ns_ || depth() > 0) && table_[sym].size() > 1)
+        for (const Entry& o : table_[sym])
+            if (o.p != e->p && o.ns == e->ns && o.depth == e->depth && !o.rt && !o.member && overload(o)) rest.push_back(o);
+    const Entry found = *e;
+    for (const Entry& o : rest) merge(sym, &o, sym_loc);
+    merge(sym, rest.empty() ? e : &found, sym_loc);
 }
 
 bool Parser::defer_runtime_decl() {
