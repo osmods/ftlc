@@ -570,6 +570,7 @@ bool Parser::std_name_hidden(const Entry* e) const {
 const Entry* Parser::lookup_q(int q, u32 sym) const {
     need_decl(sym);
     if (q == -2) {
+        STD_NOTE(if (Ftlx::std_ns != ~0u && !in_runtime()) if (const Entry* e = lookup_in(Ftlx::std_ns, sym, false)) return e)  // (the program's std)
         if (sym < table_.size())
             for (usize i = table_[sym].size(); i-- > 0;) {
                 const Entry& u = table_[sym][i];

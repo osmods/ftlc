@@ -2106,6 +2106,9 @@ Program parse(LexResult& lx, usize user_start, bool cxx) {
 #ifdef FTLC_EXT_DYNAMIC
     Parser::ftlx_visibility(lx, user_start);
 #endif
+#ifdef FTLC_EXT_LIBSTDCXX
+    if (Ftlx::gnu_std && cxx) Parser::ftlx_other_std(lx, user_start);
+#endif
     strip_attributes(lx, user_start, cxx);
     if (lx.plugin_attr_lists) lx.marks.words = LexResult::WordsAll;
     if (lx.plugin_attr_lists) plugin_attributes(lx, user_start);

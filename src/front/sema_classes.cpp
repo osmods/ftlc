@@ -2982,7 +2982,7 @@ Type* Parser::class_body(Type* st, u32 name) {
             continue;
         }
         DeclSpec ds;
-        decl_types_lazy_ = (sd->tmpl || in_inst) && !in_runtime();
+        decl_types_lazy_ = (sd->tmpl || in_inst STD_FN(|| (Ftlx::gnu_std && cxx()))) && !in_runtime();  // (named before its explicit specialization)
         if (pre_ty) ds.ty = pre_ty, pre_ty = nullptr;
         else {
             Tok kw = cxx() && !is_friend && pos_ != member_from ? peek().kind : Tok::Eof;
@@ -5405,7 +5405,7 @@ bool Parser::needs_construction(Type* cls) {
 }
 
 static bool init_list_tmpl(const TemplateDecl* td) {
-    return td && (td->runtime || !td->ns) && interner().name(td->name) == "initializer_list";
+    return td && (td->runtime || !td->ns STD_FN(|| td->ns == Ftlx::std_ns)) && interner().name(td->name) == "initializer_list";
 }
 bool Parser::is_init_list(Type* t) { return t->kind == TypeKind::Struct && init_list_tmpl(t->sd->tmpl); }
 
@@ -8366,7 +8366,7 @@ Expr* Parser::typeid_dynamic(Expr* v, SrcLoc loc) {
     Expr* set = assign(var_ref(pv, loc), p);
     if (null_check)
         set = comma(set, when(bin(ExprKind::Eq, int_type, cast(var_ref(pv, loc), long_type), int_lit(0, long_type)),
-                              lib_call(HookId::lib_throw_bad_typeid, {}, loc), loc));
+                              STD_FN(Ftlx::gnu_std ? ftlx_gnu_bad_typeid(loc) :) lib_call(HookId::lib_throw_bad_typeid, {}, loc), loc));
     Expr* cid = member(un(ExprKind::Deref, from, var_ref(pv, loc)), from->sd->cid_offset, FTLX_WORD);
     return un(ExprKind::Deref, ti, comma(set, call(dyn_typeid_, {cid}, loc)));
 }
@@ -9409,7 +9409,7 @@ bool Parser::defaulted_cmp(Type* ft, Func* f, StructDef* sd, StringView name) {
     u8 cmp = name == "operator<=>" ? 2 : name == "operator==" ? 1 : 0;
     if (sd->default_cmp < cmp) sd->default_cmp = cmp;
     sd->default_eq |= cmp == 1;
-    if (cmp == 2) sd->default_cmp_cat = i8(ordering_kind(ft->base));
+    if (cmp == 2) sd->default_cmp_cat = i8(STD_PICK(ftlx_ordering_kind, ordering_kind)(ft->base));
     if (Type* p = ft->params.size() == 2u ? ft->params[1] : nullptr; p && (p->kind != TypeKind::Ref || p->copy_in))
         sd->default_cmp_by_value |= cmp;
     if (!cmp || !f || f->ty->params.size() != 2u) return false;
@@ -9425,6 +9425,7 @@ Stmt* Parser::defaulted_cmp_return(u8 cmp, Expr* l, Expr* r, Type* ret, SrcLoc l
     Expr* v = cmp == 2 ? three_way(l, r, loc) : defaulted_compare(ExprKind::Eq, l, r, loc);
     cmp_param_operands_ = 0;
     if (!v) fatal(loc, "cannot synthesize the defaulted comparison");
+    STD_NOTE(v = ftlx_ordering_out(v, ret))
     return return_of(cast(v, ret), loc);
 }
 
@@ -9437,6 +9438,7 @@ bool Parser::defaulted_cmp_deleted(Func* f, SrcLoc loc) {
             fn_ = f;
             Expr* e = f->default_cmp_fn == 2 ? three_way(x, x, loc) : defaulted_compare(ExprKind::Eq, x, x, loc);
             f->is_noexcept |= e && no_throw(e) && nn == not_noexcept_;
+            STD_NOTE(e = ftlx_ordering_out(e))
             return (rt = e ? e->ty : nullptr) != nullptr;
         }) ? 1 : 2;
         if (rt && f->ty->base == auto_ret_) f->ty->base = rt;

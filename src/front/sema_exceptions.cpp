@@ -61,17 +61,20 @@ Expr* Parser::exc_count(Var* o, i64 by, SrcLoc loc) {
 }
 
 Expr* Parser::throw_handled(SrcLoc loc) {
+    STD_NOTE(if (Ftlx::gnu_std) return ftlx_gnu_rethrow(loc))
     Expr* a = comma(assign(var_ref(exc_obj_, loc), var_ref(exc_hobj_, loc)), assign(var_ref(exc_type_, loc), var_ref(exc_htype_, loc)));
     return comma(a, exc_pin(var_ref(exc_obj_, loc), loc));
 }
 
 Expr* Parser::exc_pin(Expr* obj, SrcLoc loc) {
+    STD_NOTE(if (Ftlx::gnu_std) return ftlx_gnu_count(obj, true, loc))
     Var* o = new_temp(long_type, loc);
     Expr* c = when(bin(ExprKind::Ne, int_type, var_ref(o, loc), int_lit(0, long_type)), exc_count(o, 1, loc), loc);
     return comma(assign(var_ref(o, loc), cast(obj, long_type)), c);
 }
 
 Expr* Parser::exc_unref(Expr* obj, Expr* ty, SrcLoc loc) {
+    STD_NOTE(if (Ftlx::gnu_std) return ftlx_gnu_count(obj, false, loc))
     Var* o = new_temp(long_type, loc);
     Expr* last = bin(ExprKind::LogOr, int_type, bin(ExprKind::Eq, int_type, exc_count(o, 0, loc), int_lit(0, long_type)),
                      bin(ExprKind::Eq, int_type, exc_count(o, -1, loc), int_lit(0, long_type)));
@@ -192,9 +195,11 @@ Expr* Parser::throw_expr(SrcLoc loc) {
         seq = comma(seq, el ? el : t->is_class() ? copy_into(obj, e, loc, true) : copy_owning(obj, e, loc, true));
         seq = comma(seq, assign(var_ref(exc_obj_, loc), cast(var_ref(p, loc), ptr(void_type))));
         thrown = exc_type_id(t);
+        STD_NOTE(if (Ftlx::gnu_std) seq = comma(seq, ftlx_gnu_thrown(p, t, loc)))
         seq = comma(seq, assign(var_ref(exc_type_, loc), (int_lit(FTLX_EXC(thrown), int_type, loc))));
     }
-    if (!thrown) {
+    STD_NOTE(if (Ftlx::gnu_std && !thrown) seq = ftlx_gnu_rethrow(loc))
+    if (!thrown STD_FN(&& !Ftlx::gnu_std)) {
         Expr* none = bin(ExprKind::Eq, int_type, cast(var_ref(exc_hobj_, loc), long_type), int_lit(0, long_type));
         Expr* term = comma(assign(var_ref(exc_obj_, loc), cast(int_lit(0, long_type), ptr(void_type))),
                            assign(var_ref(exc_active_, loc), int_lit(1, int_type, loc)));
@@ -271,6 +276,7 @@ Stmt* Parser::try_stmt(SrcLoc loc, Vec<Stmt*>* prefix, bool rethrow, const TryPa
                                       cast(var_ref(from[k], hl), long_type)));
             ri = comma(ri, assign(var_ref(exc_hobj_, hl), var_ref(exc_obj_, hl)));
             ri = comma(ri, assign(var_ref(exc_htype_, hl), var_ref(exc_type_, hl)));
+            STD_NOTE(if (Ftlx::gnu_std) ri = comma(ri, cast(ftlx_gnu_begin_catch(hl), void_type)))
             rec_init = expr_stmt(ri, hl);
             live_.push_back({rec, depth(), false, true});
         }
@@ -336,6 +342,7 @@ Stmt* Parser::try_stmt(SrcLoc loc, Vec<Stmt*>* prefix, bool rethrow, const TryPa
                                 int_lit(1, long_type, hl))),
                         ptr(base)
                     );
+                STD_NOTE(if (Ftlx::gnu_std) objp = ftlx_gnu_caught_object(base, hl))
                 Stmt* d = mk_stmt(StmtKind::Decl, hl);
                 if (!by_ref && base->is_class()) {
                     Var* v = add_local(name, base, hl);
@@ -607,7 +614,7 @@ void Parser::finish_exceptions() {
         Var* rec = exc_end_->params[0];
         Expr* obj = index(var_ref(rec, loc), int_lit(0, long_type), loc);
         Expr* ty = index(var_ref(rec, loc), int_lit(1, long_type), loc);
-        b->list().push_back(expr_stmt(exc_unref(obj, ty, loc), loc));
+        b->list().push_back(expr_stmt(STD_FN(Ftlx::gnu_std ? ftlx_gnu_end_catch(loc) :) exc_unref(obj, ty, loc), loc));
         {
             Stmt* s = mk_stmt(StmtKind::If, loc);
             s->expr = bin(ExprKind::Eq, int_type, var_ref(exc_active_, loc), int_lit(0, int_type));

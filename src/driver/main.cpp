@@ -1299,6 +1299,15 @@ Options parse_args(int argc, char** argv) {
         }
         else o.inputs.push_back(argv[i]), o.input_langs.push_back(o.lang);
     }
+#ifdef FTLC_EXT_LIBSTDCXX
+    if (cxx_year)
+        Ftl::Ftlx::cxx_standard = cxx_year < 2014   ? 201103
+                                  : cxx_year < 2017 ? 201402
+                                  : cxx_year < 2020 ? 201703
+                                  : cxx_year < 2023 ? 202002
+                                  : cxx_year < 2026 ? 202302
+                                                    : 202400;
+#endif
 #ifdef FTLC_EXT_FNPTR
     ftlx_link_inputs(o);
 #endif
@@ -2170,6 +2179,8 @@ Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* d
         u.src = asm_as_c(lang == Options::Lang::Asm ? u.src
                                                     : asm_main_lines(asm_preprocess(opt, path, u.src, true), path));
     if (opt.strict_ansi & (u.cxx ? 2 : 1)) u.predefs.insert(0, "#define __STRICT_ANSI__ 1\n");
+    STD_NOTE(else if (u.cxx && Ftl::Ftlx::gnu_std) u.predefs.insert(0, ftlx_gnu_mode_macros))
+    STD_NOTE(if (!u.cxx && Ftl::Ftlx::gnu_std) ftlx_c_unit(u.include_dirs, u.predefs))
     u.c_stdc_version = opt.c_stdc_version, u.c_before_c23 = opt.c_before_c23, u.gnu89_inline = opt.gnu89_inline;
     u.x87_long_double = i8(opt.x87_long_double), u.zmm = opt.zmm, u.macro_prefix_map = opt.macro_prefix_map;
     u.strict_std = opt.strict_std;
@@ -3179,6 +3190,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     } else {
         cxx = input_lang(opt, opt.input) == Options::Lang::Cxx;
         if (opt.strict_ansi & (cxx ? 2 : 1)) opt.predefs.insert(0, "#define __STRICT_ANSI__ 1\n");
+        STD_NOTE(else if (cxx && Ftl::Ftlx::gnu_std) opt.predefs.insert(0, ftlx_gnu_mode_macros))
         String head = opt.predefs, isa_lines;
         const u64 head_isa = opt.isa;
         if constexpr (Ftl::target_is_x64) isa_lines = isa_predefs(head_isa), head.insert(0, isa_lines);
@@ -3240,6 +3252,10 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     auto [img, img_size] = library_image();
     const char* lib_from = Ftl::debug_env().libimage ? "image (FTLC_LIBIMAGE)" : "image (embedded)";
     LibraryLoad load;
+#ifdef FTLC_EXT_LIBSTDCXX
+    // (g++'s header doesn't ask for it; read when a coroutine needs it)
+    if (Ftlx::gnu_std && cxx && !contains(sel.headers, StringView("coroutine"))) sel.headers.push_back("coroutine");
+#endif
     bool from_image = load_library_image(img, img_size, cxx, opt.strict_std, sel.headers, sel.all, lx, load,
                                          !Ftl::debug_env().libimage);
     if (!from_image) {

@@ -2458,7 +2458,11 @@ struct Preprocessor {
     static u8 ldbl_kind() {
         return x87_long_double ? 1 : 2;
     }
+#ifdef FTLC_EXT_LIBSTDCXX
+#include "ftlx/stdcxx/gnu_std_macros.inc"
+#endif
     void predefine_flags() {
+        STD_NOTE(if (Ftlx::gnu_std && lex_options.cxx) ftlx_gnu_macros())
         if (x87_long_double) int_macro("__FTL_X87_LONG_DOUBLE", 1);
         if (!lex_options.cxx && gnu89_inline) {
             macros.erase(interner().intern("__GNUC_STDC_INLINE__"));

@@ -3290,6 +3290,7 @@ class Lowerer {
                 f_->calls_vec_alloc |= callee->vec_alloc;
                 Inst* c = mark_narrow(f_->new_inst(Op::Call, callee->ret_ty), e->fn->ty->base);
                 if (e->bit_offset == Expr::musttail_call) [[unlikely]] mark_musttail(*f_, c, e->loc);
+                STD_NOTE(c->spare = e->bit_offset == Ftlx::call_stays)
                 bool raw_call = callee->is_runtime && callee->name.starts_with("__ftl_fnptr_raw");
                 if (raw_call)
                     c->ty = e->ty->kind == TypeKind::Void ? Ty::None : abi_ty(e->ty);

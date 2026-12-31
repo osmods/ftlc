@@ -133,6 +133,7 @@ void Parser::use(Func* f) {
     if (hard_off_gate_) return;
     if (w_unused_fn_ && !f->runtime) note_user_of(f);
     f->referenced = true;
+    STD_NOTE(if (Ftlx::gnu_std && f->link && f->link->c_runtime && !f->runtime) use(f->link))  // (a header's declaration of a C function)
     if (f->probe_from && !sfinae_)
         if (auto it = probe_callees_.find(f); it != probe_callees_.end()) {
             Vec<Func*> callees = std::move(it->second);
@@ -633,6 +634,7 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
         index = &it->second, digest = signature_digest(ty);
         return !index->seen.contains(digest);
     };
+    STD_NOTE(if (Ftlx::gnu_std && ftlx_own_library(e)) { const Entry was = *e; return ftlx_beside_library(declared_anew(), was); })
     if (e && e->kind == EntryKind::Func) {
         Func* head = static_cast<Func*>(e->p);
         if (head->runtime && !in_runtime() && tu_main_lines_ && is(Tok::LBrace) && !decl_internal_ && head->body
@@ -3187,7 +3189,7 @@ Expr* Parser::call_func(Func* f, Vec<Expr*> args, SrcLoc loc, bool obj_first) {
         if (StringView n = interner().name(f->name); Type* t = f->c_runtime && !f->cls ? sf_math_type(n, args) : nullptr)
             if (Expr* r = sf_math(t, n, args, loc)) return r;
     if (tgmath_ && f->c_runtime && !args.empty() && tgmath()) f = tgmath_target(f, args);
-    if (x87_ld() && f->runtime && !f->cls) {
+    if (x87_ld() && (f->runtime STD_FN(|| (Ftlx::gnu_std && f->link && f->link->c_runtime))) && !f->cls) {
         Func* g = x87_math_target(f, args);
         if (g != f && f->ty->base->is_integer() && !same_type(g->ty->base, f->ty->base))
             return cast(call_func(g, std::move(args), loc, obj_first), f->ty->base);
@@ -3842,6 +3844,7 @@ void Parser::adl_cands(u32 sym, Vec<Expr*>& args, const Entry* seen, Vec<TArg>* 
         const Entry* e = &table_[sym][i];
         u32 ns = e->ns;
         if (seen && e->p == seen_p) continue;
+        STD_NOTE(if (Ftlx::gnu_std && e->rt != in_runtime()) continue)  // (two libraries: neither sees the other's functions)
         if (ns == 0 && !(lib_class && e->kind == EntryKind::Template)
             && (e->kind == EntryKind::Func ? static_cast<Func*>(e->p)->runtime
                 : e->kind == EntryKind::Template ? static_cast<TemplateDef*>(e->p)->runtime
@@ -4148,7 +4151,7 @@ Expr* Parser::call_overload_set_impl(const Entry* e0, Vec<Expr*>& args, Vec<TArg
                 if (!late_overload(f->seq, f->ns, at, args)) cands.push_back(f);
             if (e->ns != first->ns && first->name < table_.size())
                 for (const Entry& o : table_[first->name])
-                    if (o.kind == EntryKind::Func && o.ns == e->ns && o.depth == e->depth)
+                    if (STD_FN(!(Ftlx::gnu_std && o.rt != in_runtime()) &&) o.kind == EntryKind::Func && o.ns == e->ns && o.depth == e->depth)
                         append_chain(cands, static_cast<Func*>(o.p), [](const Func*) { return true; });
         }
         if (!contains(heads, first)) heads.insert(heads.begin(), first);
@@ -4217,6 +4220,7 @@ bool Parser::using_overloads(const Entry* e, Func* head, Vec<Expr*>& args, Vec<F
     usize before = cands.size();
     Vec<TemplateDef*> tmpls;
     for (const Entry& o : table_[n])
+        STD_FN(if (Ftlx::gnu_std && o.rt != in_runtime()) continue; else)
         if (o.kind == EntryKind::Func && o.ns == e->ns && o.depth == e->depth && o.p != e->p) {
             for (Func* f = static_cast<Func*>(o.p); f; f = f->next_overload)
                 if (!known(f)) cands.push_back(f);
@@ -4401,7 +4405,7 @@ Expr* Parser::method_call_impl(Expr* obj, u32 name, Vec<Expr*>& args, SrcLoc loc
             };
             if (want == 1)
                 if (Expr* dc = defaulted_compare(ExprKind::Eq, as_base(obj), as_base(r), loc)) return dc;
-            if (want == 2) return three_way(as_base(obj), as_base(r), loc);
+            if (want == 2) return STD_FN(ftlx_ordering_out)(three_way(as_base(obj), as_base(r), loc));
         }
     }
     Type* surr_fty = nullptr;

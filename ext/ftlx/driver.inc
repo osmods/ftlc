@@ -32,6 +32,9 @@ FtlxArgs ftlx_args;
 #ifdef FTLC_EXT_LIBC
 #include "ftlx/libc/driver.inc"
 #endif
+#ifdef FTLC_EXT_LIBSTDCXX
+#include "ftlx/stdcxx/driver.inc"
+#endif
 
 // Takes argv[i] (and what follows it) if it is one of ours.
 bool ftlx_option(Options& o, int argc, char** argv, int& i) {
@@ -55,6 +58,7 @@ bool ftlx_option(Options& o, int argc, char** argv, int& i) {
     if (a == "-fabi=gnu" || a == "-fabi=ftlc") return Ftl::Ftlx::gnu = a.ends_with("gnu"), true;
     if (a.starts_with("-fabi=")) Ftl::fatal("%s: the choices are -fabi=ftlc (the default) and -fabi=gnu", a.data());
 #endif
+    STD_NOTE(if (ftlx_std_option(o, a)) return true)
 #endif
     return false;
 }
@@ -78,6 +82,7 @@ void ftlx_with_fdlopen(const LinkFlags& l) {
 void ftlx_link_inputs(Options& o) {
     Ftl::Ftlx::Dynamic& d = Ftl::Ftlx::dyn;
     if (!Ftl::target_os_linux) return;
+    STD_NOTE(if (Ftl::Ftlx::gnu_std) ftlx_gnu_std(o))
     if (o.compile_only || o.preprocess || o.syntax_only) {
         // (as gcc does: libraries and -shared matter when linking)
         d.shared = false;

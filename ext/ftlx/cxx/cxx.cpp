@@ -465,6 +465,7 @@ bool Parser::ftlx_may_raise(const Func* f) {
     });
 }
 Expr* Parser::ftlx_exc_alloc(Var* p, Type* t, SrcLoc loc) {
+    STD_NOTE(if (Ftlx::gnu_std) return ftlx_gnu_exc_alloc(p, t, loc))
     ftlx_marking_ = true;
     Expr* a = exc_alloc(p, t, loc);
     ftlx_marking_ = false;
@@ -572,6 +573,7 @@ void Parser::ftlx_exc_finish() {
     SrcLoc loc{};
     catch_all_ = true;  // (another file may have a handler)
     prog_.has_handlers = true;
+    STD_NOTE(if (Ftlx::gnu_std) return ftlx_gnu_exc_finish())
     if (!ftlx_caught_) ftlx_caught_ = new_global("__ftlx_caught", array(long_type, 1));
     Vec<FtlxWord> w{0};
     for (Type* t : exc_types_) w.push_back(ftlx_type(t));

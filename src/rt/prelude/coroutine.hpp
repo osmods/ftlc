@@ -20,6 +20,11 @@ void __ftl_co_rethrow(void* p);
   strong_ordering operator<=>(const coroutine_handle& o) const { return (unsigned long)__p <=> (unsigned long)o.__p; }
 template <class P>
 inline constexpr unsigned long __ftl_co_poff = (sizeof(__ftl_co_hdr) + alignof(P) - 1) / alignof(P) * alignof(P);
+#ifdef FTLC_EXT_LIBSTDCXX
+// With -stdlib=libstdc++ a handle's address is g++'s: two words in front of the promise, the functions that resume and destroy (none to
+// resume: it is done), then the promise at the next multiple of its alignment. Upstream's header stays before them.
+template <class P> inline constexpr unsigned long __ftlx_co_words = __builtin_ftlx_gnu_std() ? alignof(P) > 16 ? alignof(P) : 16 : 0;
+#endif  // FTLC_EXT_LIBSTDCXX
 template <class P = void> struct coroutine_handle {
   void* __p = nullptr;
   coroutine_handle() noexcept {}
@@ -81,11 +86,19 @@ struct suspend_never {
 };
 template <class P, class L> struct __ftl_co_frame {
   __ftl_co_hdr __h;
+#ifndef FTLC_EXT_LIBSTDCXX
   alignas(P) unsigned char __prs[sizeof(P)];
+#else  // FTLC_EXT_LIBSTDCXX
+  alignas(P) unsigned char __prs[sizeof(P) + __ftlx_co_words<P>];
+#endif  // FTLC_EXT_LIBSTDCXX
   L __body;
   template <class M> __ftl_co_frame(M& mk) : __h(), __body(mk()) {}
   ~__ftl_co_frame() { __promise().~P(); }
+#ifndef FTLC_EXT_LIBSTDCXX
   P& __promise() { return *(P*)__prs; }
+#else  // FTLC_EXT_LIBSTDCXX
+  P& __promise() { return *(P*)(__prs + __ftlx_co_words<P>); }
+#endif  // FTLC_EXT_LIBSTDCXX
 };
 template <class P, class... A> void __ftl_co_make_promise(P& pr, A&... a) {
   if constexpr (requires { P(a...); }) ::new (&pr) P(a...);
@@ -123,8 +136,44 @@ template <class P, class A> void* __ftl_co_suspend_call(__ftl_co_hdr* hp) {
     return hp;
   }
 }
+#ifdef FTLC_EXT_LIBSTDCXX
+template <unsigned long N> void __ftlx_co_resume(void* p) {
+  __ftl_co_resume((char*)p - N, 0);
+  if (__ftl_co_escaped) __ftl_co_rethrow((char*)p - N);
+}
+template <unsigned long N> void __ftlx_co_destroy(void* p) { __ftl_co_destroy((char*)p - N); }
+template <class P, class A> void* __ftlx_co_suspend_call(__ftl_co_hdr* hp) {
+  using H = remove_reference_t<decltype(__builtin_ftlx_handle<P>())>;
+  H h = H::from_address((char*)hp + __ftl_co_poff<P>);
+  A& aw = *(A*)hp->req_aw;
+  using S = decltype(aw.await_suspend(h));
+  try {
+    if constexpr (is_void_v<S>) {
+      aw.await_suspend(h);
+      return nullptr;
+    } else if constexpr (is_same_v<S, bool>) {
+      return aw.await_suspend(h) ? nullptr : hp;
+    } else {
+      void** n = (void**)aw.await_suspend(h).address();
+      if (!n) return nullptr;
+      if (n[0] == (void*)&__ftlx_co_resume<sizeof(__ftl_co_hdr)>) return (char*)n - sizeof(__ftl_co_hdr);
+      ((void (*)(void*))n[0])(n);
+      return nullptr;
+    }
+  } catch (...) {
+    __ftl_co_suspend_exc = current_exception();
+    hp->spare |= 4;
+    return hp;
+  }
+}
+#endif  // FTLC_EXT_LIBSTDCXX
 template <class P, class A> void __ftl_co_request(void* hp, A& aw) {
+#ifndef FTLC_EXT_LIBSTDCXX
   ((__ftl_co_hdr*)hp)->req_fn = &__ftl_co_suspend_call<P, A>;
+#else  // FTLC_EXT_LIBSTDCXX
+  if constexpr (__ftlx_co_words<P>) ((__ftl_co_hdr*)hp)->req_fn = &__ftlx_co_suspend_call<P, A>;
+  else ((__ftl_co_hdr*)hp)->req_fn = &__ftl_co_suspend_call<P, A>;
+#endif  // FTLC_EXT_LIBSTDCXX
   ((__ftl_co_hdr*)hp)->req_aw = (void*)&aw;
   __ftl_co_pending = 1;
 }
@@ -210,13 +259,20 @@ template <class P> int __ftl_co_initial(void* hp, P& pr) {
 }
 template <class P, class L> void __ftl_co_entry(void* hp) {
   __ftl_co_frame<P, L>* f = (__ftl_co_frame<P, L>*)hp;
+#ifndef FTLC_EXT_LIBSTDCXX
   P& pr = *(P*)f->__prs;
+#else  // FTLC_EXT_LIBSTDCXX
+  P& pr = *(P*)(f->__prs + __ftlx_co_words<P>);
+#endif  // FTLC_EXT_LIBSTDCXX
   int st = ((__ftl_co_hdr*)hp)->spare == 1 ? 0 : __ftl_co_initial<P>(hp, pr);
   if (st == 1) return;
   if (st == 0) f->__body(pr, (__ftl_co_hdr*)hp);
   if (((__ftl_co_hdr*)hp)->spare == 1 || ((__ftl_co_hdr*)hp)->spare == 2) return;
   if (__ftl_co_escaped) {
     ((__ftl_co_hdr*)hp)->done = 1;
+#ifdef FTLC_EXT_LIBSTDCXX
+    if constexpr (__ftlx_co_words<P>) *(void**)f->__prs = nullptr;
+#endif  // FTLC_EXT_LIBSTDCXX
     if (st == 4 && __ftl_co_ramp == hp) __ftl_co_escaped = 2;
     return;
   }
@@ -224,6 +280,9 @@ template <class P, class L> void __ftl_co_entry(void* hp) {
     auto&& fin0 = pr.final_suspend();
     auto&& fin = __ftl_co_op(static_cast<decltype(fin0)&&>(fin0));
     ((__ftl_co_hdr*)hp)->done = 1;
+#ifdef FTLC_EXT_LIBSTDCXX
+    if constexpr (__ftlx_co_words<P>) *(void**)f->__prs = nullptr;
+#endif  // FTLC_EXT_LIBSTDCXX
     ((__ftl_co_hdr*)hp)->spare = 3;
     if (fin.await_ready() || !__ftl_co_wait<P>(hp, fin)) fin.await_resume();
   }
@@ -297,6 +356,12 @@ template <class R, class P, class M, class... A> R __ftl_co_run(M&& mk, A&... __
   f->__h.resume = &__ftl_co_entry<P, B>;
   f->__h.release = &__ftl_co_free<P, B>;
   f->__h.dtor = &__ftl_co_dtor<P, B>;
+#ifdef FTLC_EXT_LIBSTDCXX
+  if constexpr (__ftlx_co_words<P>) {
+    ((void (**)(void*))f->__prs)[0] = &__ftlx_co_resume<__ftl_co_poff<P>>;
+    ((void (**)(void*))f->__prs)[1] = &__ftlx_co_destroy<__ftl_co_poff<P>>;
+  }
+#endif  // FTLC_EXT_LIBSTDCXX
   try {
     if constexpr (sizeof...(A) && requires { P(__a...); }) {
       f->__h.spare = 1;

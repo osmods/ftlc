@@ -53,6 +53,10 @@
 #include "ftlx/gnu/itanium.cpp"
 #include "ftlx/gnu/signature.cpp"
 #endif
+#ifdef FTLC_EXT_LIBSTDCXX
+#include "ftlx/stdcxx/gnu_std.cpp"
+#include "ftlx/stdcxx/gnu_throw.cpp"
+#endif
 #include "front/sema_exceptions.cpp"
 #include "front/sema_contracts.cpp"
 #include "front/sema_consteval.cpp"

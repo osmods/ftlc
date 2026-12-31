@@ -943,6 +943,7 @@ void Parser::define_forward_template(TemplateDef* old, ThinVec<TParamDef> params
             waits |= e->kind == EntryKind::Template && static_cast<TemplateDef*>(e->p)->class_fwd;
     bool quiet = old->runtime && !waits;
     waits |= quiet;
+    STD_NOTE(waits |= Ftlx::gnu_std && !old->runtime)  // (an explicit specialization can follow)
     for (Type* st : pending) {
         for (usize i = 0; i < st->sd->bindings.size() && i < old->params.size(); ++i)
             st->sd->bindings[i].first = old->params[i].sym;
@@ -7498,7 +7499,7 @@ int Parser::deduce_call_list(Deduction& d, TemplateDef* td, Type* bp, Expr* e, D
     const Vec<Expr*>& il = e->args();
     if (il.empty()) return -1;
     static const u32 il_sym = interner().intern("initializer_list");
-    if (bp->kind == TypeKind::Dep && bp->tmpl && bp->tmpl->runtime && bp->tmpl->name == il_sym && !bp->params.empty()
+    if (bp->kind == TypeKind::Dep && bp->tmpl && (bp->tmpl->runtime STD_FN(|| bp->tmpl->ns == Ftlx::std_ns)) && bp->tmpl->name == il_sym && !bp->params.empty()
         && bp->params[0]) {
         for (Expr* x : il)
             if (deduce_call_arg(d, td, bp->params[0], x, why) == 0) return 0;

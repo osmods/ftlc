@@ -1,0 +1,50 @@
+// ftlc-ext, -stdlib=libstdc++: members of Parser (included inside the class by ftlx/parser_members.inc).
+    // Exceptions with g++'s library: ftlx/stdcxx/gnu_throw.cpp.
+    struct FtlxCode { String bytes; Vec<Program::AsmRef> refs; };
+    struct FtlxFrame { Func* f; i64 size; Var* lsda; bool saves; };
+    bool ftlx_frames();
+    Func* ftlx_gnu_fn(const char* symbol, Type* ret, ListRef<Type*> ps);
+    Expr* ftlx_gnu_call(const char* symbol, Type* ret, ListRef<Type*> ps, Vec<Expr*> args, SrcLoc loc);
+    Expr* ftlx_gnu_globals(SrcLoc loc);
+    Expr* ftlx_gnu_header(Expr* obj, SrcLoc loc);
+    Expr* ftlx_gnu_exc_alloc(Var* p, Type* t, SrcLoc loc);
+    Expr* ftlx_gnu_thrown(Var* p, Type* t, SrcLoc loc);
+    Expr* ftlx_gnu_rethrow(SrcLoc loc);
+    Expr* ftlx_gnu_caught_object(Type* base, SrcLoc loc);
+    Expr* ftlx_gnu_held(Expr* obj, SrcLoc loc);
+    Expr* ftlx_gnu_count(Expr* obj, bool more, SrcLoc loc);
+    Expr* ftlx_gnu_rethrow_held(Expr* held, Type* pt, SrcLoc loc);
+    Expr* ftlx_gnu_begin_catch(SrcLoc loc);
+    Expr* ftlx_gnu_end_catch(SrcLoc loc);
+    void ftlx_gnu_exc_finish();
+    void ftlx_code_text(FtlxCode& c, StringView text);
+    void ftlx_code_call(FtlxCode& c, Func* f);
+    Func* ftlx_code_frame(StringView name, Type* ret, ListRef<Type*> ps, FtlxCode&& c, Var* lsda, bool saves);
+    Func* ftlx_gnu_half(const char* name, bool takes);
+    Var* ftlx_gnu_lsda(bool saves);
+    Func* ftlx_gnu_jump(const String& shape, Type* ret, ListRef<Type*> ps, usize stack, const char* reg);
+    Func* ftlx_gnu_icall(const char* text, ListRef<Type*> ps);
+    bool ftlx_leaves(const Func* f);
+    Func* ftlx_gnu_entry(Func* f, usize k);
+    Func* ftlx_gnu_entry_common();
+    Func* ftlx_gnu_raise_as(Type* result);
+    Var* ftlx_gnu_frames();
+    Vec<Pair<usize, Func*>> ftlx_outs_;
+    void ftlx_gnu_raise(FtlxCode& c, const char* at);
+    bool ftlx_gnu_frame_table();
+    UnorderedMap<String, Func*> ftlx_gnu_fns_, ftlx_gnu_drops_;
+    Vec<FtlxFrame> ftlx_frames_;
+    usize ftlx_frames_filled_ = 0;
+    Var* ftlx_frame_table_ = nullptr;
+    Var* ftlx_lsda_[2] = {};
+public:
+    static void ftlx_other_std(LexResult& lx, usize from);
+    isize ftlx_std_ns() const;
+    Type* ftlx_std_type(StringView name, const char* header, SrcLoc loc);
+    int ftlx_ordering_kind(const Type* t) const;
+    Expr* ftlx_ordering_in(Expr* e);
+    bool ftlx_own_library(const Entry* e) const;
+    Expr* ftlx_builtin(StringView name, SrcLoc loc);
+    Func* ftlx_beside_library(Func* f, const Entry& was);
+    Expr* ftlx_ordering_out(Expr* e, Type* as = nullptr);
+private:

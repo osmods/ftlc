@@ -167,6 +167,27 @@ inline String expand_marked_macros(StringView source) {
     return out;
 }
 
+// Blocks between #ifdef FTLC_EXT_LIBSTDCXX (or #ifndef) and #endif // FTLC_EXT_LIBSTDCXX in the library's text.
+inline String with_switches(StringView text) {
+#ifdef FTLC_EXT_LIBSTDCXX
+    constexpr bool on = true;
+#else
+    constexpr bool on = false;
+#endif
+    String out;
+    bool keep = true;
+    for (usize i = 0; i < text.size();) {
+        usize end = std::min(text.find('\n', i), text.size() - 1) + 1;
+        StringView line = text.substr(i, end - i);
+        i = end;
+        if (!line.starts_with('#') || !line.contains("FTLC_EXT_LIBSTDCXX")) {
+            if (keep) out += line;
+        } else if (line.starts_with("#if")) keep = line.starts_with("#ifdef") == on;
+        else keep = line.starts_with("#endif") || !keep;
+    }
+    return out;
+}
+
 inline String library_text(const fs::path& path, StringView os = "") {
     std::error_code error;
     if (!fs::is_directory(path, error)) return read(path);
@@ -179,7 +200,7 @@ inline String library_text(const fs::path& path, StringView os = "") {
         if (space != StringView::npos && trim(line.substr(space)) != os) continue;
         fs::path part = path / line.substr(0, space);
         if (!fs::is_regular_file(part, error)) throw std::runtime_error((path / "order.txt").string() + ": no file " + String(line));
-        text += read(part);
+        text += with_switches(read(part));
     }
     if (text.empty()) throw std::runtime_error(path.string() + ": no parts (order.txt)");
     return text;

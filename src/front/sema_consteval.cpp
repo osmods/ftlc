@@ -1986,6 +1986,9 @@ struct ConstEval {
         }
         if (k == NatMalloc || k == NatNew) {
             if (v.size() != 1 && !(v.size() == 2 && k == NatNew)) return fail();
+#ifdef FTLC_EXT_LIBSTDCXX
+            if (v.size() == 2 && f->ty->params.size() == 2 && f->ty->params[1]->is_ptr()) return *out = v[1], true;  // (at a place: g++'s construct_at)
+#endif
             if (v[0] < 0) return limit("an allocation of a negative size");
             *out = ptr_of(new_heap_block(usize(v[0])), 0);
             return true;

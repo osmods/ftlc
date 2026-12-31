@@ -5684,6 +5684,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         if (sym >= builtin_class_.size()) builtin_class_.resize(usize(sym) + 1 + sym / 4, 0);
         u8& c = builtin_class_[sym];
         if (!c) c = NameBuiltinKnown | (builtin_call_name(interner().name(sym)) ? NameBuiltin : 0);
+        STD_NOTE(if (Ftlx::gnu_std && cxx() && (c & NameBuiltin) && interner().name(sym)[0] != '_' && !in_runtime()) return false)  // (the headers' functions)
         return c & NameBuiltin;
     }
     bool expr_name_at0() const { return peek().kind == Tok::Ident && (name_class(peek().sym) & NameExpr); }

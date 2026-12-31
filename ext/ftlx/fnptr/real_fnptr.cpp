@@ -196,6 +196,7 @@ Func* Parser::ftlx_icall() {
         ret
 )";
     Vec<Type*> ps{long_type, ptr(long_type), ptr(long_type), long_type, long_type};
+    STD_NOTE(if (ftlx_frames()) return ftlx_gnu_icall(text, ps))
     return ftlx_naked("__ftlx_icall", void_type, ps, text);
 }
 
@@ -252,6 +253,7 @@ Func* Parser::ftlx_jump(const String& shape) {
         ++n;
     }
     ps.push_back(long_type);
+    STD_NOTE(if (!ftlx_quiet_ && ftlx_frames()) return ftlx_gnu_jump(shape, type_of(shape.back()), ps, stack, ints < 6 ? regs[ints] : nullptr))
     String text = ints < 6 ? "jmp *%" + String(regs[ints]) + "\n"
                            : "movq " + std::to_string(8 + 8 * stack) + "(%rsp), %r11\njmp *%r11\n";
     Func* f = ftlx_naked((ftlx_quiet_ ? "__ftlx_jump_nx<" : "__ftlx_jump<") + shape + ">", type_of(shape.back()), ps, text, ftlx_quiet_);

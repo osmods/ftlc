@@ -6342,6 +6342,7 @@ void Parser::top_level() {
                 nss_.push_back({n, cur_ns_, inl, false, {}, {}, toks_[pos_ - 1].loc()});
                 inline_nss_ |= inl;
                 u32 id = u32(nss_.size() - 1);
+                STD_NOTE(if (Ftlx::gnu_std && n == Ftlx::std_symbol && cur_ns_ == 0) Ftlx::std_ns = id)
                 GNU_NOTE(if (Ftlx::gnu && !in_runtime()) if (const u32 tag = attrs_in(pos_ - 1, pos_).ftlx_tag) ftlx_ns_tags_[id] = tag - 1)
                 if ((in_user_std || in_user_std_) && cur_ns_ == 0
                     && (interner().name(n) == "ranges" || interner().name(n) == "views"))
