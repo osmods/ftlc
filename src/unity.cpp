@@ -36,6 +36,9 @@
 #ifdef FTLC_EXT_FNPTR
 #include "ftlx/fnptr/real_fnptr.cpp"
 #endif
+#ifdef FTLC_EXT_DYNAMIC
+#include "ftlx/dyn/dynamic.cpp"
+#endif
 #include "front/sema_exceptions.cpp"
 #include "front/sema_contracts.cpp"
 #include "front/sema_consteval.cpp"

@@ -72,6 +72,7 @@ Program Parser::run() {
             && (f->referenced || f->address_used)
             && (f->extern_c || (unit_langs_ ? f->c_linkage == 1 : !cxx())))
             if (Func* r = runtime_func(interner().name(plain_name(f->name))); r && r != f && r->c_runtime
+                DYN_FN(&& !ftlx_not_c_library(interner().name(r->name)))
                 && none_of(prog_.funcs, [&](const Func* d) {
                        return d->body && !d->runtime
                            && (d->name == f->name || (d->extern_c && plain_name(d->name) == plain_name(f->name)));
@@ -2089,6 +2090,9 @@ void Parser::set_lang(bool cxx) {
 Program parse(LexResult& lx, usize user_start, bool cxx) {
     Types::init();
     if (!lx.marks.covers(user_start, lx.tokens.size())) lx.marks.words = LexResult::WordsAll;
+#ifdef FTLC_EXT_DYNAMIC
+    Parser::ftlx_visibility(lx, user_start);
+#endif
     strip_attributes(lx, user_start, cxx);
     if (lx.plugin_attr_lists) lx.marks.words = LexResult::WordsAll;
     if (lx.plugin_attr_lists) plugin_attributes(lx, user_start);

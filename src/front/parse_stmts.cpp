@@ -2004,6 +2004,9 @@ Stmt* Parser::local_decl() {
                     if (attrs_in(ds.from, pos_).fn & FnAttr::Weak || pragma_weak(name)) g->weak_undef = true;
                     else if (!(fn_ && fn_->declared_inline)) g->undefined = true;
                 }
+#ifdef FTLC_EXT_DYNAMIC
+                ftlx_note_extern(g, gname != name ? 0u : cur_ns_);
+#endif
             }
             {
                 Type *a = Types::unqual(g->ty), *b = Types::unqual(ty);

@@ -67,5 +67,9 @@
 #include "ftlx/cxx/none.inc"
 #include "ftlx/gnu/none.inc"
 #include "ftlx/stdcxx/none.inc"
+#ifdef FTLC_EXT_DYNAMIC
+#include "ftlx/dyn/members.inc"
+#else
 #include "ftlx/dyn/none.inc"
+#endif
 #include "ftlx/libc/none.inc"

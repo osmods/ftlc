@@ -1305,6 +1305,9 @@ Options parse_args(int argc, char** argv) {
     if (o.link.wrapv) Ftl::sanitize.checks &= ~(Ftl::SanSignedOverflow | Ftl::SanShiftBase);
     else if (trapv) Ftl::sanitize.checks |= Ftl::SanSignedOverflow, Ftl::sanitize.abort |= Ftl::SanSignedOverflow;
     if (o.link.hardened && !ssp_given) o.link.ssp_strong = true;
+#ifdef FTLC_EXT_DYNAMIC
+    if (o.compile_only) pic_option.clear();  // (the usual flag for the objects of a shared library)
+#endif
     o.explicit_static = !static_flag.empty();
     if (o.link.pie) o.explicit_pie = pie_flag;
     if (o.link.glibc_bridge && o.link.pie)
@@ -3813,6 +3816,7 @@ bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache:
         if (a.starts_with("-m") && a.ends_with("=native")) h.add_u64(isa_native()), p.add_u64(isa_native());
     }
     if (const char* sde = std::getenv("SOURCE_DATE_EPOCH")) h.field("SOURCE_DATE_EPOCH"), h.field(sde);
+    DYN_NOTE(ftlx_key_libraries(h))
     key = h.finish();
     pack = p.finish();
     return true;

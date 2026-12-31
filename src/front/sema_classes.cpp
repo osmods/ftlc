@@ -7954,6 +7954,9 @@ void Parser::out_of_class_body(Type* cls, u32 name, Type* fty, Vec<Var*>& params
             }
         }
     if (is(Tok::Assign) && peek(1).kind == Tok::KwDefault) {
+#ifdef FTLC_EXT_DYNAMIC
+        if (Ftlx::dyn.active()) target->def_loc = peek().loc();  // (this file has the definition, others call it)
+#endif
         pos_ += 2;
         expect(Tok::Semi);
         cls->sd->no_implicit_eq |= interner().name(target->method) == "operator<=>" && cls->sd->default_cmp < 2;

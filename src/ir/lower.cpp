@@ -900,6 +900,10 @@ class Lowerer {
         return i;
     }
     Inst* global_addr(i64 id) {
+#ifdef FTLC_EXT_DYNAMIC
+        if (Ftlx::dyn.active())
+            if (Inst* p = ftlx_outside_addr(id)) return p;
+#endif
         names_addr_ = true;
         Inst* g = emit(Op::GlobalAddr, ptr_ty);
         g->imm = id;

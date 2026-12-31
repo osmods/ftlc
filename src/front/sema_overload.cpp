@@ -3464,6 +3464,9 @@ void Parser::finish_noproto_calls(bool last) {
 }
 
 Expr* Parser::call_func_args(Func* f, Vec<Expr*>& args, usize sret, SrcLoc loc) {
+#ifdef FTLC_EXT_DYNAMIC
+    if (ftlx_call_outside(f)) return call_through_pointer(func_address(f, loc), ftlx_outside_type(f), args, loc);
+#endif
     Type* rt = f->ty->base;
     if (rt->kind == TypeKind::Ref) {
         Expr* c = call(f, std::move(args), loc);

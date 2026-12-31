@@ -26,6 +26,9 @@ struct FtlxArgs {
 };
 FtlxArgs ftlx_args;
 
+#ifdef FTLC_EXT_DYNAMIC
+#include "ftlx/dyn/driver.inc"
+#endif
 
 // Takes argv[i] (and what follows it) if it is one of ours.
 bool ftlx_option(Options& o, int argc, char** argv, int& i) {
@@ -35,11 +38,12 @@ bool ftlx_option(Options& o, int argc, char** argv, int& i) {
     const StringView a = argv[i];
     if (!a.starts_with("-")) {
         if (o.lang != Options::Lang::ByExtension) return false;
-        if (!(  false)) return false;
+        if (!(DYN_FN(ftlx_is_library(argv[i]) ||)  false)) return false;
         ftlx_args.files.push_back(argv[i]);
         return true;
     }
     if (a == "-freal-function-pointers" || a == "-fno-real-function-pointers") return o.link.real_fnptr = a[2] == 'r', true;
+    DYN_NOTE(if (ftlx_dyn_option(o, a)) return true)
 #endif
     return false;
 }
@@ -69,6 +73,8 @@ void ftlx_link_inputs(Options& o) {
         d.system = false;  // (the .o has the source: whose C library it is, the link says)
         return;
     }
+    DYN_NOTE(for (const String& f : ftlx_args.files) ftlx_read_library(f))
+    DYN_NOTE(ftlx_find_libraries(o))
     if (d.none) {
         // (-lgcc is usual here: its functions are built in)
         std::erase_if(o.libs, [](const auto& l) { return l.second == "gcc"; });
