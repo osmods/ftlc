@@ -3076,6 +3076,9 @@ static void report_missed_tail_calls(const ThinVec<Ftl::IR::MustTail>& list) {
 }
 
 int compile(Options& opt, Vec<Unit>* units, const char* object) {
+#ifdef FTLC_EXT_OBJECTS
+    if (Ftl::Ftlx::dyn.unit) Ftl::Ftlx::dyn.unit_level = opt.opt_level;
+#endif
     Vec<Unit>* front_units = object && units && units->size() == 1 ? nullptr : units;
     using namespace Ftl;
     Ftl::loop_stats_on = opt.time_phases;
@@ -3441,7 +3444,11 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         diag_summary();
         return 0;
     }
+#ifdef FTLC_EXT_OBJECTS
+    if (object && !Ftlx::dyn.unit) {
+#else
     if (object) {
+#endif
         if (cache_session) cache_session->inputs_done();
         Unit& u = (*units)[0];
         UnorderedSet<StringView> seen;
@@ -3656,6 +3663,16 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     if (cache_session) cache_session->inputs_done();
     String exe_bytes;
     if (cache_session) Ftl::output_copy = &exe_bytes;
+#ifdef FTLC_EXT_OBJECTS
+    if (Ftlx::dyn.unit) {
+        exe.ftlx_object(object);
+        Ftl::output_copy = nullptr;
+        if (cache_session) cache_session->wrote('f', object, std::move(exe_bytes));
+        if (opt.deps) object_deps();
+        diag_summary();
+        return 0;
+    }
+#endif
     exe.write(opt.output.c_str());
     Ftl::output_copy = nullptr;
     if (cache_session) cache_session->wrote('x', opt.output, std::move(exe_bytes));
@@ -4073,6 +4090,10 @@ static int compile_sources(const Vec<const char*>& sources, int width, Compile&&
 }
 #endif
 
+#ifdef FTLC_EXT_OBJECTS
+#include "ftlx/objects/link.inc"
+#endif
+
 int compile_main(Options& opt) {
     using namespace Ftl;
     if (opt.assembly && !opt.preprocess && !opt.syntax_only) {
@@ -4197,6 +4218,7 @@ int compile_main(Options& opt) {
         }
         return status;
     }
+    OBJ_NOTE(if (ftlx_has_objects(opt)) return ftlx_link_objects(opt, forked))
     Vec<Vec<Unit>> lib_units(opt.libs.size());
     Vec<String> lib_paths(opt.libs.size());
     bool libs_linked = false;

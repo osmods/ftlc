@@ -842,6 +842,9 @@ struct Global {
 #ifdef FTLC_EXT_FNPTR
     bool fn_address = false;  // holds the address of a function of this program: ftlx/fnptr/lower.inc
 #endif
+#ifdef FTLC_EXT_OBJECTS
+    bool tls_direct = false;  // {module, offset} of a thread-local that a program's link may reach without a call: ftlx/objects/tls_direct.inc
+#endif
     struct Reloc {
         u32 offset;
         i32 string_index;

@@ -59,6 +59,10 @@ class Executable final : public IR::FunctionSink {
     bool same_code(const IR::Function& a, const IR::Function& b) override;
 #endif
     void write(const char* path);
+#ifdef FTLC_EXT_OBJECTS
+    void ftlx_object(const char* path);
+    void ftlx_link();
+#endif
     struct CodeFacts {
         u32 bytes, frame, spills;
     };

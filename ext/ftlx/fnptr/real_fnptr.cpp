@@ -558,6 +558,7 @@ bool Parser::ftlx_prepare() {
         prog_.ext.fns[k] = entry ? ftlx_entry(f) : ftlx_leaves(f) ? ftlx_gnu_entry(f, k) : f;
         changed = true;
     }
+    OBJ_NOTE(if (Ftlx::dyn.unit) ftlx_unit_inline())
     for (; ftlx_variadics_built_ < ftlx_variadics_.size(); ++ftlx_variadics_built_) {
         FtlxVariadic v = ftlx_variadics_[ftlx_variadics_built_];
         ftlx_marshal_call(v.fn, v.sig, v.fn->hidden, v.fn->fp_id);

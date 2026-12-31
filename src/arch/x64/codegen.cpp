@@ -5271,6 +5271,9 @@ class FuncGen : public FuncAlloc<FuncGen> {
         if (dbg_) [[unlikely]] cfi(dw_rsp, 8, 0);
     }
     static inline const ThinVec<Function*> no_table_;
+#ifdef FTLC_EXT_OBJECTS
+#include "ftlx/objects/codegen_members.inc"
+#endif
     bool tail_call(const Inst* c) const {
         if ((!opt_ && !o0_tail(c)) || c->op != Op::Call || !c->callee || has_stack_args(c)) return false;
         const Vec<Inst*>& in = c->block->insts;
@@ -7978,9 +7981,20 @@ class FuncGen : public FuncAlloc<FuncGen> {
                         a_.push(R11);
                     }
                 }
+#ifdef FTLC_EXT_OBJECTS
+                const bool made = ftlx_tls_call(i);
+                if (!made)
+#endif
                 parallel_move(moves);
                 call_moves_ = std::move(moves);
                 release_tmps();
+#ifdef FTLC_EXT_OBJECTS
+                if (made) {
+                    finish(i, RAX);
+                    restore_after_call(i);
+                    return;
+                }
+#endif
                 leave_avx();
                 if (!table.empty()) {
                     if (bound) {
@@ -9439,7 +9453,14 @@ Executable::CodeFacts Executable::code_facts(const IR::Function& f) {
     return {u32(c.a.code.size()), c.frame_bytes, c.spill_slots};
 }
 
+#ifdef FTLC_EXT_OBJECTS
+#include "ftlx/objects/object.inc"
+#endif
+
 void Executable::write(const char* path) {
+#ifdef FTLC_EXT_OBJECTS
+    ftlx_link();
+#endif
     IR::Module& m = *m_;
     Image& img = s_->img;
     usize code = img.a.code.size() + 512, relocs = img.link.relocs.size() + 16;

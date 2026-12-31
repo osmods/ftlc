@@ -57,6 +57,9 @@
 #include "ftlx/stdcxx/gnu_std.cpp"
 #include "ftlx/stdcxx/gnu_throw.cpp"
 #endif
+#ifdef FTLC_EXT_OBJECTS
+#include "ftlx/objects/unit.cpp"
+#endif
 #include "front/sema_exceptions.cpp"
 #include "front/sema_contracts.cpp"
 #include "front/sema_consteval.cpp"

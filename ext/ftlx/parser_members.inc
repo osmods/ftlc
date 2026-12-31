@@ -89,3 +89,6 @@
 #else
 #include "ftlx/libc/none.inc"
 #endif
+#ifdef FTLC_EXT_OBJECTS
+    void ftlx_unit_inline();  // ftlx/objects/unit.cpp
+#endif
