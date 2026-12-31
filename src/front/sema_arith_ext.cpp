@@ -1216,6 +1216,7 @@ Expr* Parser::cast_full(Expr* e, Type* to, bool expl) {
 }
 
 Expr* Parser::scalar_cast(Expr* e, Type* to) {
+    FNP_FN(if (Ftlx::mixes_fn(e, to)) return un(ExprKind::Cast, to, e);)
     if (e->kind == ExprKind::Int && to->is_integer() && !(e->ty->is_ptr() && e->ty->base->kind == TypeKind::Func))
         return int_lit(wrap_int(e->ival, to), to, e->loc);
     if (e->kind == ExprKind::Int && to->kind == TypeKind::Ptr) return int_lit(e->ival, to, e->loc);

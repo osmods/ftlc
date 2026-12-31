@@ -30,6 +30,12 @@
 #include "front/sema_partial_order.cpp"
 #include "front/sema_lambdas.cpp"
 #include "front/sema_funcptr.cpp"
+#ifdef FTLC_EXT_FNPTR
+#include "ftlx/parser_both.cpp"
+#endif
+#ifdef FTLC_EXT_FNPTR
+#include "ftlx/fnptr/real_fnptr.cpp"
+#endif
 #include "front/sema_exceptions.cpp"
 #include "front/sema_contracts.cpp"
 #include "front/sema_consteval.cpp"

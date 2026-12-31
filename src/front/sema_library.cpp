@@ -3906,6 +3906,9 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         if (!cxx() && t->is_struct() && t->size > 8) step = (t->size + 7) / 8 * 8;
         Expr* bumped = compound_assign(ExprKind::Add, ap, int_lit(step, long_type), loc);
         Expr* p = binary(ExprKind::Sub, bumped, int_lit(step, long_type), loc);
+#ifdef FTLC_EXT_FNPTR
+        if (Ftlx::real_fnptr && !is_dependent(t)) p = ftlx_va_next(ap, t, step, loc);
+#endif
         if (t->is_float() && t->size == 4) return cast(pun(deref(cast(p, ptr(double_type)), loc)), t);
         if (two) {
             Var* tmp = new_temp(t, loc);
@@ -3986,6 +3989,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         if (f && f->kind == ExprKind::FuncRef) f = func_address(f->fn, loc);
         if (!f || f->ty->kind != TypeKind::Ptr || f->ty->mem_of || !f->ty->base || f->ty->base->kind != TypeKind::Func)
             fatal(loc, "'__builtin_ftl_callback' takes one pointer to a function");
+        FNP_NOTE(if (Ftlx::real_fnptr) return f;)  // (it is an address already)
         fp_raw_.insert(sig_key(f->ty->base));
         return callback_address(f, loc);
     }

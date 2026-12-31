@@ -839,6 +839,9 @@ struct Global {
     bool tls = false;
     bool lazy_guard = false;
     bool readonly = false;
+#ifdef FTLC_EXT_FNPTR
+    bool fn_address = false;  // holds the address of a function of this program: ftlx/fnptr/lower.inc
+#endif
     struct Reloc {
         u32 offset;
         i32 string_index;
@@ -894,6 +897,9 @@ struct Module {
     Vec<Pair<Function*, String>> host_exports;
     Vec<Pair<Function*, Function*>> callbacks;
     i64 fn_ids = 0;
+#ifdef FTLC_EXT_FNPTR
+    Ftlx::ModuleExt ext;
+#endif
     Vec<i32> const_pool;
     UnorderedMap<u64, Vec<i32>> const_pool_index;
     Vec<DebugType> debug_types;

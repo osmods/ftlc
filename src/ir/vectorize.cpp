@@ -4362,6 +4362,10 @@ struct CallsInLoops {
         i32 ids = 0;
         for (Block* b : f.blocks) {
             ids = max(ids, b->id + 1);
+#ifdef FTLC_EXT_FNPTR
+            // (The call that remains for an unknown function pointer sits in a loop of its own: unswitched.)
+            if (Ftlx::real_fnptr && none_of(b->insts, [](const Inst* i) { return i->op == Op::Call && !(i->callee->attrs & FnAttr::Cold); })) continue;
+#endif
             if (any_of(b->insts, [](const Inst* i) { return i->op == Op::Call; }))
                 blocks.push_back(b);
         }

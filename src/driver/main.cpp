@@ -224,6 +224,9 @@ struct LinkFlags {
     bool common = false;
     bool frame_pointer = false;
     bool pie = false;
+#ifdef FTLC_EXT_FNPTR
+    bool real_fnptr = false;
+#endif
 };
 
 struct Options {
@@ -871,6 +874,10 @@ bool is_object_path(StringView p) {
     return p.ends_with(".o") || p.ends_with(".a") || p.ends_with(".obj") || p.ends_with(".lo");
 }
 
+#ifdef FTLC_EXT_FNPTR
+#include "ftlx/driver.inc"
+#endif
+
 Options parse_args(int argc, char** argv) {
     Options o;
     IsaState isa;
@@ -916,6 +923,9 @@ Options parse_args(int argc, char** argv) {
     bool stack_size = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strncmp(argv[i], "--std=", 6) == 0) ++argv[i];
+#ifdef FTLC_EXT_FNPTR
+        if (ftlx_option(o, argc, argv, i)) continue;
+#endif
         if (argv[i][0] != '-') {
             o.inputs.push_back(argv[i]), o.input_langs.push_back(o.lang);
             continue;
@@ -1289,6 +1299,9 @@ Options parse_args(int argc, char** argv) {
         }
         else o.inputs.push_back(argv[i]), o.input_langs.push_back(o.lang);
     }
+#ifdef FTLC_EXT_FNPTR
+    ftlx_link_inputs(o);
+#endif
     if (o.link.wrapv) Ftl::sanitize.checks &= ~(Ftl::SanSignedOverflow | Ftl::SanShiftBase);
     else if (trapv) Ftl::sanitize.checks |= Ftl::SanSignedOverflow, Ftl::sanitize.abort |= Ftl::SanSignedOverflow;
     if (o.link.hardened && !ssp_given) o.link.ssp_strong = true;
@@ -1953,6 +1966,9 @@ constexpr LinkFlagField link_flag_fields[] = {
     {"sspall", &LinkFlags::ssp_all, false},      {"hardened", &LinkFlags::hardened, false},
     {"common", &LinkFlags::common, false},       {"glibcbridge", &LinkFlags::glibc_bridge, false},
     {"fp", &LinkFlags::frame_pointer, false},
+#ifdef FTLC_EXT_FNPTR
+    {"realfp", &LinkFlags::real_fnptr, false},
+#endif
 };
 
 void code_flags(const Options& opt) {
@@ -1961,7 +1977,12 @@ void code_flags(const Options& opt) {
     Ftl::stack_protector = Ftl::target_has_stack_protector ? (l.ssp_all ? 3 : l.ssp_strong ? 2 : l.ssp ? 1 : 0) : 0;
     Ftl::plain_char_signed = !l.unsigned_char, Ftl::signed_wrap = l.wrapv;
     Ftl::rounding_math = l.rounding_math;
+#ifdef FTLC_EXT_FNPTR
+    Ftl::Ftlx::real_fnptr = l.real_fnptr;
+    if (l.real_fnptr && !Ftl::Ftlx::supported) Ftl::fatal("-freal-function-pointers is supported on x86-64 Linux only");
+#endif
     Ftl::glibc_bridge = l.glibc_bridge;
+    FNP_NOTE(ftlx_with_fdlopen(l))
 }
 
 bool runtime_library(StringView n) {
@@ -3032,6 +3053,7 @@ static void report_missed_tail_calls(const ThinVec<Ftl::IR::MustTail>& list) {
                 break;
             case IR::TailMiss::Other: why = "FTLC cannot make this kind of call a jump on this target"; break;
         }
+        FNP_NOTE(if (!(t.at >> 24)) fatal("internal: a call the compiler made itself could not be a jump: %s", why))
         warning(Warn::Musttail, SrcLoc{u32(t.at >> 24), u32(t.at & 0xffffff)},
                 "FTLC does not make this 'musttail' call a tail call: {}", why);
     }

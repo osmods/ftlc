@@ -5,6 +5,9 @@
 #include "plugin/plugin.h"
 #include "support/common.h"
 #include "targets.h"
+#ifdef FTLC_EXT_FNPTR
+#include "ftlx/ftlx.h"
+#endif
 
 namespace Ftl {
 
@@ -805,6 +808,9 @@ struct Program {
     UnorderedMap<u32, u16> rt_fn_attrs;
     Func* main = nullptr;
     Vec<Func*> roots;
+#ifdef FTLC_EXT_FNPTR
+    Ftlx::ProgramExt ext;
+#endif
     UnorderedMap<const Func*, Array<u32, 3>> host_names;
     Vec<Pair<Func*, Func*>> callbacks;
 
@@ -837,3 +843,7 @@ bool trivially_copyable(Type* t);
 bool scalar_temporaries_only(const Expr* e);
 
 }
+
+#ifdef FTLC_EXT_FNPTR
+#include "ftlx/fnptr/fn_number.h"
+#endif

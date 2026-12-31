@@ -56,6 +56,16 @@ void front_end_cache_group(bool on);
 
 void run_on_workers(usize extra, const Function<void()>& job);
 [[nodiscard]] bool in_parallel_job();
+// A hook in one line: a statement (X_NOTE), a part of one (X_FN), one of two expressions without a comma of their own (X_PICK: with the layer, without).
+#ifdef FTLC_EXT_FNPTR  // function pointers that are addresses
+#define FNP_NOTE(...) __VA_ARGS__;
+#define FNP_FN(...) __VA_ARGS__
+#define FNP_PICK(with, without) with
+#else
+#define FNP_NOTE(...)
+#define FNP_FN(...)
+#define FNP_PICK(with, without) without
+#endif
 
 struct SrcLoc;
 extern thread_local jmp_buf* worker_fatal_jmp;

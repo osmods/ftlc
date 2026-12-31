@@ -142,6 +142,7 @@ Expr* Parser::func_address(Func* f, SrcLoc loc) {
             if (!g) {
                 g = new_global("__ftl_weak." + String(interner().name(f->name)) + "." + std::to_string(id), long_type);
                 std::memcpy(g->data().data(), &id, 8);
+                FNP_FN(if (Ftlx::marks_fn()) ftlx_put_fn(g, 0, id);)
                 g->has_init = true;
                 prog_.weak_addrs.push_back({f, g});
             }
@@ -1127,6 +1128,9 @@ Expr* Parser::call_through_pointer(Expr* fp, Type* fty, Vec<Expr*>& args, SrcLoc
     if (args.size() < fty->params.size() || (args.size() > fty->params.size() && !fty->variadic))
         fatal(loc, "too {} arguments to function of type '{}'", args.size() < fty->params.size() ? "few" : "many",
               Types::display(fty));
+#ifdef FTLC_EXT_FNPTR
+    if (Ftlx::real_fnptr && fty->variadic) return ftlx_call_variadic(fp, fty, args, loc);
+#endif
     if (fty->variadic && !in_runtime())
         if (Expr* r = call_variadic_pointer(fp, fty, args, loc)) return r;
     Expr* r = call_dispatcher(dispatcher_for(fty, false), fp, args, loc);
@@ -1792,6 +1796,9 @@ bool Parser::fp_served(Type* from, Type* to) {
 }
 
 void Parser::warn_fp_casts() {
+#ifdef FTLC_EXT_FNPTR
+    if (Ftlx::real_fnptr) return;
+#endif
     for (FpCastSite& s : fp_cast_sites_) {
         String tk = sig_key(s.to);
         auto d = fp_dispatchers_.find("P:" + tk);
@@ -1829,6 +1836,7 @@ void Parser::warn_fp_casts() {
 
 bool Parser::build_fn_dispatchers() {
     bool changed = build_callable_manager();
+    FNP_NOTE( changed |= ftlx_prepare())
     auto bare = [&](Type* t) {
         Override c_enums(c_enum_keys_, true);
         String k = sig_key(t);
@@ -1919,6 +1927,15 @@ bool Parser::build_fn_dispatchers() {
                         }
             }
         }
+#ifdef FTLC_EXT_FNPTR
+        if (Ftlx::real_fnptr && !info.wrapper) {
+            Vec<Func*> likely = open ? Vec<Func*>() : ftlx_likely(info.fty, sk);
+            if (info.built_fns == via_base.size() && info.built_cls == likely.size()) continue;
+            info.built_fns = via_base.size(), info.built_cls = likely.size(), changed = true;
+            ftlx_dispatcher(info.fn, info.fty, via_base, likely);
+            continue;
+        }
+#endif
         Vec<Func*> merged;
         if (unit_langs_ && !open && via_base.empty()) {
             if (info.c_key.empty()) {
@@ -2171,6 +2188,14 @@ bool Parser::build_fn_dispatchers() {
             return t;
         };
         if (table) d->rare.own().fp_table.push_back({0, arm_of(nullptr)});
+#ifdef FTLC_EXT_FNPTR
+        if (Ftlx::real_fnptr) {
+            Type* own = arena().make<Type>(plain());
+            sw->expr = cond_of({long_type, bin(ExprKind::Gt, int_type, id_e, int_lit(0, long_type, loc)),
+                                int_lit(1, long_type, loc), var_node(idv, long_type, loc)}, loc);
+            finish(call_dispatcher(dispatcher_for(own, false), var_node(idv, long_type, loc), make_args(), loc), 1);
+        } else
+#endif
         for (Func* f : *all) {
             if (table && (open || data_arms || cxx() || f->ty->params.size() - f->hidden == args_end - first)) {
                 Func* t = arm_of(f);

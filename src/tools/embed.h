@@ -190,6 +190,10 @@ inline fs::path library_source(const fs::path& rt, StringView name, StringView e
     return fs::is_directory(rt / name, error) ? rt / name : rt / (String(name) + String(ext));
 }
 
+#ifdef FTLC_EXT_FNPTR
+inline fs::path ext_dir(const fs::path& src) { return src.parent_path() / "ext"; }
+#endif
+
 inline String runtime_text(const fs::path& runtime, StringView arch, StringView os) {
     fs::path rt = runtime.parent_path();
     String family(arch.starts_with("wasm") ? "wasm" : arch);
@@ -197,7 +201,11 @@ inline String runtime_text(const fs::path& runtime, StringView arch, StringView 
         std::error_code error;
         return fs::is_regular_file(path, error) ? read(path) : String();
     };
-    return part(rt / "os" / (String(os) + "_sys.h")) + library_text(runtime, os) + part(rt / "arch" / (family + ".c"))
+    return part(rt / "os" / (String(os) + "_sys.h")) + library_text(runtime, os)
+#ifdef FTLC_EXT_FNPTR
+           + library_text(ext_dir(rt.parent_path()) / "rt", os)
+#endif
+           + part(rt / "arch" / (family + ".c"))
            + (os != "linux" && os != "wasi" ? part(rt / "os" / "linux.c") : String())
            + part(rt / "os" / (String(os) + ".c"));
 }

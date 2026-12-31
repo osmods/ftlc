@@ -364,6 +364,14 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         const auto& g = m.globals[i];
         if (g.zero || !glob_live[i]) continue;
         for (auto& r : g.relocs) {
+#ifdef FTLC_EXT_FNPTR
+            if (r.global_index < 0 && r.string_index < 0) {
+                const IR::Function* f = r.addend < 0 ? nullptr : m.ext.fns[usize(r.addend)];
+                u64 at = f && f->text_pos >= 0 ? image_base + text_off + u64(f->text_pos) : 0;
+                std::memcpy(image_at(glob_addr[i]) + r.offset, &at, 8);
+                continue;
+            }
+#endif
             u64 v = (r.global_index >= 0 ? glob_addr[r.global_index] : str_addr[r.string_index])
                 + u64(r.addend);
             std::memcpy(image_at(glob_addr[i]) + r.offset, &v, 8);

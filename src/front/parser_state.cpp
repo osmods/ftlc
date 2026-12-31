@@ -1454,6 +1454,7 @@ Type* Parser::typedef_named(u32 sym) const {
 
 Func* Parser::rt(StringView name) {
     Func* f = runtime_func(name);
+    FNP_NOTE(if (!f) f = ftlx_runtime(name))
     if (!f) fatal("internal: runtime function '{}' missing", name);
     use(f);
     return f;

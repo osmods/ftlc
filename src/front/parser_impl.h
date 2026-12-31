@@ -3665,6 +3665,9 @@ class Parser : TokenCursor, ParseState, SoftState {
     Expr* wrapper_copy_source(Type* cls, Expr* c, SrcLoc loc);
     Expr* call_function(Expr* w, Vec<Expr*>& args, SrcLoc loc);
     bool build_fn_dispatchers();
+#ifdef FTLC_EXT_FNPTR
+#include "ftlx/parser_members.inc"
+#endif
     struct LiveObj {
         Var* v;
         u32 depth;

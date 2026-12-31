@@ -1,0 +1,196 @@
+// ftlc-ext: switches and data shared by the front end, the IR and the ELF writer.
+#pragma once
+#include "support/common.h"
+#include "targets.h"
+#include <deque>
+#include <functional>
+#include <dirent.h>
+#include <list>
+#include <memory>
+#include <set>
+
+namespace Ftl {
+struct Func;
+struct Program;
+struct Type;
+struct Var;
+namespace IR {
+struct Function;
+}
+}
+
+namespace Ftl::Ftlx {
+
+inline bool real_fnptr = false;
+bool same_type(const Type* a, const Type* b);
+inline bool tables = false;  // C++ classes, exceptions and names across files: ftlx/cxx/cxx.cpp
+inline bool gnu_std = false;  // -stdlib=libstdc++: g++'s C++ library in place of ftlc's own: ftlx/stdcxx/gnu_std.cpp
+inline bool gnu = false;     // -fabi=gnu: the same in the form of g++ and clang: ftlx/gnu/gnu.cpp (tables is on too)
+constexpr bool supported = target_is_x64 && target_os_linux;
+
+enum : u8 { ClsNone, ClsInteger, ClsSse, ClsSseUp, ClsX87, ClsMemory };
+
+// The program may assign stdin, stdout or stderr: ftlx/libc/assigned.cpp.
+inline bool std_assigned = false;
+
+// Dynamic linking, part B.
+struct LibraryData {
+    u64 value, size;
+};
+struct Library {
+    String path, soname;
+    UnorderedMap<String, String> defines;  // name -> version, or empty
+    Vec<String> needs;
+    bool as_needed = false;
+    bool object = false;  // stands for the .o files: nothing to load
+    bool of_the_system = false;  // a part of the system's C or C++ library
+    UnorderedMap<String, LibraryData> data;  // its variables
+};
+// A .o file of another compiler: ftlx/foreign/foreign.h.
+struct ForeignObject {
+    String path;
+    StringView bytes;
+    bool member;  // of an archive: only linked if needed
+};
+// A real .o file: ftlx/objects/object.inc.
+constexpr StringView object_magic = "FTLXOBJ1\n";
+struct Object {
+    String path, bytes;
+};
+struct Dynamic {
+    Vec<Object> objects;
+    Vec<ForeignObject> objects_of_others;
+    Vec<String> objects_of_others_last;  // archives that are read if a name is missing at the end
+    bool unit = false;  // -c -fobject-code: one file, compiled as a library is, written as such a .o
+    int unit_level = 0;
+    bool meets() const { return unit || !objects_of_others.empty(); }  // another file may have the same definitions: which of them are shared must be known
+    String soname, runpath;
+    Vec<Library> libs;
+    // Names a shared library keeps to itself: declared with visibility("hidden"), or not marked with -fvisibility=hidden.
+    UnorderedMap<u32, bool> hidden_names;
+    UnorderedSet<String> own;  // --own: functions that stay ftlc's with the system's C library
+    bool hidden_default = false;
+    bool shared = false;
+    bool export_all = false;
+    bool system = false;  // part C: the C library is the system's
+    bool own_memory = false;
+    bool owns(StringView n) const { return !own.empty() && own.contains(String(n)); }
+    bool none = false;    // -nostdlib: there is none, and no startup code
+    bool hidden(u32 name) const {
+        auto it = hidden_names.find(name);
+        return it == hidden_names.end() ? hidden_default : it->second;
+    }
+    bool foreign() const { return system || none; }  // printf is not the runtime's
+    bool active() const { return shared || export_all || system || !libs.empty(); }
+};
+inline Dynamic dyn;
+// --own=memory: what one of these hands out, the others take back.
+constexpr const char* memory_names[] = {"malloc", "free", "calloc", "realloc", "reallocarray", "aligned_alloc", "posix_memalign", "memalign", "valloc",
+                                        "pvalloc", "malloc_usable_size", "free_sized", "free_aligned_sized"};
+inline bool is_memory(StringView n) {
+    for (const char* m : memory_names)
+        if (n == m) return true;
+    return false;
+}
+inline bool own_call = false;  // printf(...) is being compiled as fprintf(stdout, ...)
+inline bool files_apart() { return !dyn.system || own_call || dyn.owns("fprintf"); }  // fprintf may be taken apart as upstream does
+inline bool own_printf() { return !dyn.foreign() && !std_assigned; }  // printf may be taken apart as upstream does
+
+inline u32 std_symbol = 0;     // the program's word std
+inline u32 std_ns = ~0u;       // and its namespace, once there
+inline int std_unordered = 2;  // what partial_ordering::unordered holds
+// long double _Complex: ext/rt/complex.c. The names stand here because every string in src/ is a name that all programs read (mkimage's compiler_names).
+inline constexpr const char* cld[] = {"__ftl_cld_mk", "__ftl_cld_add", "__ftl_cld_sub", "__ftl_cld_mul", "__ftl_cld_div", "__ftl_cld_eq",
+    "__ftl_cld_conj", "__ftl_cld_cproj", "__ftl_cld_neg"};
+constexpr u8 call_stays = 3;  // Expr::bit_offset of a call, Inst::spare: never inlined (ftlx/stdcxx/gnu_throw.cpp)
+inline i64 cxx_standard = 0;  // the value of __cplusplus for the -std= that was asked for; 0: none was
+
+// What the front end hands to lowering.
+struct ProgramExt {
+    Vec<Func*> fns;  // by number, from 0
+    UnorderedMap<usize, i64> member_slots;  // -fabi=gnu: of a virtual function's number, what a pointer to it holds
+    UnorderedMap<const Var*, usize> fn_vars;  // the target of a relocation that is a function's address: ftlx/fnptr/fn_number.h
+    UnorderedMap<const Func*, String> imports;
+    UnorderedSet<const Func*> marshalled;  // imports whose body rearranges the arguments
+    UnorderedSet<String> optional;  // imports declared weak: null if nobody defines them
+    UnorderedMap<const Var*, String> var_imports;
+    Vec<Pair<String, usize>> exports;  // name, index in fns
+    Vec<Pair<String, Var*>> var_exports;
+    const Var* frames = nullptr;  // how the unwinder gets through this file's frames: ftlx/stdcxx/gnu_throw.cpp
+    UnorderedSet<const Var*> shared_tls;  // exported thread-locals that several modules define
+    UnorderedSet<const Var*> plain_tls;   // those of them without a constructor: nothing has to run before a thread's first use
+    UnorderedSet<String> weak, hidden;  // exports of a .o file: others may define it too; stays in the program or library
+    Vec<String> inside;  // of a .o file: functions of the C library that it calls and has compiled in
+    UnorderedMap<const Var*, Func*> var_calls;  // errno: a function returns its address
+    Func* tls_get_addr = nullptr;
+    isize start = -1;  // index in fns of the program's entry
+    Vec<String> ns_names;  // by StructDef::ns: "a::b::"
+    Vec<u32> sites;        // lines where a call's own place was asked for (std::source_location::current() as a default argument, __builtin_LINE())
+    UnorderedMap<const Type*, String> enum_names;
+    UnorderedSet<const Type*> local_enums;  // declared in a function: the name doesn't say which
+};
+
+// A word in static data that the ELF writer or the loader fills in.
+struct Slot {
+    enum Kind : u8 { Address, TlsModule, TlsOffset, Jump, SelfDynamic, SelfAddress, SelfTls };
+    String symbol;
+    i64 addend = 0;
+    i32 global;
+    u32 offset;
+    i32 own = -1;  // a thread-local of this module, instead of a symbol
+    Kind kind;
+    bool optional = false;
+};
+// What the link of other compilers' object files leaves to the ELF writer: ftlx/foreign/foreign.inc.
+struct ForeignTarget {
+    enum Kind : u8 { Null, Text, Data, Fn, Absolute };
+    Kind kind = Null;
+    i32 index = 0;  // Data: the global; Fn: the number in ModuleExt::fns
+    u64 at = 0;     // Text: counted from Foreign::text
+};
+struct ForeignFix {
+    enum Kind : u8 { Pc32, Pc64, Abs32, Abs32S, Abs64, TpOff32, TpOff64, DtpOff32, DtpOff64 };
+    ForeignTarget at, to;
+    i64 addend;
+    Kind kind;
+    const String* from;
+};
+struct ForeignCopy {
+    i32 global;
+    Vec<String> names;
+};
+struct Foreign {
+    usize text = 0;
+    Vec<ForeignFix> fixes;
+    Vec<i32> keep;
+    Vec<Pair<IR::Function*, u64>> fns;
+    UnorderedMap<String, usize> canonical;  // functions of a library whose address is that of a jump in the program
+    Vec<ForeignCopy> copies;
+    i32 init = -1, fini = -1;
+};
+struct ModuleExt {
+    Foreign foreign;
+    Vec<IR::Function*> fns;
+    Vec<Pair<IR::Function*, String>> imports;  // of a .o file: the link puts the named function in its place
+    Vec<Slot> slots;
+    Vec<Pair<String, usize>> exports;
+    Vec<Pair<String, i32>> var_exports;
+    UnorderedSet<String> weak, hidden, optional;
+    Vec<String> inside;
+    UnorderedMap<i64, i32> var_slot;  // global -> the slot holding its address
+    UnorderedMap<i64, i32> tls_slot;  // global -> its {module, offset} pair
+    UnorderedMap<i64, Func*> var_call;
+    Vec<i32> frames;  // globals in the form of .eh_frame
+    i32 slot0 = 0;
+    i32 keep = -1;
+    isize start = -1;
+    Vec<u32> string_order;  // if an edit has put strings between others: Module::strings in the order they are laid out in
+    Vec<u32> global_order;  // the same for Module::globals; those that come later stand behind them
+    usize global_at(usize n) const { return n < global_order.size() ? global_order[n] : n; }
+};
+
+}
+
+#include "ftlx/objects/object.h"
+#include "ftlx/foreign/foreign.h"
+

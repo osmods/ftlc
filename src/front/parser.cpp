@@ -59,6 +59,13 @@ Program Parser::run() {
             std::memcpy(wg->data().data(), &id, 8);
             for (auto& [g, off, f] : prog_.weak_inits)
                 if (f == wf) std::memcpy(g->data().data() + off, &id, target_ptr_size);
+#ifdef FTLC_EXT_FNPTR
+            if (Ftlx::marks_fn()) {
+                ftlx_put_fn(wg, 0, id);
+                for (auto& [g, off, f] : prog_.weak_inits)
+                    if (f == wf) ftlx_put_fn(g, off, id);
+            }
+#endif
         }
     for (usize i = 0; i < prog_.funcs.size(); ++i)
         if (Func* f = prog_.funcs[i]; !f->body && !f->runtime && !f->link && !f->cls

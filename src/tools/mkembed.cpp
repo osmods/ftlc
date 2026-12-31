@@ -49,6 +49,13 @@ int main(int argc, char** argv) {
         std::sort(files.begin(), files.end());
         string lines;
         for (const fs::path& file : files) lines += file.string() + '\0' + Ftl::sha256_hex(Embed::read(src / file)) + '\n';
+#ifdef FTLC_EXT_FNPTR
+        files.clear();
+        for (const auto& entry : fs::recursive_directory_iterator(Embed::ext_dir(src)))
+            if (entry.is_regular_file()) files.push_back(entry.path());
+        std::sort(files.begin(), files.end());
+        for (const fs::path& file : files) lines += file.lexically_relative(Embed::ext_dir(src)).string() + '\0' + Ftl::sha256_hex(Embed::read(file)) + '\n';
+#endif
         write_if_changed(gen / "ftlc_src_digest.h", "#define FTLC_SRC_DIGEST \"" + Ftl::sha256_hex(lines) + "\"\n");
     } catch (const std::exception& e) {
         die(e.what());
