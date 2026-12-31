@@ -722,6 +722,7 @@ void Parser::write_const(Var* g, Type* ty, Expr* e, u32 off) {
 
 bool Parser::write_scalar(Var* g, Type* ty, Expr* e, u32 off) {
     u8* at = g->data().data() + off;
+    GNU_NOTE(if (Ftlx::two_words(ty) && e->kind == ExprKind::Int) return ftlx_gnu_member_data(g, off, e), true)
     FNP_FN(if (Ftlx::names_fn(e)) return ty->size == 8 && !ty->is_float() && (ftlx_put_fn(g, off, e->ival), true);)
     if (e->kind == ExprKind::Int && !ty->is_float()) return std::memcpy(at, &e->ival, ty->size), true;
     if (e->kind == ExprKind::Float) return write_float_const(at, ty->is_float() ? ty : e->ty, e->fval), true;

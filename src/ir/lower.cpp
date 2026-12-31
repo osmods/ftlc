@@ -1124,6 +1124,7 @@ class Lowerer {
             || (strings && (sd->std_string || (prog_.str_layout && sd->name == prog_.str_layout)));
     }
     Inst* load(const Type* t, Inst* addr, u8 tb = TbaaAny, bool vol = false) {
+        GNU_NOTE(if (Ftlx::gnu && t->mem_of) [[unlikely]] return ftlx_load_gnu(t, addr, tb, vol))
         if (barrier_access(t, vol)) {
             Ty ft = t->kind == TypeKind::Double ? Ty::F64 : t->kind == TypeKind::Float ? Ty::F32 : Ty::I64;
             Inst* r = asm_op(AsmOp::AtomicLoad, access_width(t), {iconst(0, Ty::I64), addr}, ft);
@@ -1144,6 +1145,7 @@ class Lowerer {
         store(t, offset(base, off), c);
     }
     void store(const Type* t, Inst* addr, Inst* v, u8 tb = TbaaAny, bool vol = false) {
+        GNU_NOTE(if (Ftlx::gnu && t->mem_of) [[unlikely]] return ftlx_store_gnu(t, addr, v, tb, vol))
         if (barrier_access(t, vol)) {
             if (t->kind == TypeKind::Float) v = to_f32(v);
             if (t->atomic && (v->ty == Ty::F32 || v->ty == Ty::F64)) v = emit(Op::Bitcast, v->ty == Ty::F32 ? Ty::I32 : Ty::I64, {v});
@@ -1901,6 +1903,7 @@ class Lowerer {
         if (e->kind == ExprKind::InitList) {
             if (!whole_elements(v->ty, e) && (v->ty->needs_zero_init() || !zero_padding(slot, v->ty, e)))
                 zero_fill(slot, v->ty->size);
+            GNU_NOTE(ftlx_null_members(slot, v->ty))
             init_list(slot, v->ty, e);
             return;
         }
@@ -2073,6 +2076,7 @@ class Lowerer {
     }
 
     void zero_owning(Inst* addr, const Type* t) {
+        GNU_NOTE(if (!t->zero_parts() && Ftlx::gnu) return zero_fill(addr, t->size), ftlx_null_members(addr, t))
         if (!t->zero_parts()) return zero_fill(addr, t->size);
         for (const BaseSpec& b : t->sd->bases)
             if (b.ty->needs_zero_init()) zero_owning(offset(addr, b.offset), b.ty);
@@ -3066,6 +3070,10 @@ class Lowerer {
 #ifdef FTLC_EXT_FNPTR
                 if (Ftlx::names_fn(e)) {
                     usize k = usize(e->ival - Ftlx::first_fn);
+#ifdef FTLC_EXT_GNU
+                    if (Ftlx::two_words(e->ty))
+                        if (auto it = prog_.ext.member_slots.find(k); it != prog_.ext.member_slots.end()) return iconst(it->second, Ty::I64);
+#endif
                     if (k >= prog_.ext.fns.size()) fatal(e->loc, "internal: the address of an unknown function");
                     if (!prog_.ext.imports.contains(prog_.ext.fns[k])) func_of(prog_.ext.fns[k]);
                     Inst* p = emit(Op::Load, Ty::I64, {global_addr(sh_.mod.ext.slot0 + i64(k))});
@@ -3156,6 +3164,7 @@ class Lowerer {
                 if (e->b->kind == ExprKind::InitList) {
                     Inst* dst = addr(e->a);
                     if (!e->a->ty->empty_class() && !zero_padding(dst, e->a->ty, e->b)) zero_fill(dst, e->a->ty->size);
+                    GNU_NOTE(ftlx_null_members(dst, e->a->ty))
                     init_list(dst, e->a->ty, e->b);
                     return dst;
                 }

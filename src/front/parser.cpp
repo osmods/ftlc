@@ -1050,6 +1050,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
             i64 mode_bytes = 0;
             u32 init_fn[2] = {};
             u32 alias_of = 0, section = 0;
+            GNU_NOTE(u32 ftlx_tag = 0)
             u32 host[3] = {};
             u32 init_prio = 0;
             int d = 0;
@@ -1108,6 +1109,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     if (a == "ext_vector_type") fatal_unsupported(t[i].loc(), Unsupported::ext_vector_type);
                     if (i + 2 < t.size() && t[i + 2].kind == Tok::StrLit && (a == "alias" || a == "section"))
                         (a == "alias" ? alias_of : section) = interner().intern(lx.strings[t[i + 2].str]) + 1;
+                    GNU_NOTE(if (Ftlx::gnu && a == "abi_tag") ftlx_tag = Parser::ftlx_abi_tag(lx, i))
                     if constexpr (target_has_host_names) host_name_attr(lx, i, a, host);
                     if (a == "init_priority" && i + 3 < t.size()
                         && t[i + 1].kind == Tok::LParen && t[i + 2].kind == Tok::IntLit && t[i + 3].kind == Tok::RParen) {
@@ -1138,6 +1140,8 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                                    .init_prio = init_prio, .alias = alias_of, .section = section, .format = format,
                                    .init_fn = {init_fn[0], init_fn[1]}, .nonnull = nonnull};
             rec.isa = target_isa;
+            GNU_NOTE(rec.ftlx_tag = ftlx_tag)
+            GNU_NOTE(if (ftlx_tag && class_head) { LexResult::AttrRec own; own.at = u32(w), own.cls = true, own.ftlx_tag = ftlx_tag; lx.attrs.push_back(own); })
             auto after_width = [&]() -> usize {
                 if (w == from || t[w - 1].kind == Tok::Colon) return 0;
                 for (usize k = w, d = 0; k > from; --k) {
@@ -1218,7 +1222,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                 place_vector_size(t, from, w, i, at, vsize, cxx ? sym_gvec_mark : sym_vsize_mark);
             }
             if (!class_head
-                && (rec.fn || rec.isa || rec.align || rec.init_prio || rec.alias || rec.section || rec.format || rec.nonnull
+                && (GNU_FN(rec.ftlx_tag ||) rec.fn || rec.isa || rec.align || rec.init_prio || rec.alias || rec.section || rec.format || rec.nonnull
                     || init_fn[0] || init_fn[1] || host[0] || host[1] || host[2])) {
                 rec.at = u32(w);
                 lx.attrs.push_back(rec);
@@ -1270,7 +1274,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                         else if (t[k - 1].kind == Tok::LBrack && --d == 0) break;
                     if (--k > from && t[k - 1].kind == Tok::Ident) decl = &t[k - 1];
                 }
-                if (decl && interner().name(decl->sym) != label)
+                if (decl && (interner().name(decl->sym) != label GNU_FN(|| (Ftlx::gnu && cxx && prev.kind == Tok::RParen))))  // (without C++'s name)
                     lx.asm_labels[u64{decl->sym} << 32 | decl->line] = interner().intern(label);
                 if (prev.kind == Tok::Ident) {
                     for (usize k = w; k > from; --k) {
@@ -1400,6 +1404,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                 Vec<Token> align_arg;
                 String msg;
                 u32 alias_of = 0, section = 0;
+                GNU_NOTE(u32 ftlx_tag = 0)
                 u32 host[3] = {};
                 u32 hint = 0;
                 for (usize k = i + 2, d = 0; k < j; d += nesting(t[k++].kind)) {
@@ -1414,6 +1419,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     if (a == "ms_abi") fatal_unsupported(t[k].loc(), Unsupported::ms_abi);
                     nua |= sym == sym_nua;
                     if (a == "deprecated") fattrs |= FnAttr::Deprecated;
+                    GNU_NOTE(if (Ftlx::gnu && (a == "abi_tag" || a == "__abi_tag__")) ftlx_tag = Parser::ftlx_abi_tag(lx, k))
                     if (k + 2 < j && t[k + 2].kind == Tok::StrLit) {
                         const String& str = lx.strings[t[k + 2].str];
                         if (sym == sym_target) fattrs |= target_attrs(str, target_isa);
@@ -1463,6 +1469,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                                        .cls = class_head, .init_prio = init_prio, .alias = alias_of,
                                        .section = section, .init_fn = {init_fn[0], init_fn[1]}};
                 rec.isa = target_isa;
+                GNU_NOTE(rec.ftlx_tag = ftlx_tag)
                 if (class_head) rec.fn &= FnAttr::NoDiscard | FnAttr::Deprecated;
                 if (!msg.empty() && (rec.fn & (FnAttr::NoDiscard | FnAttr::Deprecated))) {
                     lx.attr_texts.push_back(msg);
@@ -1518,7 +1525,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     gnu.suffix |= SufGnuAligned;
                     place_aligned(gnu, align_arg, false, i, rec.align);
                 }
-                if (rec.fn || rec.isa || rec.align || rec.init_prio || rec.alias || rec.section || init_fn[0] || init_fn[1]
+                if (GNU_FN(rec.ftlx_tag ||) rec.fn || rec.isa || rec.align || rec.init_prio || rec.alias || rec.section || init_fn[0] || init_fn[1]
                     || host[0] || host[1] || host[2]) {
                     rec.at = u32(w);
                     lx.attrs.push_back(rec);

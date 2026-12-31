@@ -233,6 +233,7 @@ const VBase* Parser::vbase_path(Type* base, Type* derived, u32* off) {
 }
 
 Expr* Parser::vbase_lvalue(Expr* obj, const VBase& v) {
+    GNU_NOTE(if (Ftlx::gnu) return ftlx_gnu_vbase(obj, v))
     return un(ExprKind::Deref, v.ty, member(obj, v.ptr_offset, ptr(v.ty)));
 }
 
@@ -811,6 +812,7 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
     f->hides_rt = lib_set;
     if (!lx_.asm_labels.empty() || f->extern_c || (unit_langs_ && f->c_linkage == 1)) [[unlikely]] {
         u32 label = asm_label(name, loc);
+        GNU_NOTE(if (label && Ftlx::gnu && cxx()) ftlx_labels_[f] = label)
         if (u32 sym = label ? label : depth() == 0 && !decl_internal_ && (f->extern_c || !cxx()) ? name : 0) {
             auto [it, fresh] = asm_symbol_funcs_.try_emplace(sym, f);
             if (Func* o = it->second; !fresh && f->extern_c && o->extern_c && o->name == f->name && !same_signature(o->ty, f->ty)

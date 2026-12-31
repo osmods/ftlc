@@ -1687,7 +1687,7 @@ struct ConstEval {
         bool cmp = e->kind >= ExprKind::Eq && e->kind <= ExprKind::Ge;
         Type* ot = cmp ? e->a->ty : e->ty;
         auto side = [&](Expr* x) {
-            return cmp && from_ptr(x) && x->ty->size >= target_ptr_size && x->a->ty->base->kind != TypeKind::Func
+            return (cmp GNU_FN(|| (Ftlx::gnu && e->kind == ExprKind::Sub && from_ptr(e->a) && from_ptr(e->b)))) && from_ptr(x) && x->ty->size >= target_ptr_size && x->a->ty->base->kind != TypeKind::Func
                 ? operand(x->a) : operand(x);
         };
         i64 a = side(e->a), b = side(count_or_b(e));
@@ -3025,6 +3025,7 @@ bool Parser::image_relocs(ConstEval& ev, u32 b, Type* t, Var* self, const Vec<u3
         i64 idx = s == str_of.end() ? -1 : s->second;
         Var* target = nullptr;
         if (auto g = global_of.find(blk); idx < 0 && g != global_of.end()) target = g->second;
+        GNU_NOTE(if (Ftlx::gnu && blk == b && self->global && !self->tls) target = self)  // std::string points into itself
         FNP_FN(if (i64 id = Ftlx::marks_fn() && idx < 0 && !target ? ev.fn_number(ptr) : 0) target = ftlx_fn_var(id);)
         if (idx < 0 && !target) return false;
         Var::Reloc r{off, i32(idx)};

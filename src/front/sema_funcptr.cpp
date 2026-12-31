@@ -316,6 +316,7 @@ Type* Parser::member_ptr_type(Type* cls, Type* member, bool const_fn) {
         *t = *ptr(func(member->base, std::move(ps), member->variadic));
         t->base->nx = member->nx;
         t->base->count = member->count;
+        GNU_NOTE(if (Ftlx::gnu) t->size = 16)
     } else {
         *t = *long_type;
         t->base = member;
@@ -766,6 +767,7 @@ Expr* Parser::apply_member_ptr(Expr* obj, bool via_ptr, Expr* pm, SrcLoc loc) {
         Expr* b = mk(ExprKind::Comma, bt, loc);
         b->a = cast(op, ptr(mt->mem_of));
         b->b = pm;
+        GNU_NOTE(if (Ftlx::gnu) ftlx_gnu_member_call(b, mt))
         return b;
     }
     Type* et = mt->base;
@@ -791,6 +793,7 @@ Expr* Parser::member_ptr_conversion(Expr* e, Type* to) {
     if (is_base_of(from_cls, to_cls, &off) && !vbase_path(from_cls, to_cls, &vo)) delta = off;
     else if (is_base_of(to_cls, from_cls, &off) && !vbase_path(to_cls, from_cls, &vo)) delta = -i64(off);
     else return nullptr;
+    GNU_NOTE(if (Ftlx::gnu && to->kind == TypeKind::Ptr && delta) return ftlx_gnu_member_cast(e, to, delta))
     if (to->kind == TypeKind::Ptr) {
         auto& v = mfp_bases_[sig_key(to->base)];
         String bs = sig_key(e->ty->base);

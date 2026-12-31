@@ -320,6 +320,7 @@ Stmt* Parser::try_stmt(SrcLoc loc, Vec<Stmt*>* prefix, bool rethrow, const TryPa
                     auto code = [&] { return bin(ExprKind::Sub, long_type, int_lit(-1, long_type, hl), var_ref(k, hl)); };
                     Expr* via = deref(cast(bin(ExprKind::Add, long_type, var_ref(pv, hl), cast(cast(code(), uint_type), long_type)),
                                            ptr(long_type)), hl);
+                    GNU_NOTE(if (Ftlx::gnu) via = ftlx_gnu_caught(pv, k, hl))
                     via = bin(ExprKind::Add, long_type, via, bin(ExprKind::Shr, long_type, code(), int_lit(32, int_type, hl)));
                     Expr* adj = mk(ExprKind::Cond, long_type, hl);
                     adj->a = bin(ExprKind::Ne, int_type, var_ref(pv, hl), int_lit(0, long_type, hl));

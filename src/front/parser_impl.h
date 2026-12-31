@@ -4462,6 +4462,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     const char* sf_name(const Type* t) const {
         static const char* const names[] = {"long double", "_Float128", "_Float16", "__bf16"};
         static const char* const cxx_names[] = {"long double", "_Float128", "_Float16", "std::bfloat16_t"};
+        GNU_NOTE(if (ftlx_f128_ && t->sd == ftlx_f128_->sd) return "__float128")
         return (cxx() ? cxx_names : names)[sf_index(t)];
     }
     static const char* sf_prefix(const Type* t) {

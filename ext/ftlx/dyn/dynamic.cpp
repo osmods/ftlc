@@ -442,6 +442,10 @@ bool Parser::ftlx_dynamic() {
             continue;
         String n(interner().name(v->name));
         // (std::string s; is _Z1sB5cxx11)
+#ifdef FTLC_EXT_GNU
+        if (Ftlx::gnu && !ftlx_ns_tags_.empty() && !extern_c_vars_.contains(v->name))
+            if (const String tags = ftlx_gnu_tags(v->ty, nullptr, 0, nullptr); !tags.empty()) n = "_Z" + std::to_string(n.size()) + n + tags;
+#endif
         if (v->weak_undef && Ftlx::dyn.shared && v->referenced) v->weak_undef = false, v->undefined = true, x.optional.insert(n);
         if (v->undefined) {
             if (!v->referenced || !(Ftlx::dyn.shared || ftlx_offered_.contains(n))) continue;

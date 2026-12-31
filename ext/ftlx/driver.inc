@@ -51,6 +51,10 @@ bool ftlx_option(Options& o, int argc, char** argv, int& i) {
 #ifdef FTLC_EXT_CXX
     if (a == "-fclass-tables" || a == "-fno-class-tables") return ftlx_args.tables = a[2] == 'c', true;
 #endif
+#ifdef FTLC_EXT_GNU
+    if (a == "-fabi=gnu" || a == "-fabi=ftlc") return Ftl::Ftlx::gnu = a.ends_with("gnu"), true;
+    if (a.starts_with("-fabi=")) Ftl::fatal("%s: the choices are -fabi=ftlc (the default) and -fabi=gnu", a.data());
+#endif
 #endif
     return false;
 }

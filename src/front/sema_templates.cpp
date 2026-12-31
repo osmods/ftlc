@@ -3169,6 +3169,7 @@ void Parser::type_key_to(Type* t, String& k) {
         type_key_to(plain.kind == TypeKind::Long ? plain.base : &plain, k);
         return;
     }
+    GNU_NOTE(if (ftlx_f128_ && t->kind == TypeKind::Struct && t->sd == ftlx_f128_->sd) return k += "__float128", void())
     if (c_enum_keys_ && (t->is_enum || t->kind == TypeKind::UInt) && !t->chr && !scoped_enum(t)) [[unlikely]]
         if (const char* s = t->kind == TypeKind::Int || t->kind == TypeKind::UInt ? "int" : Types::scalar_str(t)) {
             k += s;
@@ -3631,6 +3632,7 @@ Vec<TArg> Parser::parse_template_arg_list(TemplateDef* td_in, const Vec<Template
                     Type* t = static_cast<Type*>(e->p);
                     if (t->kind == TypeKind::TParam && t->pack && !t->ntv) tpk = t;
                 }
+            GNU_NOTE(if (ftlx_naming_ && !tt_param && ftlx_note_value(v, type_param)) continue;)
             if (tpk) {
                 pos_ += 2;
                 if (tpk->count == Type::unknown_count) {
@@ -5305,6 +5307,10 @@ Type* Parser::instantiate_class(TemplateDef* td, Vec<TArg> args) {
                        || (!a.ty && !a.tt() && !a.obj() && a.vph == 2) || (a.tt() && a.tt()->ttp_index >= 0);
                });
     if (dep) {
+#ifdef FTLC_EXT_GNU
+        if (ftlx_naming_ && !td->runtime && td->ttp_index < 0 && args.size() < td->params.size() && !td->params.back().is_pack)
+            args = template_args(td, std::move(args));
+#endif
         Type* t = dep_type();
         t->tmpl = td;
         for (const TArg& a : args) {
@@ -7125,8 +7131,10 @@ void Parser::build_pattern(TemplateDef* td) {
             ds.ty = dep_type();
         }
         u32 name;
+        GNU_NOTE(if (ftlx_naming_ == td && ds.is_auto) ds.ty = ftlx_note_auto(ds);)
         td->pattern = declarator(ds, &name, &params);
     }
+    GNU_NOTE(if (ftlx_naming_ == td) ftlx_note_constraints(td);)
     in_pattern_ = sv_pat;
     sfinae_fail_ = sv_fail;
     for (Var* p : params) td->pattern_defaults.push_back(p->dflt_pos != 0);

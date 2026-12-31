@@ -93,6 +93,15 @@ void run_on_workers(usize extra, const Function<void()>& job);
 #define CXX_FN(...)
 #define CXX_PICK(with, without) without
 #endif
+#ifdef FTLC_EXT_GNU  // -fabi=gnu
+#define GNU_NOTE(...) __VA_ARGS__;
+#define GNU_FN(...) __VA_ARGS__
+#define GNU_PICK(with, without) with
+#else
+#define GNU_NOTE(...)
+#define GNU_FN(...)
+#define GNU_PICK(with, without) without
+#endif
 
 struct SrcLoc;
 extern thread_local jmp_buf* worker_fatal_jmp;

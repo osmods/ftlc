@@ -273,6 +273,7 @@ struct StructDef {
     u32 field_index_n = 0;
     u32 dsize = 0;
     u32 nvsize = 0;
+    GNU_NOTE(u32 ftlx_nvalign = 0)  // -fabi=gnu: alignment without the virtual bases, if it has any
     i32 class_id = -1;
     u32 cid_offset = 0;
     SrcLoc pos_init{};

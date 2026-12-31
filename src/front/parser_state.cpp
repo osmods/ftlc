@@ -25,6 +25,7 @@ void Parser::track_constructed(Expr*& seq, Expr* obj, Type* t, SrcLoc loc, bool 
     seq = comma(seq, assign(var_ref(pv, loc), addr_of(obj)));
     live_.push_back({pv, depth(), true});
     live_.back().sub = sub;
+    GNU_NOTE(if (Ftlx::gnu && sub) ftlx_parts_[pv] = obj)
 }
 
 Vec<usize> Parser::elem_temp_starts(const Vec<Expr*>& args) {

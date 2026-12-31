@@ -319,14 +319,15 @@ bool Parser::owning_value_member(const Entry* e, usize k) const {
 Type* Parser::nested_type_full(Type* base) {
     if ((base->kind == TypeKind::TParam || (base->kind == TypeKind::Dep && base->count != Type::ctad_count))
         && is(Tok::ColonColon) && peek(1).kind == Tok::Ident) {
-        while (tree_mode_ && is(Tok::ColonColon) && peek(1).kind == Tok::Ident && peek(2).kind != Tok::Lt) {
+        while (GNU_PICK((tree_mode_ || ftlx_naming_), tree_mode_) && is(Tok::ColonColon) && peek(1).kind == Tok::Ident && peek(2).kind != Tok::Lt) {
             auto* n = arena().make<DepNode>();
             n->op = DepOp::Member, n->sym = peek(1).sym, n->pos = u32(pos_), n->qual = base;
             base = dep_type();
             base->set_dep(n);
             pos_ += 2;
         }
-        if (tree_mode_ && !(is(Tok::ColonColon) && peek(1).kind == Tok::Ident)) return base;
+        if (GNU_PICK((tree_mode_ || ftlx_naming_), tree_mode_) && !(is(Tok::ColonColon) && peek(1).kind == Tok::Ident)) return base;
+        GNU_NOTE(ftlx_inexact_ = true)
         tree_lossy_ |= tree_mode_;
         while (is(Tok::ColonColon) && peek(1).kind == Tok::Ident) {
             pos_ += 2;
@@ -1090,6 +1091,7 @@ DeclSpec Parser::decl_spec_impl(Type* base, bool is_const) {
                     pos_ += 4;
                     continue;
                 }
+                GNU_NOTE(if (ftlx_naming_ && n == "decltype" && peek(1).kind == Tok::LParen) { base = ftlx_note_decltype(); continue; })
                 if (n == "decltype" && cxx() && peek(1).kind == Tok::LParen && in_pattern_) {
                     next();
                     bool dep = false;
@@ -1683,6 +1685,7 @@ Type* Parser::struct_spec() {
             st->sd->deprecated |= (it->fn & FnAttr::Deprecated) != 0;
             st->sd->nodiscard |= (it->fn & FnAttr::NoDiscard) != 0;
             if (it->msg) class_msg_[st->sd] = &lx_.attr_texts[it->msg - 1];
+            GNU_NOTE(if (it->ftlx_tag) ftlx_class_tags_[st->sd] = it->ftlx_tag - 1)
         }
     }
     if (Type* o = is(Tok::Semi) && cxx() && !anon && !st->sd->complete && !st->sd->lazy ? st->sd->outer : nullptr;
@@ -3184,6 +3187,7 @@ Type* Parser::array_suffix_slow(Type* base) {
             vdims.push_back(nullptr);
             continue;
         }
+        GNU_NOTE(if (i64 n; ftlx_naming_ && ftlx_note_size(n)) { dims.push_back(n), vdims.push_back(nullptr), expect(Tok::RBrack); continue; })
         bool sv_ice = exchange(ice_, true);
         ice_ub_ = false;
         usize size_at = pos_;
@@ -6338,6 +6342,7 @@ void Parser::top_level() {
                 nss_.push_back({n, cur_ns_, inl, false, {}, {}, toks_[pos_ - 1].loc()});
                 inline_nss_ |= inl;
                 u32 id = u32(nss_.size() - 1);
+                GNU_NOTE(if (Ftlx::gnu && !in_runtime()) if (const u32 tag = attrs_in(pos_ - 1, pos_).ftlx_tag) ftlx_ns_tags_[id] = tag - 1)
                 if ((in_user_std || in_user_std_) && cur_ns_ == 0
                     && (interner().name(n) == "ranges" || interner().name(n) == "views"))
                     std_ranges_ns_.push_back(id);
@@ -9819,6 +9824,7 @@ Expr* Parser::new_expr(SrcLoc loc) {
                   loc
               )
           );
+    GNU_NOTE(if (Ftlx::gnu && zero) seq = comma(seq, ftlx_gnu_nulls(deref(var_ref(p, loc), loc))))
     Expr* made = comma(comma(seq, init), var_ref(p, loc));
     bool own_null = nothrow && !place;
     if ((alloc_fn && alloc_fn->is_noexcept) || null_ok || own_null) {
@@ -9967,6 +9973,10 @@ Expr* Parser::array_new(Type* t, Expr* n, SrcLoc loc, Expr* list, bool zero, boo
           )
         : rt_call(zero ? "__ftl_alloc" : "__ftl_alloc_raw", {bytes}, loc);
     alloc_mark(raw, 2);
+#ifdef FTLC_EXT_GNU
+    if (Ftlx::gnu && zero && ftlx_gnu_has_member(t))
+        fatal(loc, "a new array of '{}' set to zero isn't possible with -fabi=gnu yet: it has a pointer to a data member", Types::display(t));
+#endif
     Expr* al = align ? align : int_lit(t->align, ulong_type, loc);
     Expr* over = !align && t->align <= 16 ? nullptr
         : throws && !nothrow_new_
@@ -10228,6 +10238,7 @@ Expr* Parser::delete_expr(SrcLoc loc) {
                 cast(int_lit(0, int_type, loc), void_type), cast(body, void_type)}, loc);
         }
         body = comma(comma(get, set_top), body);
+        GNU_NOTE(if (Ftlx::gnu && !global) body = ftlx_gnu_delete(t, pv, body, loc))
     } else {
         body = comma(destroy_releasing(pv, nullptr, global, loc), release(var_ref(pv, loc)));
     }

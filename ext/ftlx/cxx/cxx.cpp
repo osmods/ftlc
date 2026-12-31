@@ -146,6 +146,12 @@ bool Parser::ftlx_cxx_variables() {
         prog_.ext.plain_tls.insert(vb_skip_flag_var_);
         changed |= ftlx_share(vb_skip_flag_var_, ftlx_versioned(String(interner().name(vb_skip_flag_var_->name))));
     }
+#ifdef FTLC_EXT_GNU
+    if (ftlx_vtt_next_) {
+        prog_.ext.plain_tls.insert(ftlx_vtt_next_);
+        changed |= ftlx_share(ftlx_vtt_next_, ftlx_versioned(String(interner().name(ftlx_vtt_next_->name))));
+    }
+#endif
     return changed;
 }
 
@@ -287,7 +293,15 @@ Var* Parser::ftlx_table(Type* c, u32 word) {
 }
 
 Pair<Var*, i64> Parser::ftlx_word_table(Type* c, u32 word) {
+#ifdef FTLC_EXT_GNU
+    if (!Ftlx::gnu) return {ftlx_table(c, word), 0};
+    const FtlxGroup& t = ftlx_gnu_group(c);
+    for (usize i = 0; i < t.parts.size(); ++i)
+        if (t.parts[i].word == word) return {t.g, t.first[i]};
+    fatal(SrcLoc{}, "internal: '{}' has no table for the word at {}", Types::display(c), word);
+#else
     return {ftlx_table(c, word), 0};
+#endif
 }
 
 // The word an object of class c gets: its number while constants are evaluated, else the table's address.

@@ -680,6 +680,7 @@ LexResult::AttrRec Parser::attrs_in(usize from, usize to) const {
         auto take = [](u32& to, u32 v) { to = v ? v : to; };
         take(r.init_prio, it->init_prio), take(r.alias, it->alias), take(r.format, it->format), take(r.msg, it->msg);
         take(r.section, it->section);
+        GNU_NOTE(take(r.ftlx_tag, it->ftlx_tag))
         take(r.init_fn[0], it->init_fn[0]), take(r.init_fn[1], it->init_fn[1]);
     }
     return r;
@@ -693,6 +694,7 @@ u16 Parser::declaration_attrs(Func* f, usize from, usize to) {
     if (a.fn & FnAttr::AlwaysInline) f->always_inline = true;
     f->attrs |= u16(a.fn & ~FnAttr::AlwaysInline);
     if (a.format) format_attr_[f] = a.format;
+    GNU_NOTE(if (a.ftlx_tag) ftlx_fn_tags_[f] = a.ftlx_tag - 1)
     if (a.msg && (a.fn & (FnAttr::NoDiscard | FnAttr::Deprecated))) attr_msg_[f] = &lx_.attr_texts[a.msg - 1];
     if (a.align) prog_.fn_align[f] = max(prog_.fn_align[f], a.align);
     if (a.nonnull) prog_.fn_nonnull[f] |= a.nonnull;
@@ -2052,6 +2054,7 @@ bool Parser::empty_conflict(StructDef* sd, Type* t, u32 o) {
             if (!b.is_virtual && empty_subobject_at(b.ty, b.offset, et, o)) return true;
         for (const Field& f : sd->fields)
             if (!f.bit_width && empty_subobject_at(f.ty, f.offset, et, o)) return true;
+        GNU_NOTE(if (Ftlx::gnu) for (const VBase& v : sd->vbases) if (empty_subobject_at(v.ty, v.offset, et, o)) return true)
     }
     return false;
 }
@@ -2293,10 +2296,18 @@ Type* Parser::class_body(Type* st, u32 name) {
         sd->cid_offset = 0;
         off = 8;
     }
+    GNU_NOTE(if (Ftlx::gnu) for (VBase& v : sd->vbases) v.offset = UINT32_MAX)  // (no place yet)
+    GNU_NOTE(const bool ftlx_first = Ftlx::gnu && base_poly && poly_base)  // (g++ places this base before the others)
+#ifdef FTLC_EXT_GNU
+    if (ftlx_first)
+        std::rotate(bases.begin(), bases.begin() + poly_base, bases.begin() + poly_base + 1),
+            std::rotate(flags.begin(), flags.begin() + poly_base, flags.begin() + poly_base + 1);
+#endif
     for (usize i = 0; i < bases.size(); ++i) {
         Type* b = bases[i];
         const BaseFlags& f = flags[i];
         u32 ba = sd->pragma_pack ? min<u32>(sd->pragma_pack, b->align) : b->align;
+        GNU_NOTE(if (Ftlx::gnu && b->sd->ftlx_nvalign) ba = min(ba, b->sd->ftlx_nvalign))
         if (f.is_virtual) {
             sd->bases.push_back({b, 0, true, f.access == 0, f.dependent, f.access});
             continue;
@@ -2319,6 +2330,12 @@ Type* Parser::class_body(Type* st, u32 name) {
         if (cxx() && provisional_.contains(b->sd))
             laid_out_with_[b->sd].push_back(st);
     }
+#ifdef FTLC_EXT_GNU
+    if (ftlx_first)
+        std::rotate(bases.begin(), bases.begin() + 1, bases.begin() + poly_base + 1),
+            std::rotate(flags.begin(), flags.begin() + 1, flags.begin() + poly_base + 1),
+            std::rotate(sd->bases.begin(), sd->bases.begin() + 1, sd->bases.begin() + poly_base + 1);
+#endif
     for (auto& [sym, a] : sd->bindings)
         if (a.ty && may_name_nested_type(sym) && sym < table_.size() && !table_[sym].empty() && table_[sym].back().p == a.ty)
             for (const BaseSpec& b : sd->bases) {
@@ -2342,6 +2359,7 @@ Type* Parser::class_body(Type* st, u32 name) {
         sd->cid_offset = bases[poly_base]->sd->cid_offset + sd->bases[poly_base].offset;
     }
     for (VBase& v : sd->vbases) {
+        GNU_NOTE(if (Ftlx::gnu) break)  // (the class table has their places)
         off = layout_round(off, target_ptr_size);
         v.ptr_offset = off;
         off = layout_add(off, target_ptr_size);
@@ -3780,7 +3798,8 @@ Type* Parser::class_body(Type* st, u32 name) {
     }
     if (declares_virtual && !base_poly)
         align = max(align, packed && !sd->unpacked_member ? min(packed, 8u) : 8u);
-    if (!sd->vbases.empty()) {
+    GNU_NOTE(if (Ftlx::gnu && !sd->vbases.empty()) off = ftlx_gnu_vbases(st, align, align_as, empty_subobjects_end))
+    if (!sd->vbases.empty() GNU_FN(&& !Ftlx::gnu)) {
         off = layout_round(off, align);
         sd->nvsize = off;
         for (VBase& v : sd->vbases) {
@@ -4613,6 +4632,7 @@ void Parser::finish_class(Type* st) {
         for (const BaseSpec& b : sd->bases)
             if (!pb && b.ty->sd->polymorphic && !b.is_virtual) pb = &b;
         if (pb) sd->vtable = pb->ty->sd->vtable;
+        GNU_NOTE(if (Ftlx::gnu && !pb) if (Type* p = ftlx_primary(st).first) sd->vtable = p->sd->vtable)
         bool base_virtual_dtor = false;
         for (const BaseSpec& b : sd->bases)
             if (b.ty->sd->polymorphic)
@@ -4705,6 +4725,7 @@ void Parser::finish_class(Type* st) {
             for (usize i = 0; i < sd->vtable.size(); ++i)
                 if (overrides(m, sd->vtable[i])) {
                     check_override(m, sd->vtable[i]);
+                    GNU_NOTE(if (Ftlx::gnu && ftlx_gnu_moves(m, sd->vtable[i])) { m->is_virtual = true; continue; })  // (another slot for its own result)
                     sd->vtable[i] = m;
                     m->vslot = i32(i);
                     m->is_virtual = true;
@@ -4936,7 +4957,9 @@ Expr* Parser::as_subobject(Type* base, Expr* call) {
     Var* flag = vb_skip_flag_var();
     if (prev && prev->kind == ExprKind::Assign && prev->a->kind == ExprKind::Var && prev->a->var == flag) return call;
     Expr* pre = nullptr;
+    GNU_NOTE(Expr* ftlx_part = Ftlx::gnu ? ftlx_gnu_pass(base, c->args()[0]) : nullptr)
     for (Expr*& a : c->args()) a = bind_once(a, pre, c->loc);
+    GNU_NOTE(pre = comma(pre, ftlx_part))
     *tail = comma(pre, comma(assign(var_ref(flag, {}), int_lit(1, int_type)), c));
     return call;
 }
@@ -4951,6 +4974,7 @@ Expr* Parser::vbase_init(Type* cls, Expr* self, const Vec<Pair<Type*, Vec<Expr*>
         assign(var_ref(sub, loc), var_ref(vb_skip_flag_var(), loc)),
         assign(var_ref(vb_skip_flag_var(), loc), int_lit(0, int_type))
     );
+    GNU_NOTE(if (Ftlx::gnu) read = comma(read, ftlx_gnu_enter(cls, self, sub)))
     if (cxx() && cls->sd->polymorphic && first_pure(cls)) return read;
     Expr* most = fill_vbptrs(cls, self, self, cls);
     for (const VBase& v : cls->sd->vbases) {
@@ -4983,6 +5007,7 @@ Expr* Parser::vbase_init(Type* cls, Expr* self, const Vec<Pair<Type*, Vec<Expr*>
 }
 
 Expr* Parser::fill_vbptrs(Type* sub, Expr* sub_obj, Expr* complete_obj, Type* complete) {
+    GNU_NOTE(if (Ftlx::gnu) return int_lit(0, int_type))
     Expr* seq = nullptr;
     for (const VBase& v : sub->sd->vbases) {
         u32 at = 0;
@@ -5237,6 +5262,7 @@ bool Parser::zero_default_ctor(Type* cls, int depth) {
         if (m->defaults_from(0)) return false;
     }
     if (declared && !dflt) return false;
+    GNU_NOTE(if (Ftlx::gnu && ftlx_gnu_has_member(cls)) return false)
     if (any_of(cls->sd->member_templates, &TemplateDef::is_ctor)) return false;
     for (const BaseSpec& b : cls->sd->bases)
         if (b.is_virtual || !zero_default_ctor(b.ty, depth + 1)) return false;
@@ -5307,6 +5333,12 @@ bool Parser::writes_whole(Type* t, u64 count, const Vec<Expr*>& args) {
 }
 
 Expr* Parser::zero_bytes(Expr* obj, SrcLoc loc) {
+    GNU_NOTE(Expr* const ftlx_nulls = Ftlx::gnu ? ftlx_gnu_nulls(obj) : nullptr)
+#ifdef FTLC_EXT_GNU
+    if (ftlx_nulls)
+        return comma(
+            rt_call("memset", {cast(addr_of(obj), ptr(void_type)), int_lit(0, int_type), int_lit(obj->ty->size, long_type)}, loc), ftlx_nulls);
+#endif
     return rt_call(
         "memset",
         {cast(addr_of(obj), ptr(void_type)), int_lit(0, int_type), int_lit(obj->ty->size, long_type)}, loc
@@ -6940,7 +6972,7 @@ Expr* Parser::copy_into(Expr* dst, Expr* src, SrcLoc loc, bool construct, InitKi
         done.push_back({part_obj, sub});
     };
     auto copy_vbase = [&](const VBase& v) {
-        Expr* d = vbase_lvalue(dst, v);
+        Expr* d = GNU_PICK(Ftlx::gnu && construct ? member(dst, v.offset, v.ty) : vbase_lvalue(dst, v), vbase_lvalue(dst, v));
         Expr* sv = vbase_lvalue(s, v);
         if (src_const) sv->ty = Types::qual(sv->ty, Type::cv_const);
         sv->xvalue = (src->xvalue || moving) && !no_move;
@@ -7319,6 +7351,7 @@ void Parser::method_body(Func* f, Vec<Var*>& params, Type* cls) {
             ),
             loc
         ));
+        GNU_NOTE(if (Expr* e = Ftlx::gnu ? ftlx_gnu_enter(cls, this_object(loc), dtor_sub_) : nullptr) outer->list().push_back(expr_stmt(e, loc)))
     }
     usize ctor_entry = outer->list().size();
     const FuncContracts* checked = contracts_of(f);
@@ -7334,6 +7367,7 @@ void Parser::method_body(Func* f, Vec<Var*>& params, Type* cls) {
         if (cnt) outer->list().push_back(expr_stmt(assign(var_ref(cnt, loc), int_lit(t->size / et->size, long_type)), loc));
         LiveObj lo{pv, fn_depth, true};
         lo.sub = sub, lo.vb_cond = vb_cond, lo.count = cnt;
+        GNU_NOTE(if (Ftlx::gnu && sub) ftlx_parts_[pv] = obj)
         live_.push_back(lo);
     };
     if (f->is_ctor) {
@@ -8056,6 +8090,7 @@ Expr* Parser::covariant_return(Expr* c, Type* rt, SrcLoc loc) {
 
 Expr* Parser::rebase(Type* c, Type* from, Var* p, u32 at, u32 io, SrcLoc loc) {
     if (c->sd->vbases.empty()) return nullptr;
+    GNU_NOTE(if (Ftlx::gnu && ftlx_one_) return ftlx_gnu_adjusted(p, loc))
     auto region = [&](u32 o) -> const VBase* {
         for (const VBase& v : c->sd->vbases)
             if (o >= v.offset && o < v.offset + max(base_extent(v.ty), 1u)) return &v;
@@ -8283,6 +8318,7 @@ Expr* Parser::typeid_object(Type* t, SrcLoc loc) {
     if (!e || e->kind != EntryKind::Type || !static_cast<Type*>(e->p)->sd->complete)
         fatal(loc, "'typeid' needs <typeinfo>, which is not included");
     Type* ti = static_cast<Type*>(e->p);
+    GNU_NOTE(if (Ftlx::gnu) return ftlx_gnu_typeid(t, ti, loc))
     StructDef* sd = t->is_struct() ? t->sd : nullptr;
     if (sd)
         if (auto it = class_typeids_.find(sd); it != class_typeids_.end()) return var_ref(it->second, loc);
@@ -9243,7 +9279,7 @@ Stmt* Parser::static_local(u32 name, Type* ty, SrcLoc loc, const DeclSpec& ds, u
         Expr* done = rt_call(
             "__ftl_guard_release", {addr_of(var_ref(guard, loc)), addr_of(var_ref(static_seq_, loc))}, loc
         );
-        claim->body = expr_stmt(comma(c, done), loc);
+        claim->body = expr_stmt(GNU_PICK(ftlx_gnu_static(name, g, guard, c, done, loc), comma(c, done)), loc);
         s->body = claim;
     }
     s->body->likely = -1;

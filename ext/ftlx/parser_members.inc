@@ -69,7 +69,11 @@
 #else
 #include "ftlx/cxx/none.inc"
 #endif
+#ifdef FTLC_EXT_GNU
+#include "ftlx/gnu/members.inc"
+#else
 #include "ftlx/gnu/none.inc"
+#endif
 #include "ftlx/stdcxx/none.inc"
 #ifdef FTLC_EXT_DYNAMIC
 #include "ftlx/dyn/members.inc"

@@ -131,7 +131,7 @@ bool Parser::ftlx_put_type(Type* t, String& r) {
             if (!t->copy_in) r += t->rref ? "&&" : "&", cv(t->pcv);
             return ftlx_put_type(t->base, r);
         case TypeKind::Array:
-            r += '[' + ( std::to_string(t->count)) + ']';
+            r += '[' + (GNU_FN(ftlx_is_expr(t->count) ? ftlx_expr_key(t->count) :) std::to_string(t->count)) + ']';
             return ftlx_put_type(t->base, r);
         case TypeKind::Func:
             r += '(';
@@ -255,6 +255,7 @@ bool Parser::ftlx_has_words(Type* t) {
 // In the declaration of a function template: a type or value of its parameters. (Everything upstream's pattern doesn't keep exactly returns false.)
 bool Parser::ftlx_put_dep(Type* t, String& r) {
     if (t->kind == TypeKind::TParam) return r += t->pack ? "(T" : "(t", r += std::to_string(t->count), r += ')', true;
+    GNU_NOTE(if (ftlx_is_expr(t->count)) return r += ftlx_expr_key(t->count), true)
     if (const DepNode* n = t->dep(); n && n->op == DepOp::Member)
         return r += "typename ", ftlx_put_type(n->qual, r) && (r += "::", r += interner().name(n->sym), true);
     if (!t->tmpl) return t->count == pattern_pack_marker && !t->params.empty() && (r += "... ", ftlx_put_type(t->params[0], r));
@@ -262,7 +263,7 @@ bool Parser::ftlx_put_dep(Type* t, String& r) {
     else if (!ftlx_put_template(t->tmpl, r)) return false;
     r += '<';
     for (Type* p : t->params)
-        if (p->kind == TypeKind::Void && p->copy_in) r += "(v" + ( std::to_string(p->count)) + "),";
+        if (p->kind == TypeKind::Void && p->copy_in) r += "(v" + (GNU_FN(ftlx_is_expr(p->count) ? ftlx_expr_key(p->count) :) std::to_string(p->count)) + "),";
         else if (!ftlx_put_type(p, r)) return false;
         else r += ',';
     return r += '>', true;

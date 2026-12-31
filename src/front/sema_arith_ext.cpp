@@ -18,6 +18,7 @@ Type* Parser::sf_type(u32 sym) {
 }
 
 Type* Parser::floatn_type(u32 sym) {
+    GNU_NOTE(if (Ftlx::gnu && sym == S___float128 && cxx() && !in_runtime()) return ftlx_float128())
     switch (sym) {
         case S__Float32: return float32_type;
         case S__Float64: return float64_type;
@@ -31,6 +32,7 @@ Type* Parser::floatn_type(u32 sym) {
 }
 
 Expr* Parser::sf_call(const Type* t, StringView op, Vec<Expr*> args, SrcLoc loc) {
+    GNU_NOTE(if (ftlx_f128_ && t->sd == ftlx_f128_->sd) return ftlx_float128_result(rt128(String(sf_prefix(t)) + String(op), std::move(args), loc)))
     return rt128(String(sf_prefix(t)) + String(op), std::move(args), loc);
 }
 
@@ -238,6 +240,7 @@ Expr* Parser::to_sf(Expr* e, Type* t) {
     }
     e = rvalue(e);
     if (same_sf(e->ty, t)) return e;
+    GNU_NOTE(if (is_sf(e->ty) && e->ty->sd->name == t->sd->name) return ftlx_as(e, t))  // (__float128 and _Float128)
     if (is_cplx(e->ty)) return to_sf(cplx_part(e, 0), t);
     if (e->ty->is_enum) check_scoped_from(e, t);
     SrcLoc loc = e->loc;
@@ -270,6 +273,7 @@ Expr* Parser::to_sf(Expr* e, Type* t) {
         if (e->ty->size == 2) return to_sf(from_sf(e, double_type), t);
         Type* q = sf_type(S___ftl_f128);
         if (is_ld(e->ty)) e = sf_call(q, "from_ld", {e}, loc);
+        GNU_NOTE(if (ftlx_f128_ && t->sd == ftlx_f128_->sd) return ftlx_as(e, t))
         static const char* const fns[] = {"to_ld", nullptr, "to_f16", "to_bf16"};
         return same_sf(t, q) ? e : sf_call(q, fns[sf_index(t)], {e}, loc);
     }

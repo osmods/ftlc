@@ -225,6 +225,7 @@ struct LexResult {
         u32 init_fn[2] = {};
         u64 nonnull = 0;
         u64 isa = 0;
+        GNU_FN(u32 ftlx_tag = 0;)  // abi_tag("name"): the name's symbol + 1
     };
     Vec<AttrRec> attrs;
     Vec<String> attr_texts;

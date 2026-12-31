@@ -48,6 +48,11 @@
 #ifdef FTLC_EXT_CXX
 #include "ftlx/cxx/cxx.cpp"
 #endif
+#ifdef FTLC_EXT_GNU
+#include "ftlx/gnu/gnu.cpp"
+#include "ftlx/gnu/itanium.cpp"
+#include "ftlx/gnu/signature.cpp"
+#endif
 #include "front/sema_exceptions.cpp"
 #include "front/sema_contracts.cpp"
 #include "front/sema_consteval.cpp"
