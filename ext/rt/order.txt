@@ -1,5 +1,6 @@
 assigned.c
 complex.c
+cxx.c
 dl.c
 glibc.c
 own.c

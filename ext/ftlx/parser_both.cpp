@@ -9,6 +9,12 @@ void Parser::ftlx_note_global(Var* g, bool is_inline) {
     if (Ftlx::dyn.unit && weak_definition()) ftlx_weak_vars_.insert(g);
     if (in_runtime()) {
         if (runtime_c_pos(pos_) ) ftlx_rt_vars_.insert(g);
+        CXX_FN(else if (Ftlx::tables && !decl_internal_) ftlx_inline_vars_.insert(g), ftlx_std_vars_.insert(g);)
+#ifdef FTLC_EXT_CXX
+    } else if (Ftlx::keeps_names() && cxx() && !decl_internal_ && (cur_ns_ || is_inline)) {
+        ftlx_inline_vars_.insert(g);
+        ftlx_var_ns_.try_emplace(g, cur_ns_);
+#endif
     } else if (!decl_internal_ && !cur_ns_) {
         ftlx_user_vars_.insert(g);
     }
@@ -18,6 +24,7 @@ void Parser::ftlx_note_global(Var* g, bool is_inline) {
 void Parser::ftlx_note_extern(Var* g, u32 ns) {
     if (in_runtime() || !(Ftlx::dyn.active() )) return;
     if (!ns) ftlx_user_vars_.insert(g);
+    CXX_FN(else if (Ftlx::keeps_names() && cxx()) ftlx_inline_vars_.insert(g), ftlx_var_ns_.try_emplace(g, ns);)
 }
 
 // The runtime function of that name. The library image holds back what the program doesn't mention: asks for it.
@@ -48,3 +55,7 @@ void Parser::ftlx_put_fn(Var* g, u32 off, i64 id) {
 
 }
 }
+#ifdef FTLC_EXT_CXX
+#include "ftlx/cxx/names.cpp"
+#include "ftlx/cxx/templates.cpp"
+#endif

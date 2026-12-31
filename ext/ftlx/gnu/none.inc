@@ -10,3 +10,12 @@
     static String ftlx_gnu_local(const Func*, u32, const Var*) { return {}; }
     static bool ftlx_gnu_member_slot(i64, i64&) { return false; }
     static bool ftlx_gnu_moves(const Func*, const Func*) { return false; }
+#ifdef FTLC_EXT_CXX
+    static Expr* ftlx_gnu_store(Type*, Expr* obj) { return obj; }
+    static Var* ftlx_gnu_type_info(Type*) { return nullptr; }
+    static Vec<FtlxWord> ftlx_gnu_words_virtual(const FtlxTable&) { return {}; }
+    static bool ftlx_gnu_fill_next() { return false; }
+    static Expr* ftlx_gnu_cast(Type*, Type*, Var*) { return nullptr; }
+    static i64 ftlx_gnu_slot(const Func*) { return 0; }
+    static void ftlx_gnu_image(Var*) {}
+#endif

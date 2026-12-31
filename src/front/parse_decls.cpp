@@ -1958,9 +1958,11 @@ Type* Parser::enum_spec(StructDef* owner) {
     auto new_enum = [&](String key) {
         Type* t = arena().make<Type>();
         retype(t, underlying, true);
+        CXX_NOTE(if (Ftlx::tables && fn_ && !owner && !key.contains('#')) key += "#" + std::to_string(enum_count_))
         enum_key_used_.insert(key);
         EnumDef& d = enums_[t];
         d.key = std::move(key), d.ns = owner ? owner->ns : cur_ns_, d.lib = in_runtime(), ++enum_count_;
+        CXX_NOTE(ftlx_note_enum(t, owner, name))
         for (Type* c : {cur_class_, body_class_})
             if (owner && !d.cls && c && c->is_struct() && c->sd == owner) d.cls = c;
         return t;
@@ -6040,6 +6042,7 @@ void Parser::top_level() {
                 auto make = [&](auto& self, Type* c) -> void {
                     complete_lazy(c);
                     for (Func* m : c->sd->methods) {
+                        CXX_NOTE(if (m->cls == c && !ftlx_instantiates(m)) continue)
                         if (m->cls != c || m->body || m->tmpl_inst || m->implicit || m->defaulted || m->req_unsat
                             || !deferred_constraint_holds(m))
                             continue;
@@ -6050,11 +6053,12 @@ void Parser::top_level() {
                     for (auto& [sym, n] : c->sd->nested)
                         if (n->is_struct() && n->sd && n->sd->outer == c) self(self, n);
                 };
-                if ((unit_base_files.size() > 1 || parse_setup.main_optional) && t->is_struct() && t->sd && t->sd->tmpl) make(make, t);
+                CXX_NOTE(if (Ftlx::tables && t->is_struct() && t->sd && !t->sd->tmpl && t->sd->outer) make(make, t))  // template struct X<int>::Y;
+                if ((unit_base_files.size() > 1 || parse_setup.main_optional FTLX_OR_MODULE) && t->is_struct() && t->sd && t->sd->tmpl) make(make, t);
             }
         } else if (k == 1 && !in_runtime()) {
             auto define = [&](Func* f) {
-                if (!deleted_instance(f)) use(f);
+                if (!deleted_instance(f)) use(FTLX_INST(f));
             };
             bool made = false;
             auto param_type = [&] {
@@ -6068,7 +6072,7 @@ void Parser::top_level() {
             usize ov_end = 0;
             for (usize j = pos_ + 1; toks_[j].kind != Tok::Semi && toks_[j].kind != Tok::Eof && toks_[j].kind != Tok::LParen; ++j) {
                 if (toks_[j].kind == Tok::Ident && toks_[j + 1].kind == Tok::Lt && toks_[j - 1].kind == Tok::ColonColon
-                    && toks_[j - 2].kind == Tok::Ident && (unit_base_files.size() > 1 || parse_setup.main_optional))
+                    && toks_[j - 2].kind == Tok::Ident && (unit_base_files.size() > 1 || parse_setup.main_optional FTLX_OR_MODULE))
                     if (Type* c = qualified_class_before(j - 2); c && c->is_struct() && c->sd && !c->sd->tmpl) {
                         TemplateDef* mt = nullptr;
                         lazy_named(c->sd, toks_[j].sym);
@@ -6121,7 +6125,7 @@ void Parser::top_level() {
                 for (TemplateDef* t = td; t; t = t->next) n += !t->fwd_decl || t->def;
                 for (TemplateDef* t = td; t && n == 1; t = t->next)
                     if (!t->fwd_decl || t->def) td = t;
-                if (n > 1 && (unit_base_files.size() > 1 || parse_setup.main_optional))
+                if (n > 1 && (unit_base_files.size() > 1 || parse_setup.main_optional FTLX_OR_MODULE))
                     softly([&] {
                         pos_ = j + 1;
                         overloaded_args = template_args(td, parse_template_arg_list(td));
@@ -6181,7 +6185,10 @@ void Parser::top_level() {
                         define(f), made = true;
                 }
             }
-            if (!made && (unit_base_files.size() > 1 || parse_setup.main_optional)) {
+#ifdef FTLC_EXT_CXX
+            if (!made && Ftlx::tables && ftlx_instantiate_member(at + 1)) return;
+#endif
+            if (!made && (unit_base_files.size() > 1 || parse_setup.main_optional FTLX_OR_MODULE)) {
                 pos_ = at + 1;
                 Vec<Pair<TemplateDef*, Vec<TArg>>> picks;
                 Type* ty = nullptr;
@@ -6589,6 +6596,7 @@ void Parser::top_level() {
                 if (sym == name) g = v;
             if (!g)
                 fatal(dloc, "'{}' is not a static data member of '{}'", interner().name(name), Types::display(cls));
+            CXX_NOTE(if (ftlx_instantiating_) return g->referenced = true, expect(Tok::Semi), void())
             if (cxx()) {
                 Type *dt = ty, *mt = g->ty;
                 if (Types::unqual(dt)->kind == TypeKind::Array && Types::unqual(mt)->kind == TypeKind::Array)
@@ -6609,6 +6617,7 @@ void Parser::top_level() {
             if (!g->spec_def && cls->sd->tmpl)
                 for (const LazyStatic& ls : lazy_statics_)
                     if (ls.var == g) ls.fn->body->list()[ls.index] = mk_stmt(StmtKind::Empty, g->loc);
+            CXX_NOTE(const bool nested_special = ftlx_note_special(cls, g, ds.from))
             g->spec_def = true;
             if (cls->sd->tmpl && is(Tok::Semi) && ds.from >= 3 && toks_[ds.from - 1].kind == Tok::Gt
                 && toks_[ds.from - 2].kind == Tok::Lt && toks_[ds.from - 3].kind == Tok::KwTemplate) {
@@ -6617,6 +6626,7 @@ void Parser::top_level() {
                 next();
                 return;
             }
+            CXX_NOTE(if (nested_special) return pop_scope(), cur_class_ = sv_cls, void(next()))
             if (ds.is_constinit) constinit_vars_.insert(g);
             g->align = u16(max<u32>(g->align, ds.align));
             LexResult::AttrRec attrs = in_runtime() || lx_.attrs.empty() ? LexResult::AttrRec{} : attrs_in(ds.from, pos_);
@@ -6633,6 +6643,7 @@ void Parser::top_level() {
             return;
         }
         if (ds.is_typedef) {
+            CXX_NOTE(ftlx_note_typedef(ty, name))
             if (ds.align && ds.align != ty->align && ty->kind != TypeKind::Void && ty->kind != TypeKind::Func) {
                 Type* plain = ty;
                 ty = aligned_type(ty, ds.align);
@@ -6710,6 +6721,7 @@ void Parser::top_level() {
                 deduce_spec_rest(spec_td_, spec_args_, ty);
                 if (!in_runtime()) decl_defaults(spec_td_, spec_args_, params);
             }
+            CXX_NOTE(if (ftlx_instantiating_) return ftlx_instantiate(name))
             add_sret_param(ty, params, ds.ty);
             u32 decl_name = name;
             if (spec_pending_ && spec_td_ && !spec_args_.empty())
@@ -6813,8 +6825,10 @@ void Parser::top_level() {
                     Func*& inst = td->func_inst[targ_key(template_args(td, spec_args_))];
                     if (inst && inst != f && !inst->body && !inst->lazy && !inst->link && inst->tmpl_inst) inst->link = f;
                     inst = f, ++td->func_epoch, forget_func_hits();
+                    CXX_NOTE(ftlx_note_inst(f, template_args(td, spec_args_)))
                     f->tmpl_inst = true;
                     f->inst_of = td;
+                    CXX_NOTE(ftlx_note_special(f, ds.is_inline || ds.is_constexpr || ds.is_consteval))
                     if (td->deleted) kept_specs_.insert(f);
                     if (any_of(f->defaults, [](u32 d) { return d != 0; })) {
                         ThinVec<PlainPair<u32, TArg>> b;
@@ -7342,6 +7356,7 @@ Func* Parser::global_init_func() {
 }
 
 void Parser::static_member_definition(Var* g, SrcLoc dloc, bool lazy) {
+    CXX_NOTE(if (g->undefined) ftlx_late_members_.insert(g))
     g->undefined = false;
     bool was_ref = g->referenced;
     usize n_objs = static_objs_.size();
@@ -7867,6 +7882,7 @@ void Parser::global_var_init(u32 name, Type* ty, DeclSpec& ds, SrcLoc loc) {
     if (lx_.sections) [[unlikely]]
         add_section(g, var_attrs_->section);
     if (ds.is_constinit) constinit_vars_.insert(g);
+    CXX_NOTE(if ((g->undefined || ds.is_extern) && (!ds.is_extern || init || paren) && !ds.is_inline && !in_runtime()) ftlx_late_members_.insert(g))
     if (!ds.is_extern || init || paren) g->undefined = g->weak_undef = false;
     else if (fresh && !in_runtime()) (weak_definition() || pragma_weak(name) ? g->weak_undef : g->undefined) = true;
     else if (g->undefined && weak_definition()) g->undefined = false, g->weak_undef = true;
@@ -10184,10 +10200,10 @@ Expr* Parser::delete_expr(SrcLoc loc) {
     } else if (owning) {
         body = comma(destroy_any(deref(var_ref(pv, loc), loc)), release(var_ref(pv, loc)));
     } else if (vdtor) {
-        Var* cid = new_temp(int_type, loc);
-        Expr* get = assign(var_ref(cid, loc), member(deref(var_ref(pv, loc), loc), t->sd->cid_offset, int_type));
+        Var* cid = new_temp(FTLX_WORD, loc);
+        Expr* get = assign(var_ref(cid, loc), member(deref(var_ref(pv, loc), loc), t->sd->cid_offset, FTLX_WORD));
         if (alloc_ops_)
-            dyn_size = call(id_dispatch_func(dsize_funcs_, t, "::__dsize", ulong_type, {int_type}),
+            dyn_size = call(id_dispatch_func(dsize_funcs_, t, "::__dsize", ulong_type, {FTLX_WORD}),
                             {var_ref(cid, loc)}, loc);
         Expr* off =
             call(dynamic_cast_offset_func(t, nullptr), {var_ref(cid, loc), cast(var_ref(pv, loc), long_type)}, loc);
@@ -10199,14 +10215,14 @@ Expr* Parser::delete_expr(SrcLoc loc) {
         Expr* rel = release(var_ref(topv, loc));
         if (alloc_ops_ && !global) {
             Expr* own = call(id_dispatch_func(mdel_funcs_, t, "::__mdel", int_type,
-                                              {int_type, ptr(void_type), ulong_type}),
+                                              {FTLX_WORD, ptr(void_type), ulong_type}),
                              {var_ref(cid, loc), var_ref(topv, loc), dyn_size}, loc);
             rel = cond_of({void_type, binary(ExprKind::Ne, own, int_lit(0, int_type, loc), loc),
                 cast(int_lit(0, int_type, loc), void_type), cast(rel, void_type)}, loc);
         }
         body = comma(destroy_releasing(pv, topv, global, loc, alloc_ops_ && !global ? rel : nullptr), rel);
         if (alloc_ops_ && !global) {
-            Expr* own = call(id_dispatch_func(ddel_funcs_, t, "::__ddel", int_type, {int_type, ptr(void_type)}),
+            Expr* own = call(id_dispatch_func(ddel_funcs_, t, "::__ddel", int_type, {FTLX_WORD, ptr(void_type)}),
                              {var_ref(cid, loc), var_ref(topv, loc)}, loc);
             body = cond_of({void_type, binary(ExprKind::Ne, own, int_lit(0, int_type, loc), loc),
                 cast(int_lit(0, int_type, loc), void_type), cast(body, void_type)}, loc);

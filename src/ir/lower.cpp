@@ -1936,6 +1936,7 @@ class Lowerer {
         if (!e) return false;
         if (e->kind == ExprKind::Call) {
             if (e->fn->may_throw || e->fn->exc_checks) return true;
+            CXX_NOTE(if (Ftlx::tables && !e->fn->c_runtime) return true)  // (another module's code may look at the flag, whatever this one's copy does)
         } else if (cleanup_tests_pending_exception(e->third()) || cleanup_tests_pending_exception(e->b)) {
             return true;
         }

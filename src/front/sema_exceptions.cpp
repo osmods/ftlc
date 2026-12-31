@@ -41,6 +41,9 @@ void Parser::init_exceptions() {
 static u32 exc_header_size(const Type* t) { return t->align > 16 ? t->align : 16; }
 
 Expr* Parser::exc_alloc(Var* p, Type* t, SrcLoc loc) {
+#ifdef FTLC_EXT_CXX
+    if (Ftlx::tables && !ftlx_marking_) return ftlx_exc_alloc(p, t, loc);
+#endif
     u32 hs = exc_header_size(t);
     i64 n = (t->size ? t->size : 1) + hs;
     Expr* raw = hs == 16 ? rt_call(HookId::rt_exc_alloc, {int_lit(n, long_type)}, loc)
@@ -189,7 +192,7 @@ Expr* Parser::throw_expr(SrcLoc loc) {
         seq = comma(seq, el ? el : t->is_class() ? copy_into(obj, e, loc, true) : copy_owning(obj, e, loc, true));
         seq = comma(seq, assign(var_ref(exc_obj_, loc), cast(var_ref(p, loc), ptr(void_type))));
         thrown = exc_type_id(t);
-        seq = comma(seq, assign(var_ref(exc_type_, loc), int_lit(thrown, int_type, loc)));
+        seq = comma(seq, assign(var_ref(exc_type_, loc), (int_lit(FTLX_EXC(thrown), int_type, loc))));
     }
     if (!thrown) {
         Expr* none = bin(ExprKind::Eq, int_type, cast(var_ref(exc_hobj_, loc), long_type), int_lit(0, long_type));
@@ -360,7 +363,7 @@ Stmt* Parser::try_stmt(SrcLoc loc, Vec<Stmt*>* prefix, bool rethrow, const TryPa
                     if (base->is_owning()) register_live(v);
                     if (base->mem_of && !base->is_ptr()) {
                         Expr* c = bin(ExprKind::Eq, int_type, var_ref(exc_type_, hl),
-                                      int_lit(exc_type_id(nullptr_type), int_type, hl));
+                                      (int_lit(FTLX_EXC(exc_type_id(nullptr_type)), int_type, hl)));
                         d->expr = comma(d->expr, when(c, assign(var_ref(v, hl), int_lit(0, nullptr_type, hl)), hl));
                     }
                 }
@@ -417,6 +420,9 @@ Expr* Parser::throw_to_terminate(Expr* e, SrcLoc loc) {
 }
 
 void Parser::exc_current_body() {
+#ifdef FTLC_EXT_CXX
+    if (Ftlx::tables) return ftlx_exc_current();
+#endif
     if (const Entry* te = std_entry(interner().intern("__ftl_exc_type_info")); te && te->kind == EntryKind::Func)
         if (Func* f = static_cast<Func*>(te->p); f->referenced && !f->body) {
             Func* saved = fn_;
@@ -644,6 +650,7 @@ void Parser::finish_exceptions() {
         );
         exc_free_->body = fb;
     }
+    CXX_NOTE(ftlx_exc_finish())
     Vec<u8> catchable(exc_types_.size() + 1, 1);
     Vec<Expr*> rewritten;
     ThrowFilter tf;
@@ -670,7 +677,7 @@ void Parser::finish_exceptions() {
         if (!t.empty()) tries.push_back({i, std::move(t)});
     };
     for (Func* f : prog_.funcs)
-        if (f->body && !f->may_throw) {
+        if (f->body && !f->may_throw FTLX_MAY_RAISE(f)) {
             graph.push_back({f, {}});
             collect(u32(graph.size() - 1), tf);
         }

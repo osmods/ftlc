@@ -1382,6 +1382,7 @@ bool Parser::member_specialization(Type* own) {
                 if (!best && m->name == conv && !m->params.empty() && m->params[0].is_type)
                     best = m, best_args = {{to, 0}};
         if (!best) return false;
+        CXX_NOTE(if (ftlx_instantiating_) return ftlx_instantiate(best, template_args(best, best_args)))
         best->member_specs.push_back({targ_key(template_args(best, best_args)), at});
         skip_declaration();
         return true;
@@ -1493,6 +1494,7 @@ bool Parser::member_specialization(Type* own) {
         }
     }
     auto add_spec = [&](TemplateDef* m, const Vec<TArg>& args) {
+        CXX_NOTE(if (ftlx_instantiating_) return ftlx_instantiate(m, args))
         String key = targ_key(args);
         if (!deleted) {
             if (has_body || none_of(m->member_specs, [&](const auto& sp) { return sp.first == key; }))
@@ -1519,6 +1521,9 @@ bool Parser::member_specialization(Type* own) {
                     nf->queued = true, lazy_queue_.push_back(nf);
                 pos_ = sv;
             }
+#ifdef FTLC_EXT_CXX
+            else if (!old && has_body) ftlx_define_special(m, args);
+#endif
         } else if (!in_runtime()) deleted_member_specs_[m].push_back({std::move(key), reason}), deleted_templates_ = true;
         if (m->is_ctor && has_body) skip_method_body();
         else skip_declaration();
@@ -6812,9 +6817,11 @@ Func* Parser::instantiate_func(TemplateDef* td, const Vec<TArg>& args) {
         if (td->deleted && interner().name(f->method).starts_with("operator ")) deleted_convs_.insert(f);
         f->inst_depth = inst_depth;
         td->func_inst.emplace(std::move(key), f), ++td->func_epoch;
+        CXX_NOTE(ftlx_note_inst(f, args))
         f->on_placeholders = pattern_undo.v && any_dependent(args);
         f->tmpl_inst = true;
         f->inst_of = td;
+        CXX_NOTE(if (member_spec) ftlx_note_special(f, is_inline || is_constexpr || is_consteval))
         return leave(f);
     }
     decl_types_lazy_ = !td->runtime;
@@ -6901,6 +6908,7 @@ Func* Parser::instantiate_func(TemplateDef* td, const Vec<TArg>& args) {
     prog_.funcs.push_back(f);
     f->inst_depth = inst_depth;
     td->func_inst.emplace(std::move(key), f), ++td->func_epoch;
+    CXX_NOTE(ftlx_note_inst(f, args))
     f->on_placeholders = pattern_undo.v && any_dependent(args);
     f->inst_of = td;
     pop_scope();

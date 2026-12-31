@@ -64,7 +64,11 @@
     Vec<Var*> ftlx_fn_vars_;
     Var* ftlx_fn_var(i64 id);
     void ftlx_put_fn(Var* g, u32 off, i64 id);
+#ifdef FTLC_EXT_CXX
+#include "ftlx/cxx/members.inc"
+#else
 #include "ftlx/cxx/none.inc"
+#endif
 #include "ftlx/gnu/none.inc"
 #include "ftlx/stdcxx/none.inc"
 #ifdef FTLC_EXT_DYNAMIC

@@ -11,6 +11,12 @@
 #include "front/ldouble.h"
 #include "front/unsupported.h"
 #include "front/libimage.h"
+// (each with the patch or its part, and without)
+#define FTLX_WORD CXX_PICK((Ftlx::tables ? long_type : int_type), int_type)
+#define FTLX_EXC(id) CXX_FN(ftlx_exc_number) (id)
+#define FTLX_MAY_RAISE(f) CXX_FN(&& (!Ftlx::tables || (ftlx_may_raise(f) && f != ftlx_aside_)))
+#define FTLX_OR_MODULE CXX_FN(|| Ftlx::tables)
+#define FTLX_INST(f) CXX_FN(ftlx_instantiated)(f)
 
 namespace Ftl {
 
@@ -641,6 +647,7 @@ class Parser : TokenCursor, ParseState, SoftState {
                 peek_lim_ = 0;
             }
             if (has_coro_) has_exc_ = true, prog_.has_handlers = true;
+            CXX_FN(if (Ftlx::tables && Ftlx::dyn.active()) has_exc_ = true;)  // (one of another file may pass through this one)
             if (has_coro_) coro_room = 2 * (toks_.size() - user_start) + 512 * co_words;
             sym_co_await_ = sym_aw;
             sym_co_yield_ = sym_y;

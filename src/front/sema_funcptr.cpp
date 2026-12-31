@@ -1271,6 +1271,9 @@ Expr* Parser::assign_function(Expr* obj, Expr* c, SrcLoc loc, Expr* made) {
         }
         if (is_rvalue(c)) c->xvalue = true;
         id = int_lit(-cid, long_type, loc);
+#ifdef FTLC_EXT_CXX
+        if (Ftlx::tables) id = ftlx_callable(cls, fty, cid);
+#endif
         if (inline_bits) {
             Var* tmp = new_temp(array(long_type, 2), loc);
             Expr* make = copy_into(un(ExprKind::Deref, cls, cast(addr_of(var_ref(tmp, loc)), ptr(cls))), c, loc, true);
@@ -1485,6 +1488,9 @@ bool Parser::build_callable_manager() {
     sw->body = body;
     Stmt* top = block_of({sw}, loc);
     top->list().push_back(return_of(int_lit(0, ptr(void_type), loc), loc));
+#ifdef FTLC_EXT_CXX
+    if (Ftlx::tables) ftlx_callable_entry(d, top, 0);
+#endif
     d->body = top;
     return true;
 }
@@ -2259,6 +2265,9 @@ bool Parser::build_fn_dispatchers() {
                 expr_stmt(cast(lib_call(HookId::lib_throw_bad_function_call, {}, loc), void_type), loc)
             );
         no_function(outer);
+#ifdef FTLC_EXT_CXX
+        if (Ftlx::tables && info.wrapper) ftlx_callable_entry(d, outer, 1);
+#endif
         d->body = outer;
     }
     return changed;

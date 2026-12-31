@@ -48,6 +48,9 @@ bool ftlx_option(Options& o, int argc, char** argv, int& i) {
     if (a == "-freal-function-pointers" || a == "-fno-real-function-pointers") return o.link.real_fnptr = a[2] == 'r', true;
     DYN_NOTE(if (ftlx_dyn_option(o, a)) return true)
     SYS_NOTE(if (ftlx_libc_option(o, a)) return true)
+#ifdef FTLC_EXT_CXX
+    if (a == "-fclass-tables" || a == "-fno-class-tables") return ftlx_args.tables = a[2] == 'c', true;
+#endif
 #endif
     return false;
 }
@@ -92,6 +95,20 @@ void ftlx_link_inputs(Options& o) {
     SYS_NOTE(ftlx_system_libraries(d))
     d.export_all = ftlx_args.export_all && (o.link.real_fnptr || d.active());
     if (d.active()) o.link.real_fnptr = true;
+#ifdef FTLC_EXT_CXX
+    // (a library made from C++ exports this one)
+    const String version = "@" + String(ftlc_public_version);
+    bool cxx_library = any_of(d.libs, [&](const auto& l) {
+        if (l.defines.contains("__ftl_x_tls_init")) return true;
+        if (!d.system) return false;
+        for (const auto& [name, how] : l.defines)
+            if (name.ends_with(version)) return true;  // (with the system's C library only C++ has such names)
+        return false;
+    });
+    Ftl::Ftlx::tables = ftlx_args.tables.value_or(!d.none && (d.shared || d.export_all || cxx_library));
+    if (Ftl::Ftlx::gnu) Ftl::Ftlx::tables = true;
+    if (Ftl::Ftlx::tables) o.link.real_fnptr = true;
+#endif
     if (d.shared) o.link.pie = true;
     if (d.shared && !o.output_set) o.output = "a.out";
 }

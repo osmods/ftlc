@@ -161,6 +161,7 @@ Program Parser::run() {
         finish_exceptions();
     }
     exc_current_body();
+    CXX_NOTE(ftlx_finish())
     if (sanitize.checks) {
         prog_.ubsan = rt(HookId::rt_ubsan);
         drain_lazy();
@@ -258,6 +259,7 @@ Program Parser::run() {
     finish_gates();
     if (!fp_cast_sites_.empty()) [[unlikely]]
         warn_fp_casts();
+    CXX_NOTE(if (Ftlx::tables) ftlx_init_once())
     if (global_init_ && !global_init_->body->list().empty() && prog_.main) {
         Stmt* b = mk_stmt(StmtKind::Block, prog_.main->loc);
         Stmt* init = expr_stmt(call(global_init_, {}, prog_.main->loc), prog_.main->loc);

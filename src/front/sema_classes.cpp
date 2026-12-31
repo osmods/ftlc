@@ -151,6 +151,7 @@ void Parser::define_pending_var_templates() {
         TemplateDef* spec = td->partials.empty() ? nullptr : pick_partial(td, pv.args, spec_args);
         if (spec) var_init = spec->var_init;
         TemplateDef* ooc = var_init || spec ? nullptr : member_var_template_ooc(td, &var_init);
+        CXX_NOTE(ftlx_note_var_inst(pv.g, td, pv.args))
         if (!var_init)
             fatal(pv.loc, "static member variable template '{}' is used but never defined",
                   String(interner().name(td->name)));
@@ -267,6 +268,7 @@ Expr* Parser::var_template_ref(TemplateDef* td, SrcLoc loc) {
             g->ty = Types::qual(g->ty, Type::cv_const);
         pop_scope();
         restore(st);
+        CXX_NOTE(ftlx_note_var_inst(g, primary, targs))
         if (vtmpl_any_extern_ && !g->undefined)
             if (auto it = var_tmpl_objects_.find(tkey("extern:")); it != var_tmpl_objects_.end() && it->second->undefined) {
                 Var* ev = it->second;
@@ -394,6 +396,7 @@ Expr* Parser::var_template_ref(TemplateDef* td, SrcLoc loc) {
             pop_scope();
             restore(st);
             vtmpl_const_key_ = memo_key;
+            CXX_NOTE(ftlx_constant_of_ = {primary, targs})
             return vtmpl_const_expr_ = int_lit(it->second, vt, loc);
         }
     }
@@ -442,6 +445,7 @@ Expr* Parser::var_template_ref(TemplateDef* td, SrcLoc loc) {
             pop_scope();
             restore(st);
             vtmpl_const_key_ = key;
+            CXX_NOTE(ftlx_constant_of_ = {primary, targs})
             return vtmpl_const_expr_ = int_lit(it->second.second, it->second.first, loc);
         }
     }
@@ -560,6 +564,7 @@ parse_init:
     if (is_const) {
         vtmpl_const_expr_ = r;
         if (!any_dep) vtmpl_const_key_ = memo ? memo_key : tkey("");
+        CXX_NOTE(if (!any_dep) ftlx_constant_of_ = {primary, targs})
     }
     return r;
 }
@@ -576,6 +581,7 @@ Expr* Parser::vtmpl_object(Expr* e, SrcLoc loc) {
         }
         v->has_init = v->is_const = v->const_agg = v->ro_image = true;
         g = v;
+        CXX_NOTE(ftlx_note_var_inst(g, ftlx_constant_of_.first, ftlx_constant_of_.second))
     }
     return var_ref(g, loc);
 }
@@ -2825,6 +2831,7 @@ Type* Parser::class_body(Type* st, u32 name) {
             bool ne = last_noexcept_, strict = last_noexcept_strict_;
             if (is_dtor && !last_noexcept_spec_) ne = strict = implicit_nx_dtor = true;
             Func* f = make_method(st, is_dtor ? S_dtor : name, fty, params, false);
+            CXX_NOTE(ftlx_note_inline(f, is_inline))
             declaration_attrs(f, member_from);
             f->is_noexcept = ne;
             f->strict_noexcept = strict;
@@ -2941,6 +2948,7 @@ Type* Parser::class_body(Type* st, u32 name) {
             bool xobj = explicit_this_ && !params.empty() && params[0] == explicit_this_;
             explicit_this_ = nullptr;
             Func* f = make_method(st, n, fty, params, xobj);
+            CXX_NOTE(ftlx_note_inline(f, is_inline))
             declaration_attrs(f, member_from);
             f->strict_noexcept = last_noexcept_strict_ && !in_runtime();
             if (!in_runtime()) f->constexpr_kind = is_consteval ? 3 : is_constexpr ? 2 : 1;
@@ -3149,6 +3157,7 @@ Type* Parser::class_body(Type* st, u32 name) {
                     if (deferred_rp && f) f->req_pos = u32(deferred_rp), deferred_constraints_[f] = {deferred_rp, params, 0, st};
                     declaration_attrs(f, member_from);
                     if (is_inline || ds.is_inline) f->declared_inline = f->inline_friend = true;
+                    CXX_NOTE(ftlx_note_inline(f, is_inline || ds.is_inline))
                     add_friend(sd, fname);
                     if (prog_.funcs.size() > known) f->hidden_in = st;
                     else if (f && f->hidden_in && f->hidden_in != st) f->hidden_in = nullptr;
@@ -3178,6 +3187,7 @@ Type* Parser::class_body(Type* st, u32 name) {
                 if (nx_at) defer_nx(f, st, nx_at, params);
                 declaration_attrs(f, member_from);
                 if (ds.is_inline) f->declared_inline = true;
+                CXX_NOTE(ftlx_note_inline(f, is_inline))
                 if (!in_runtime())
                     f->constexpr_kind = max<u8>(
                         f->constexpr_kind, is_consteval || ds.is_consteval ? 3 : is_constexpr || ds.is_constexpr ? 2 : 1
@@ -3227,6 +3237,7 @@ Type* Parser::class_body(Type* st, u32 name) {
                 bool lazy_inst = implicit_instance(sd);
                 auto name_static = [&] {
                     if (!exchange(named, true)) sd->statics.push_back({fname, g}), mark_member_name(fname);
+                    CXX_NOTE(ftlx_note_member(g, sd, fname))
                 };
                 auto add_static = [&] {
                     prog_.globals.push_back(g);
@@ -4882,6 +4893,9 @@ bool Parser::subobject_downcast(Type* c, Type* from, u32 s, Type* target, u32* a
 
 Expr* Parser::store_class_id(Type* cls, Expr* obj) {
     if (!cls->sd->polymorphic) return nullptr;
+#ifdef FTLC_EXT_CXX
+    if (Ftlx::tables) return ftlx_store_words(cls, obj);
+#endif
     if (!cls->sd->has_objects) cls->sd->has_objects = true, object_classes_.push_back(cls->sd);
     Expr* r = assign(member(obj, cls->sd->cid_offset, int_type), int_lit(word_class_id(cls, cls->sd->cid_offset), int_type));
     Vec<u32> offs;
@@ -7860,6 +7874,7 @@ bool Parser::find_field_any(Type* cls, u32 name) {
 }
 
 void Parser::out_of_class_body(Type* cls, u32 name, Type* fty, Vec<Var*>& params, usize decl_from, bool is_inline) {
+    CXX_NOTE(if (ftlx_instantiating_) return ftlx_instantiate(cls, name, fty))
     Func* target = nullptr;
     bool exact = false;
     ParamCv pcv = param_cv(fty, params);
@@ -7926,6 +7941,7 @@ void Parser::out_of_class_body(Type* cls, u32 name, Type* fty, Vec<Var*>& params
         if (c->sd->tmpl && is(Tok::Semi)) {
             target->spec_declared = !in_runtime();
             if (target->spec_declared && !target->body) target->lazy = nullptr, target->in_class = false;
+            CXX_NOTE(ftlx_note_special(target, decl_from))
             return void(next());
         } else if (c->sd->tmpl) {
             cls->sd->methods.vec.erase_value(target);
@@ -7939,6 +7955,7 @@ void Parser::out_of_class_body(Type* cls, u32 name, Type* fty, Vec<Var*>& params
         target->body = nullptr, tu_defs_.erase(target), forget_labels(target);
     }
     declaration_attrs(target, decl_from);
+    CXX_NOTE(for (Type* c = cls; c && c->is_struct(); c = c->sd->outer) if (c->sd->tmpl) ftlx_note_special(target, decl_from))
     target->set_pack_syms(packs_of(fty));
     if (is_inline && !target->declared_inline)
         target->declared_inline = target->inline_out_of_class = true;
@@ -8048,7 +8065,12 @@ Expr* Parser::rebase(Type* c, Type* from, Var* p, u32 at, u32 io, SrcLoc loc) {
     const VBase* ri = region(io);
     if (ra == ri) return nullptr;
     Expr* pl = cast(var_node(p, p->ty, loc), long_type);
-    Expr* obj = ra ? bin(ExprKind::Sub, long_type, bin(ExprKind::Add, long_type, pl, int_lit(from->sd->cid_offset, long_type)),
+    Expr* obj =
+#ifdef FTLC_EXT_CXX
+        ra && Ftlx::tables
+            ? bin(ExprKind::Sub, long_type, bin(ExprKind::Add, long_type, pl, int_lit(from->sd->cid_offset, long_type)), ftlx_place(from, p, loc)) :
+#endif
+               ra ? bin(ExprKind::Sub, long_type, bin(ExprKind::Add, long_type, pl, int_lit(from->sd->cid_offset, long_type)),
                          cast(member(un(ExprKind::Deref, from, cast(var_node(p, p->ty, loc), ptr(from))),
                                      from->sd->cid_offset + 4, int_type), long_type))
                    : bin(ExprKind::Sub, long_type, pl, int_lit(at, long_type));
@@ -8095,6 +8117,12 @@ void Parser::build_dispatcher(Func* f, Func* d) {
         if (cls->sd != impl->cls->sd) is_base_of(impl->cls, cls, &off_i);
         return call_adj(impl, adjust(impl, cls, off_f, off_i));
     };
+#ifdef FTLC_EXT_CXX
+    if (ftlx_one_) {
+        d->body = block_of({call_adj(ftlx_one_->impl, adjust(ftlx_one_->impl, ftlx_one_->c, ftlx_one_->at, ftlx_one_->to))}, loc);
+        return;
+    }
+#endif
     VirtualArms& arms = virtual_arms_[d];
     for (Stmt* old : {arms.sw, arms.body})
         if (old) Vec<Stmt*>().swap(old->list());
@@ -8149,7 +8177,7 @@ Func* Parser::dynamic_cast_offset_func(Type* from, Type* target) {
         if (d.from->sd == from->sd && (d.target ? target && d.target->sd == target->sd : !target)) return d.f;
     String name = String(interner().name(from->sd->name)) + "::__dcoff_";
     name += target ? interner().name(target->sd->name) : StringView("void");
-    Func* off = class_id_func(name, long_type, {int_type, long_type});
+    Func* off = class_id_func(name, long_type, {FTLX_WORD, long_type});
     dynamic_cast_offsets_.push_back({from, target, off});
     return off;
 }
@@ -8225,7 +8253,7 @@ Expr* Parser::dynamic_cast_to(Expr* v, Type* to, SrcLoc loc) {
     if (to_void) {
         Var* pv = new_temp(p->ty, loc);
         Func* off = dynamic_cast_offset_func(from, nullptr);
-        Expr* cid = member(un(ExprKind::Deref, from, var_ref(pv, loc)), from->sd->cid_offset, int_type);
+        Expr* cid = member(un(ExprKind::Deref, from, var_ref(pv, loc)), from->sd->cid_offset, FTLX_WORD);
         Expr* c = cond_of({to, bin(ExprKind::Ne, int_type, cast(var_ref(pv, loc), long_type), int_lit(0, long_type)),
             cast(bin(ExprKind::Add, long_type, cast(var_ref(pv, loc), long_type), call(off, {cid, cast(var_ref(pv, loc), long_type)}, loc)), to),
             int_lit(0, to, loc)}, loc);
@@ -8235,7 +8263,7 @@ Expr* Parser::dynamic_cast_to(Expr* v, Type* to, SrcLoc loc) {
     Expr* set = assign(var_ref(pv, loc), p);
     Func* off = dynamic_cast_offset_func(from, target);
     Var* ov = new_temp(long_type, loc);
-    Expr* cid = member(un(ExprKind::Deref, from, var_ref(pv, loc)), from->sd->cid_offset, int_type);
+    Expr* cid = member(un(ExprKind::Deref, from, var_ref(pv, loc)), from->sd->cid_offset, FTLX_WORD);
     Expr* nonnull = bin(ExprKind::Ne, int_type, cast(var_ref(pv, loc), long_type), int_lit(0, long_type));
     Expr* get_off = assign(var_ref(ov, loc), call(off, {cid, cast(var_ref(pv, loc), long_type)}, loc));
     Expr* ok =
@@ -8278,6 +8306,7 @@ Expr* Parser::typeid_object(Type* t, SrcLoc loc) {
         g->has_init = true;
         g->relocs().push_back({0, i32(str_literal(m, loc)->ival)});
         prog_.globals.push_back(g);
+        CXX_NOTE(ftlx_typeids_[g] = t)
     }
     if (sd) class_typeids_[sd] = g;
     return var_ref(g, loc);
@@ -8291,7 +8320,7 @@ Expr* Parser::typeid_dynamic(Expr* v, SrcLoc loc) {
     Type* from = v->ty;
     while (from->kind == TypeKind::Ref) from = from->base;
     Type* ti = typeid_object(from, loc)->ty;
-    if (!dyn_typeid_) dyn_typeid_ = class_id_func("__ftl_dyn_typeid", ptr(ti));
+    if (!dyn_typeid_) dyn_typeid_ = class_id_func("__ftl_dyn_typeid", ptr(ti) CXX_FN(, {FTLX_WORD}));
     bool of_ref = v->kind == ExprKind::Deref && v->a->ty->kind == TypeKind::Ref;
     bool null_check = v->kind == ExprKind::Deref && !of_ref
         && !(v->a->kind == ExprKind::Var && v->a->var->ty->kind == TypeKind::Ref);
@@ -8302,7 +8331,7 @@ Expr* Parser::typeid_dynamic(Expr* v, SrcLoc loc) {
     if (null_check)
         set = comma(set, when(bin(ExprKind::Eq, int_type, cast(var_ref(pv, loc), long_type), int_lit(0, long_type)),
                               lib_call(HookId::lib_throw_bad_typeid, {}, loc), loc));
-    Expr* cid = member(un(ExprKind::Deref, from, var_ref(pv, loc)), from->sd->cid_offset, int_type);
+    Expr* cid = member(un(ExprKind::Deref, from, var_ref(pv, loc)), from->sd->cid_offset, FTLX_WORD);
     return un(ExprKind::Deref, ti, comma(set, call(dyn_typeid_, {cid}, loc)));
 }
 
@@ -8770,6 +8799,9 @@ Vec<Type*> Parser::poly_family(Type* t) {
 }
 
 void Parser::finish_polymorphism() {
+#ifdef FTLC_EXT_CXX
+    if (Ftlx::tables) return ftlx_finish_polymorphism();
+#endif
     SrcLoc loc{};
     list_poly_bases();
     u32 epoch = poly_epoch_;
