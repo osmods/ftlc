@@ -35,7 +35,11 @@ __attribute__((noinline)) int __ftl_vec_set_capacity_slow(struct __ftl_vec* v, l
     room = hc << 4;
   } else if (o && *(long*)(o - 8) == __FTL_TAG(o)) {
     w = *(long*)(o - 16);
+//@cuda
+    if (w >> 48 < 105 || w >> 48 == 255) room = w & 0xfffffffffff0L;
+//@else
     if (w >> 48 < 105 || w >> 48 == 255) room = w & 0xffffffffffffL;
+//@end-cuda
   }
   long keep = v->n * esz;
   if (bytes <= room || (w && __ftl_grow_in_place(o, w, (unsigned long)bytes))) {
