@@ -7132,13 +7132,13 @@ Func* Parser::implicit_copy_fn(Type* cls, bool move, bool assign) {
 }
 
 Func* Parser::synthesized_ctor(Type* cls, Type* fty, Vec<Var*>& params) {
+    Type* p = fty->params.empty() ? nullptr : fty->params[0];  // (before make_method puts `this` there)
     Func* f = make_method(cls, cls->sd->name, fty, params, false);
     f->ref_qual = 0;
     f->const_method = false;
     cls->sd->methods.pop_back();
     f->is_ctor = true;
     f->defaulted = true;
-    Type* p = fty->params.empty() ? nullptr : fty->params[0];
     f->is_noexcept = nothrow_special(cls, !p ? 0 : p->rref ? 2 : 1, true), f->noexcept_false = false;
     f->lazy = arena().make<LazyBody>(0, params);
     return f;
