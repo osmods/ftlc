@@ -13,6 +13,10 @@ curl -fsSL https://ftlc.sh | bash   # install the newest release in ~/.ftlc/bin
 irm https://ftlc.sh/install.ps1 | iex   # Windows (PowerShell): in %LOCALAPPDATA%\ftlc\bin
 ```
 
+The commands below are for Linux and macOS. The Windows and WebAssembly builds have no `ftlc upgrade` and
+`ftlc install` yet: on Windows, run the installer again for a newer release, and see the
+[manual FTL TS installation steps](../ts/readme.md#install).
+
 ```sh
 ftlc upgrade   # the newest release (ftlc upgrade 0.5.5: that version), with the installed tools
 ftlc install ts   # a tool, beside ftlc (curl -fsSL https://ftlc.sh | bash -s -- ts: both at once)

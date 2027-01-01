@@ -17,7 +17,11 @@ template <class I> constexpr auto __ftl_unwrap(I i) {
   if constexpr (__ftl_wrapped_v<I>) return i.p;
   else return i;
 }
+//@cuda
+//@section algorithm numeric iterator functional string string_view vector deque list forward_list map set unordered_map unordered_set array span bitset queue stack iostream sstream fstream istream ostream memory chrono format print ranges random regex thread future complex valarray flat_map flat_set cxxabi.h
+//@else
 //@section algorithm numeric iterator functional string string_view vector deque list forward_list map set unordered_map unordered_set array span bitset queue stack iostream sstream fstream istream ostream memory chrono format print ranges random regex thread future complex valarray flat_map flat_set
+//@end-cuda
 [[ftl::hooks(lib_sv_eq = __ftl_sv_eq)]];
 [[ftl::hooks(lib_to_string = to_string)]];
 template <class T> requires((is_arithmetic_v<T> && !is_same_v<T, __int128> && !is_same_v<T, unsigned __int128>) || (is_enum_v<T> && !is_scoped_enum_v<T>)) string to_string(T v) {
