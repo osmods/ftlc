@@ -5,6 +5,9 @@
 #include <signal.h>
 #include <unistd.h>
 
+#if FTLC_CUDA
+#include "cuda/cuda.h"
+#endif
 #include "support/common.h"
 #include "support/parallel.h"
 #include "support/diag_state.h"
@@ -179,7 +182,11 @@ void write_out(DiagState::Out& o) {
 
 void drain(bool final) {
     DiagState& d = diag_state();
+#if FTLC_CUDA
+    if (d.out.empty() || ((d.holding || Cuda::left_out) && !final)) return;
+#else
     if (d.out.empty() || (d.holding && !final)) return;
+#endif
     usize n = d.out.size();
     int total = 0;
     for (int k = 0; k < warn_count; ++k) total += d.kind_count[k];
@@ -296,6 +303,9 @@ void note_error_at(SrcLoc loc) {
     if (loc.line) diag_state().error_locs.try_emplace(error_key(loc), diag_state().errors);
 }
 void count_error(SrcLoc loc) {
+#if FTLC_CUDA
+    if (Cuda::left_out) Cuda::start_over();
+#endif
     ++diag_state().errors;
     ++diag_state().hard_errors;
     note_error_at(loc);
@@ -326,6 +336,13 @@ String diag_where(SrcLoc loc) {
 const char* diag_file() { return input_path; }
 void set_line_map(const Vec<LineMapEntry>* map) { line_map = map; }
 void diag_set_line_marks(const Vec<LineMark>* marks) { line_marks = marks; }
+#if FTLC_CUDA
+const LineMapEntry* line_map_entry(u32 line, u32* end) {
+    const LineMapEntry* e = line_map ? line_map_find(line_map, line) : nullptr;
+    if (e) *end = e + 1 < line_map->data() + line_map->size() ? (e + 1)->first : UINT32_MAX;
+    return e;
+}
+#endif
 const LineMapEntry* line_map_find(const Vec<LineMapEntry>* map, u32 line) {
     if (!map) return nullptr;
     auto after = [](u32 l, const LineMapEntry& e) { return l < e.first; };
@@ -460,6 +477,13 @@ bool warn_on(Warn w) {
     return !d.warn_none && d.src && (d.enabled[int(w)] || d.pragma_enables[int(w)]);
 }
 
+#if FTLC_CUDA
+bool warn_refused(Warn w) {
+    DiagState& d = diag_state();
+    return d.explicit_set[int(w)] && !d.enabled[int(w)] && !d.pragma_enables[int(w)];
+}
+
+#endif
 bool warn_explicit(Warn w) {
     DiagState& d = diag_state();
     return warn_on(w) && (d.asked[int(w)] || d.pragma_enables[int(w)]);
@@ -812,6 +836,9 @@ void diag_report(Diagnostic g) {
     end_trial();
     if (worker_fatal_jmp) worker_fatal(nullptr, msg.c_str());
     if (msg.starts_with("internal: ")) internal_error(StringView(msg).substr(10));
+#if FTLC_CUDA
+    if (Cuda::left_out) Cuda::start_over();
+#endif
     ++diag_state().errors;
     report(true, nullptr, SrcLoc{}, std::move(msg));
     diag_finish();

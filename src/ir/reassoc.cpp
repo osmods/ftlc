@@ -224,6 +224,9 @@ bool reassociate_loop_chains(Function& f, bool self_loops) {
         }
         if (consts || items.size() < (konst ? 2U : 1U)) continue;
         join_flags(v, inner);
+#if FTLC_CUDA
+        const bool exact = exact_sum(v, inner);
+#endif
         stable_sort(items, [](const Item& x, const Item& y) { return x.key < y.key; });
         uses.resize(max(uses.size(), usize(f.next_id) + items.size()), 0);
         user.resize(uses.size(), nullptr);
@@ -233,6 +236,9 @@ bool reassociate_loop_chains(Function& f, bool self_loops) {
             Item y = take_back(stack);
             Item x = stack.back();
             Inst* n = remade(f, b, seq, v, x.v, y.v, uses, user);
+#if FTLC_CUDA
+            n->step = exact;
+#endif
             stack.back() = {n, max(x.key, y.key), x.height + 1};
             made.push_back(stack.back());
         };
@@ -253,7 +259,11 @@ bool reassociate_loop_chains(Function& f, bool self_loops) {
         }
         for (Inst* n : inner) truncate_operands(n, 0), kill(n);
         set_operands(v, {p, rest});
+#if FTLC_CUDA
+        v->drop_ub_flags(), v->whole = exact;
+#else
         v->drop_ub_flags();
+#endif
         changed = true;
         place_made(b, made, seq);
     }
@@ -353,8 +363,14 @@ bool reassociate_by_height(Function& f) {
             height.resize(uses.size(), 0);
             pos.resize(uses.size(), 0);
             join_flags(v, inner);
+#if FTLC_CUDA
+            const bool exact = exact_sum(v, inner);
+#endif
             auto make = [&](Item x, Item y) {
                 Inst* n = remade(f, b, seq, v, x.v, y.v, uses, user);
+#if FTLC_CUDA
+                n->step = exact;
+#endif
                 height[n->id] = max(x.height, y.height) + lat;
                 Item r{n, max(x.key, y.key), height[n->id]};
                 made.push_back(r);
@@ -373,7 +389,11 @@ bool reassociate_by_height(Function& f) {
                 set_operands(v, {x.v, y.v});
                 user[x.v->id] = user[y.v->id] = v;
             }
+#if FTLC_CUDA
+            v->drop_ub_flags(), v->whole = exact;
+#else
             v->drop_ub_flags();
+#endif
             block_changed = true;
         }
         if (!block_changed) continue;

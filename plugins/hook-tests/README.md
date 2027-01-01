@@ -11,7 +11,7 @@ sh plugins/build.sh
 bash plugins/hook-tests/run.sh
 ```
 
-The last line gives the result: `89 runs, 0 failed`. `run.sh words.cpp` runs the cases of one file. `FTLC=path` names another compiler
+The last line gives the result: `96 runs, 0 failed`. `run.sh words.cpp` runs the cases of one file. `FTLC=path` names another compiler
 than `./ftlc-plugins`; it has to be built with this plugin and no other that has hooks.
 
 ## How it works
@@ -20,31 +20,31 @@ than `./ftlc-plugins`; it has to be built with this plugin and no other that has
 
 | Option | What it does |
 |---|---|
-| `--hook=NAME[:TEXT]` | Prints each different call of the hook (only those whose line has TEXT) |
-| `--stop=NAME[:TEXT]` | The same, and ends the compiler there |
-| `--on=SWITCH` | Turns on a switch of `Ftl::Plugin`, such as `itanium` |
+| `--hook=TOPIC.NAME[:TEXT]` | Prints each different call of the hook (only those whose line has TEXT) |
+| `--stop=TOPIC.NAME[:TEXT]` | The same, and ends the compiler there |
+| `--on=TOPIC` | Turns a topic on, such as `abi` |
 
 Some hooks also change something when they are watched, so that a test can see that FTLC uses the answer: `effects` in `hook-tests.cpp`.
 
-The other files have the cases, by topic:
+The other files have the cases:
 
-| File | Hooks |
+| File | Topics |
 |---|---|
-| `base.cpp`, `numbers.c` | Those that need no switch |
-| `functions.cpp` | Function pointers (`fn_addresses`) |
-| `classes.cpp` | Classes, exceptions and templates (`class_tables`) |
-| `layout.cpp` | Classes as g++ and clang have them (`itanium`) |
-| `words.cpp` | The exact words of a template (`naming`) |
-| `standard.cpp` | Another C++ library (`other_std`) |
-| `library.cpp` | Shared libraries and `.o` files (`dynamic_image`, `objects`) |
+| `base.cpp`, `numbers.c` | `driver`, `source`, `whole`, `calls`, `object_link`, `complex_types` |
+| `functions.cpp` | `function_pointers` |
+| `classes.cpp` | `names`, `instantiation`, `classes`, `callables`, `exceptions` |
+| `layout.cpp` | `abi`, `member_pointers`, `float128` |
+| `words.cpp` | `exact_words` |
+| `standard.cpp` | `library`, `library_exceptions` |
+| `library.cpp` | `shared`, `objects` |
 
 ## Adding a case
 
 A case is a small program with its options and the expected output in front:
 
 ```cpp
-//: --on=fn_addresses --stop=put_function
-//= put_function table
+//: --on=function_pointers --stop=function_pointers.put
+//= function_pointers.put table
 int one(int x) { return x; }
 int (*table)(int) = one;
 int main() {}
@@ -53,5 +53,5 @@ int main() {}
 - `//:` begins a run and has the compiler's options. Several runs can share one program.
 - `//=` is a line that the compiler, and then the program, has to print.
 
-A new hook needs its name in the list `HOOKS` in `hook-tests.cpp` and at least one case. Without a case, `run.sh` fails with
+A new hook needs a line `HOOK(name)` at its topic in `hook-tests.cpp` and at least one case. Without a case, `run.sh` fails with
 `no case for NAME`.

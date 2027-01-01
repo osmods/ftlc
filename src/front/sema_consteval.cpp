@@ -829,7 +829,11 @@ struct ConstEval {
     }
     static bool scalar_width(usize n) { return n == 1 || n == 2 || n == 4 || n == 8; }
     static usize long_double_width(const Type* t) {
+#if FTLC_CUDA
+        return !x87_long_double && t->kind == TypeKind::Double ? 8 : 0;
+#else
         return target_long_double == LongDouble::Double && t->kind == TypeKind::Double ? 8 : 0;
+#endif
     }
     i64 load(i64 ptr, Type* t) {
         usize n = width(t);
@@ -964,10 +968,8 @@ struct ConstEval {
     }
     i64 reloc_value(const Var::Reloc& r) {
         aliased |= target && r.target == target;
-#ifdef FTLC_PLUGINS
-        if (Plugin::fn_addresses)
-            if (i64 id = Plugin::hooks->function_of(p->prog_, r.target)) return fn_block(id);
-#endif
+        if (Plugin::function_pointers.on)
+            if (i64 id = Plugin::function_pointers.number(p->prog_, r.target)) return fn_block(id);
         return (r.string_index >= 0 ? str_addr(r.string_index) : var_addr(r.target)) + r.addend;
     }
     [[gnu::noinline]] u8* relocated(u64 b, u64 off, usize n) {
@@ -1156,8 +1158,25 @@ struct ConstEval {
         if (!ok) return;
         if ((e->kind == ExprKind::Var || e->kind == ExprKind::Comma || e->kind == ExprKind::Deref) && discarded_lvalue(e))
             return;
+#if FTLC_CUDA
+        if (cxx && e->ty->is_aggregate() && names_object(e)) return;
+#endif
         eval(e);
     }
+#if FTLC_CUDA
+    static bool names_object(const Expr* e) {
+        auto pointer_name = [](const Expr* x) {
+            return x->kind == ExprKind::Deref && x->a->kind == ExprKind::Var ? x->a->var->name : 0;
+        };
+        auto closure = [](u32 name) { return name && interner().name(name) == "__closure"; };
+        for (;; e = e->a) {
+            if (e->kind == ExprKind::Var || pointer_name(e) == S_this || closure(pointer_name(e))) return true;
+            const bool deref = e->kind == ExprKind::Deref;
+            if (deref && e->a->kind == ExprKind::Member && closure(pointer_name(e->a->a))) return true;
+            if (e->kind != ExprKind::Member && !(deref && e->a->ty->kind == TypeKind::Ref)) return false;
+        }
+    }
+#endif
     [[gnu::noinline]] bool discarded_lvalue(Expr* e) {
         if (!cxx || e->ty->is_aggregate() || (e->ty->cv & Type::cv_volatile) || e->ty->vol) return false;
         if (e->kind == ExprKind::Var) return true;
@@ -1283,7 +1302,7 @@ struct ConstEval {
         if (e->kind >= ExprKind::Add && e->kind <= ExprKind::Ge) return binary(e);
         switch (e->kind) {
             case ExprKind::Int:
-                FTLC_HOOK(if (Plugin::names_function(e)) return fn_block(e->ival);)
+                if (Plugin::names_function(e)) return fn_block(e->ival);
                 if (!e->ty->is_float()) return e->ival;
                 break;
             case ExprKind::Var:
@@ -1625,7 +1644,7 @@ struct ConstEval {
             return undefined(e, "a reinterpret_cast is not a constant expression");
         if (from->is_ptr() != e->ty->is_ptr()) [[unlikely]] {
             taint += v != 0;
-            if (from->is_ptr() && from->base->kind == TypeKind::Func FTLC_HOOK(&& !Plugin::fn_addresses)) v = fn_block(v);
+            if (from->is_ptr() && from->base->kind == TypeKind::Func && !Plugin::function_pointers.on) v = fn_block(v);
             if (from->is_ptr() && blk_of(v) < mem.size() && mem[blk_of(v)].named && depth == 0) {
                 if (e->ty->size < target_ptr_size) return fail(), 0;
                 addr_ints = true;
@@ -1634,14 +1653,12 @@ struct ConstEval {
         if (addr_ints && e->ty->size < target_ptr_size && blk_of(v) < mem.size()) return fail(), 0;
         return wrap(v, e->ty);
     }
-#ifdef FTLC_PLUGINS
-    // The number of the function a pointer points to, or 0. (With Plugin::fn_addresses one is always its block here.)
+    // The number of the function a pointer points to, or 0. (With Plugin::function_pointers one is always its block here.)
     i64 fn_number(i64 v) const {
         for (auto& [id, fb] : fn_blocks)
             if (v == ptr_of(fb, 0)) return id;
         return 0;
     }
-#endif
     i64 fn_block(i64 id) {
         if (id == 0) return 0;
         if (auto it = fn_blocks.find(id); it != fn_blocks.end()) return ptr_of(it->second, 0);
@@ -1672,7 +1689,7 @@ struct ConstEval {
     }
     i64 operand(Expr* x) {
         if (steps >= max_steps) return eval(x);
-        if (x->kind == ExprKind::Int && !x->ty->is_float() FTLC_HOOK(&& !Plugin::names_function(x))) return ++steps, x->ival;
+        if (x->kind == ExprKind::Int && !x->ty->is_float() && !Plugin::names_function(x)) return ++steps, x->ival;
         if (x->kind == ExprKind::Var && !x->var->global && !x->ty->is_aggregate() && !no_reads)
             if (Slot* s = env_slot(x->var); s && (s->b != reg || x->ty->kind == x->var->ty->kind)) {
                 if (s->b == reg) return ++steps, cur = x, s->val;
@@ -1687,7 +1704,8 @@ struct ConstEval {
         bool cmp = e->kind >= ExprKind::Eq && e->kind <= ExprKind::Ge;
         Type* ot = cmp ? e->a->ty : e->ty;
         auto side = [&](Expr* x) {
-            return (cmp FTLC_HOOK(|| (Plugin::itanium && e->kind == ExprKind::Sub && from_ptr(e->a) && from_ptr(e->b))))
+            // (and the distance of two addresses, which g++ folds)
+            return (cmp || (Plugin::abi.on && e->kind == ExprKind::Sub && from_ptr(e->a) && from_ptr(e->b)))
                 && from_ptr(x) && x->ty->size >= target_ptr_size && x->a->ty->base->kind != TypeKind::Func
                 ? operand(x->a) : operand(x);
         };
@@ -1868,11 +1886,48 @@ struct ConstEval {
     enum Nat : u8 {
         NatUnknown, NatPlain, NatOther, NatTrap, NatMalloc, NatNew, NatCalloc, NatFree, NatFenv, NatDivlu, NatUsable, NatRealloc,
         NatCopy, NatMemset, NatStrlen, NatMemchr, NatMemcmp, NatMismatch, NatMemeq, NatFindAny, NatRfindAny, NatFindSwar,
+#if FTLC_CUDA
+        NatIsConst, NatFnptr, NatMath, NatU128,
+#else
         NatIsConst, NatFnptr, NatU128,
+#endif
         NatMk = NatU128, NatFrom, NatAdd, NatSub, NatMul, NatAnd, NatOr, NatXor, NatNot, NatNeg, NatShl, NatLshr, NatAshr,
         NatUdiv, NatUrem, NatSdiv, NatSrem, NatUcmp, NatScmp, NatToF64, NatToF32, NatFromF64,
     };
+#if FTLC_CUDA
+    struct MathFunction {
+        StringView name;
+        f64 (*of_one)(f64);
+        f64 (*of_two)(f64, f64) = nullptr;
+    };
+    static const MathFunction* math_function(StringView n) {
+        static constexpr MathFunction functions[] = {
+            {"sin", ::sin}, {"cos", ::cos}, {"tan", ::tan}, {"asin", ::asin}, {"acos", ::acos}, {"atan", ::atan},
+            {"sinh", ::sinh}, {"cosh", ::cosh}, {"tanh", ::tanh}, {"exp", ::exp}, {"exp2", ::exp2},
+            {"expm1", ::expm1}, {"log", ::log}, {"log2", ::log2}, {"log10", ::log10}, {"log1p", ::log1p},
+            {"cbrt", ::cbrt}, {"pow", nullptr, ::pow}, {"atan2", nullptr, ::atan2}, {"hypot", nullptr, ::hypot},
+            {"fmod", nullptr, ::fmod}};
+        if (n.size() < 3 || n.size() > 6) return nullptr;
+        for (const MathFunction& f : functions)
+            if (n.starts_with(f.name))
+                if (const StringView rest = n.substr(f.name.size()); rest.empty() || rest == "f") return &f;
+        return nullptr;
+    }
+    bool native_math(Func* f, Args v, i64* out) {
+        const MathFunction* math = math_function(interner().name(f->name));
+        Type* t = f->ty->base;
+        if (v.size() != (math->of_two ? 2 : 1) || (t->kind != TypeKind::Double && t->kind != TypeKind::Float))
+            return false;
+        const f64 y = math->of_two ? math->of_two(dbl(v[0]), dbl(v[1])) : math->of_one(dbl(v[0]));
+        if (!std::isfinite(y)) return fail();
+        *out = fval(y, t);
+        return true;
+    }
+#endif
     [[gnu::noinline]] static Nat native_kind(StringView n) {
+#if FTLC_CUDA
+        if (math_function(n)) return NatMath;
+#endif
         if (n.empty() || StringView("_mcfrsio").find(n[0]) == StringView::npos) return NatPlain;
         if (n.starts_with("__ftl_fnptr_call<")) return NatFnptr;
         if (n.starts_with("__ftl_u128_")) {
@@ -1981,16 +2036,17 @@ struct ConstEval {
         Nat k = native_id(f);
         if (k == NatPlain) return f->ce_plain = !f->ty->variadic, false;
         if (k >= NatU128) return native_u128(k, v, out);
+#if FTLC_CUDA
+        if (k == NatMath) return native_math(f, v, out);
+#endif
         if (k == NatTrap) {
             if (trace) stop(here(), "'" + String(interner().name(f->name)) + "()' is not a constant expression");
             return hard_fail();
         }
         if (k == NatMalloc || k == NatNew) {
             if (v.size() != 1 && !(v.size() == 2 && k == NatNew)) return fail();
-#ifdef FTLC_PLUGINS
-            // (at a place: g++'s construct_at)
-            if (v.size() == 2 && f->ty->params.size() == 2 && f->ty->params[1]->is_ptr()) return *out = v[1], true;
-#endif
+            // (at a place: std::construct_at of the other library)
+            if (Plugin::library.on && v.size() == 2 && f->ty->params.size() == 2 && f->ty->params[1]->is_ptr()) return *out = v[1], true;
             if (v[0] < 0) return limit("an allocation of a negative size");
             *out = ptr_of(new_heap_block(usize(v[0])), 0);
             return true;
@@ -2522,7 +2578,7 @@ struct ConstEval {
                     id = fid;
                     break;
                 }
-        FTLC_HOOK(if (Plugin::fn_addresses && id && !(id = fn_number(argstack[at]))) return nullptr;)
+        if (Plugin::function_pointers.on && id && !(id = fn_number(argstack[at]))) return nullptr;
         if (!id && user_ub()) {
             if (trace) stop(here(), "call through a null function pointer");
             return hard_fail(), nullptr;
@@ -2547,6 +2603,9 @@ struct ConstEval {
         if (!f->body && f->dispatch_of() && !(f = devirtualize(f->dispatch_of(), vals()))) return fail(), 0;
         if (!f->body && f->constexpr_kind == 1 && !p->defining_.empty()) return fail(), 0;
         if (!f->body) parse_body(f);
+#if FTLC_CUDA
+        if (f->link) f = f->link;
+#endif
         usize nargs = argstack.size() - base;
         if (!f->body && !f->runtime && f->constexpr_kind >= 2) [[unlikely]] {
             if (trace) stop(here(), "'" + Types::signature(f) + "' used before its definition");
@@ -2880,7 +2939,11 @@ bool Parser::const_eval(Expr* e, i64* out, bool fp) {
     ce_hard_ = ev.hard, ce_off_end_ = ev.off_end;
     if (!ev.ok) return false;
     if (fp) return *out = v, true;
-    FTLC_HOOK(if (Plugin::fn_addresses && v && Plugin::to_function(e->ty)) return (v = ev.fn_number(v)) && (*out = v, true);)
+    if (Plugin::function_pointers.on && v && Plugin::to_function(e->ty)) {
+        v = ev.fn_number(v);
+        if (v) *out = v;
+        return v != 0;
+    }
     bool fn_ptr = e->ty->is_ptr() && e->ty->base && e->ty->base->kind == TypeKind::Func
         && ConstEval::blk_of(v) >= ev.mem.size();
     if (e->ty->is_float() || (e->ty->is_ptr() && !fn_ptr) || e->ty->is_aggregate()) return false;
@@ -2920,10 +2983,11 @@ Parser::ConstVal Parser::const_value(Expr* e, ConstVal::Mode mode) {
     for (auto& [si, sb] : ev.strs)
         if (sb == b && (r.kind != ConstVal::Sym || si < r.str)) r.kind = ConstVal::Sym, r.str = si;
     if (r.kind == ConstVal::Sym) return r;
-    for (auto& [id, fb] : ev.fn_blocks)
-        FTLC_HOOK(if (Plugin::fn_addresses && fb == b)
-            return r.kind = ConstVal::Sym, r.var = Plugin::hooks->function_var(*this, id), r; else)
-        if (fb == b) return r.kind = ConstVal::Int, r.i += id, r;
+    for (auto& [id, fb] : ev.fn_blocks) {
+        if (fb != b) continue;
+        if (Plugin::function_pointers.on) return r.kind = ConstVal::Sym, r.var = Plugin::function_pointers.variable(*this, id), r;
+        return r.kind = ConstVal::Int, r.i += id, r;
+    }
     for (auto& [gv, gb] : ev.globals)
         if (gb == b && !ev.mem[gb].dead) return r.kind = ConstVal::Sym, r.var = gv, r;
     return r;
@@ -2998,17 +3062,15 @@ bool Parser::image_relocs(ConstEval& ev, u32 b, Type* t, Var* self, const Vec<u3
                 std::memcpy(img.data() + off, &id, 4);
                 continue;
             }
-#ifdef FTLC_PLUGINS
-        if (Plugin::fn_addresses && (off & fn_offset)) {  // (a number the program wrote stays)
+        if (Plugin::function_pointers.on && (off & fn_offset)) {  // (a number the program wrote stays)
             off &= ~(union_offset | fn_offset);
             if (off + 8 > img.size()) return false;
             if (i64 id = ev.fn_number(ptr = ConstEval::get_ptr(img.data() + off))) {
-                relocs.push_back({off, -1, Plugin::hooks->function_var(*this, id), 0});
+                relocs.push_back({off, -1, Plugin::function_pointers.variable(*this, id), 0});
                 std::memset(img.data() + off, 0, 8);
             } else if (!in_union && ConstEval::blk_of(ptr) < ev.mem.size()) return false;
             continue;
         }
-#endif
         off &= ~(null_only_offset | union_offset);
         if (off + target_ptr_size > img.size()) return false;
         ptr = ConstEval::get_ptr(img.data() + off);
@@ -3021,15 +3083,20 @@ bool Parser::image_relocs(ConstEval& ev, u32 b, Type* t, Var* self, const Vec<u3
             for (auto& [si, sb] : ev.strs)
                 if (auto [it, fresh] = str_of.try_emplace(sb, si); !fresh) it->second = min(it->second, si);
             for (auto& [gv, gb] : ev.globals)
+#if FTLC_CUDA
+                if ((gv != self || to_self) && !ev.mem[gb].dead && !gv->tls && !Cuda::placed_later(gv))
+                    global_of[gb] = gv;
+#else
                 if ((gv != self || to_self) && !ev.mem[gb].dead && !gv->tls) global_of[gb] = gv;
+#endif
         }
         auto s = str_of.find(blk);
         i64 idx = s == str_of.end() ? -1 : s->second;
         Var* target = nullptr;
         if (auto g = global_of.find(blk); idx < 0 && g != global_of.end()) target = g->second;
-        FTLC_HOOK(if (Plugin::itanium && blk == b && self->global && !self->tls) target = self;)  // (std::string points into itself)
-        FTLC_HOOK(if (i64 id = Plugin::fn_addresses && idx < 0 && !target ? ev.fn_number(ptr) : 0)
-            target = Plugin::hooks->function_var(*this, id);)
+        if (Plugin::abi.on && blk == b && self->global && !self->tls) target = self;  // (std::string points into itself)
+        if (i64 id = Plugin::function_pointers.on && idx < 0 && !target ? ev.fn_number(ptr) : 0)
+            target = Plugin::function_pointers.variable(*this, id);
         if (idx < 0 && !target) return false;
         Var::Reloc r{off, i32(idx)};
         r.target = target;
@@ -3069,7 +3136,7 @@ bool Parser::pointer_offsets(Type* t, u32 base, Vec<u32>& out) {
         case TypeKind::Ref:
             if (t->base->kind != TypeKind::Func) out.push_back(base);
             else if constexpr (target_ptr_size == 4) out.push_back(base | fn_offset);
-            FTLC_HOOK(else if (Plugin::fn_addresses) out.push_back(base | fn_offset);)
+            else if (Plugin::function_pointers.on) out.push_back(base | fn_offset);
             return true;
         case TypeKind::String:
             for (u32 k = 0; k < t->size / 8; ++k) out.push_back((base + 8 * k) | null_only_offset);
@@ -3088,7 +3155,7 @@ bool Parser::plain_data(Type* t) {
             for (const BaseSpec& b : t->sd->bases)
                 if (!plain_data(b.ty)) return false;
             return !t->sd->polymorphic || t->sd->vbases.empty();
-        default: return t->is_arith() || (t->kind == TypeKind::Ptr && t->base->kind == TypeKind::Func FTLC_HOOK(&& !Plugin::fn_addresses));
+        default: return t->is_arith() || (t->kind == TypeKind::Ptr && t->base->kind == TypeKind::Func && !Plugin::function_pointers.on);
     }
 }
 
@@ -3186,6 +3253,9 @@ bool Parser::never_constant(const Expr* e, const Var* self) {
 
 void Parser::parse_lazy_for_eval(Func* f) {
     if (f->body || in_lazy_.contains(f)) return;
+#if FTLC_CUDA
+    if (sfinae_fail_ && soft_depth > 0) bail();
+#endif
     in_lazy_.insert(f);
     lazy_busy_.push_back({f, f->ty->base, nullptr});
     parse_lazy(f);

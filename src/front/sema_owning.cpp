@@ -227,6 +227,10 @@ void Parser::remember_owning(String key, Func* best, SrcLoc loc, u64 mark) {
 }
 
 Func* Parser::pick_owning(Expr* obj, u32 sym, Vec<Expr*>& args, SrcLoc loc, u32 shown) {
+#if FTLC_CUDA
+    const bool ctor = interner().name(sym) == "__ftl_construct";
+    if (ctor && (arg_obj_cv(obj) & Type::cv_const)) obj = lvalue_of(Types::unqual(obj->ty));
+#endif
     Vec<Expr*> full{obj};
     full.insert(full.end(), args.begin(), args.end());
     String key;
@@ -234,7 +238,9 @@ Func* Parser::pick_owning(Expr* obj, u32 sym, Vec<Expr*>& args, SrcLoc loc, u32 
     Vec<Func*> cands;
     owning_candidates(obj, sym, args, cands);
     if (cands.empty()) return nullptr;
+#if !FTLC_CUDA
     bool ctor = interner().name(sym) == "__ftl_construct";
+#endif
     u64 mark = owning_mark();
     u32 saved = owning_shown_;
     owning_shown_ = shown;
@@ -360,7 +366,11 @@ Expr* Parser::owning_library_member(Expr* v, StringView name, Vec<Expr*>& args, 
     Expr* obj = v;
     for (; obj->kind == ExprKind::Comma; obj = obj->b) pre = comma(pre, obj->a);
     if (!obj->is_lvalue()) return nullptr;
+#if FTLC_CUDA
+    if (args_right_to_left() && !in_runtime() && args.size() >= 2) {
+#else
     if (target_args_right_to_left && !in_runtime() && args.size() >= 2) {
+#endif
         Type* elem = owning_element(v->ty);
         args_in_target_order(args, &obj, &pre, elem->is_arith() && !elem->is_enum, loc);
     }
@@ -462,6 +472,9 @@ Expr* Parser::string_ctor2(Expr* target, Expr* a, Expr* b, SrcLoc loc) {
 Expr* Parser::string_ctor_n(Expr* target, Vec<Expr*> args, SrcLoc loc) {
     drop_string_allocator(string_type, args);
     if (args.size() < 2 || args.size() > 3) return soft_error(loc, "no matching constructor of 'std::string'");
+#if FTLC_CUDA
+    if (arg_obj_cv(target) & Type::cv_const) target = un(ExprKind::Deref, string_type, cast(addr_of(target), ptr(string_type)));
+#endif
     Expr *&a = args[0], *&b = args[1];
     if (cxx() && (a->ty->is_class() || !b->ty->is_arith() || b->ty->is_ptr()
             || (args.size() == 3 && !args[2]->ty->is_arith())

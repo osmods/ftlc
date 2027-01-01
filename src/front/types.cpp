@@ -121,11 +121,23 @@ bool obj_vol(const Expr* e) {
             return points_to_vol(e->a);
         }
         case ExprKind::Member: {
+#if FTLC_CUDA
+            if ((e->ty->cv & Type::cv_volatile) || obj_vol(e->a)) return true;
+#else
             if (obj_vol(e->a)) return true;
+#endif
             if (!e->a->ty->is_class() || !e->a->ty->sd->has_volatile) return false;
+#if FTLC_CUDA
+            bool vol = false, plain = false;
+#endif
             for (const Field& f : e->a->ty->sd->fields)
+#if FTLC_CUDA
+                if (f.offset == e->ival && Types::unqual(f.ty) == Types::unqual(e->ty)) (f.is_volatile ? vol : plain) = true;
+            return vol && (!plain || e->ty->vol);
+#else
                 if (f.is_volatile && f.offset == e->ival) return true;
             return false;
+#endif
         }
         case ExprKind::Comma: return obj_vol(e->b);
         default: return false;

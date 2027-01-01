@@ -109,6 +109,40 @@ static Inst* lane_slot(Function& f, i64 bytes) {
     return slot;
 }
 
+#if FTLC_CUDA
+static Inst* ordered_sum(IRBuilder& vb, Inst* sum, Inst* x, bool single) {
+    Inst* halves[2] = {x, nullptr};
+    if (x->ty == Ty::V256) {
+        halves[1] = vb.make(Op::VOp, Ty::V128, {x});
+        halves[1]->imm = x86_vop_high128;
+    }
+    for (Inst* h : halves) {
+        if (!h) continue;
+        const int n = single ? 4 : 2;
+        Inst* lanes[4];
+        for (int j = n; j-- > 0;) {
+            Inst* e = h;
+            if (target_has_neon && !single) {
+                lanes[j] = vb.make(Op::VLane, Ty::F64, {h});
+                lanes[j]->imm = j;
+                continue;
+            }
+            if (j) {
+                e = vb.make(Op::VOp, Ty::V128, {h, h});
+                e->imm = x86_vop_shufps(!single ? 0xE : target_has_neon ? j * 0x55 : j);
+            }
+            lanes[j] = vb.make(Op::VToInt, single ? Ty::F32 : Ty::F64, {e});
+            lanes[j]->imm = i64(single ? VToIntKind::LowF32 : VToIntKind::LowF64);
+        }
+        for (int j = 0; j < n; ++j) {
+            sum = vb.make(Op::FAdd, Ty::F64, {sum, single ? vb.make(Op::FExt, Ty::F64, {lanes[j]}) : lanes[j]});
+            if (single) sum = vb.make(Op::FRound32, Ty::F64, {sum});
+        }
+    }
+    return sum;
+}
+
+#endif
 static Inst* sum_i64_lanes(Function& f, Block* m, Inst* x) {
     auto mb = IRBuilder(f).before_terminator(m);
     auto vop = [&](Ty t, InitList<Inst*> ops, i64 enc) {

@@ -8,12 +8,24 @@
 namespace Ftl::IR {
 namespace {
 
+#if FTLC_CUDA
+constexpr usize max_per_loop = 8, max_on_device = 24;
+#else
 constexpr usize max_per_loop = 8;
+#endif
 constexpr usize max_with_syncs = 3;
+#if FTLC_CUDA
+constexpr usize max_unrolled = 112;
+#endif
 
 class Promoter {
    public:
+#if FTLC_CUDA
+    Promoter(const Module& m, Function& f, bool early, bool unrolled)
+        : m_(m), f_(f), early_(early), unrolled_(unrolled) {}
+#else
     Promoter(const Module& m, Function& f, bool early) : m_(m), f_(f), early_(early) {}
+#endif
 
     bool run() {
         compute_rpo(f_);
@@ -29,6 +41,9 @@ class Promoter {
             Vec<Inst*> syncs;
             int score;
             bool through;
+#if FTLC_CUDA
+            bool if_stored = false;
+#endif
         };
         Vec<Plan> plans;
         bool hoisted = false;
@@ -62,7 +77,15 @@ class Promoter {
             Vec<Plan> loop_plans;
             ivs_.clear();
             if (one_entry) ivs(h, outside[0]);
+#if FTLC_CUDA
+#else
             if (small_constant_trip(body)) continue;
+#endif
+#if FTLC_CUDA
+            Vec<u8> deeper;
+            if (machine.never_traps && one_entry) inner_loops(h, body, deeper);
+            if (!unrolled_ && small_constant_trip(body)) continue;
+#endif
             if (one_entry)
                 for (Block* x : body) {
                     usize w = 0;
@@ -87,11 +110,23 @@ class Promoter {
                 }
             Vec<Inst*> mem;
             for (Block* x : body)
+#if FTLC_CUDA
+                for (Inst* i : x->insts) {
+                    const bool constant_call = i->op == Op::Call && pure_call(i) && (i->callee->attrs & FnAttr::Const);
+                    if (i->op == Op::Load || i->op == Op::Store || (i->op == Op::Call && !constant_call)
+                        || i->op == Op::Syscall || i->op == Op::MemCopy || i->op == Op::VMem)
+#else
                 for (Inst* i : x->insts)
                     if (i->op == Op::Load || i->op == Op::Store || i->op == Op::Call || i->op == Op::Syscall
                         || i->op == Op::MemCopy || i->op == Op::VMem)
+#endif
                         mem.push_back(i);
+#if FTLC_CUDA
+                }
+            if (mem.size() > (unrolled_ ? 1200 : 200)) continue;
+#else
             if (mem.size() > 200) continue;
+#endif
             for (Inst* i : mem) {
                 if (i->op != Op::Store && i->op != Op::Load) continue;
                 Inst* a = i->ops[0];
@@ -121,8 +156,12 @@ class Promoter {
                         if (x->tbaa != tb) tb = TbaaAny;
                         sinks |= x->op == Op::Store;
                         Ty xt = x->op == Op::Load ? x->ty : x->ops[1]->ty;
+#if FTLC_CUDA
+                        bool rounded = x->op == Op::Load || holds_float(x->ops[1]);
+#else
                         bool rounded = x->op == Op::Load || x->ops[1]->op == Op::FRound32
                             || (x->ops[1]->op == Op::Load && x->ops[1]->mem == Ty::F32);
+#endif
                         bool narrow_ok = narrow && (xt == Ty::I32 || xt == Ty::I64)
                             && (x->op != Op::Load || i->op != Op::Load || x->mem_signed == i->mem_signed);
                         if (x->mem != i->mem || (xt != vt && !narrow_ok) || (f32 && !rounded)) {
@@ -139,7 +178,20 @@ class Promoter {
                 auto on_every_trip = [&](const Inst* x) { return dominates_all(x->block, latches); };
                 bool hot = any_of(group, on_every_trip);
                 bool reread = target_has_neon && !stored && dom_access && hot && !in_local_slot && group.size() >= 2;
+#if FTLC_CUDA
+                bool if_stored = false;
+                if (machine.never_traps && one_entry && stored && !in_local_slot && ok) {
+                    const Place at{a, i->mem, h, outside[0], body, group, deeper};
+                    if (loaded && group.size() > 1 && written_before(a, i->mem, outside[0]))
+                        dom_access = dom_store = hot = true;
+                    if (!early_ && !dom_store && stored_somewhere(at, hot, !loaded || dom_access))
+                        if_stored = dom_access = dom_store = hot = true;
+                }
+                if (!ok || (early_ && loaded)
+                    || (in_local_slot && (!one_entry || (!loaded && !(unrolled_ && dom_store))))
+#else
                 if (!ok || (early_ && loaded) || (in_local_slot && (!one_entry || !loaded))
+#endif
                     || (!hot && group.size() < 4)
                     || (group.size() < 2 && !(hot && !loaded) && !(hot && in_local_slot && !stored))
                     || (!in_local_slot && !reread && (!stored || (loaded && !dom_access) || !dom_store)))
@@ -179,29 +231,50 @@ class Promoter {
                 if ((group.size() < 2 && !hot_read && !hot_store)
                     || any_of(syncs, on_every_trip))
                     continue;
+#if FTLC_CUDA
+                if (if_stored && (through || !syncs.empty())) continue;
+#endif
                 int score = (syncs.empty() ? 2000 : 0) + (hot ? 1000 : 0) + int(group.size());
+#if FTLC_CUDA
+                loop_plans.push_back({body, h, a, std::move(group), std::move(syncs), score, through, if_stored});
+#else
                 loop_plans.push_back({body, h, a, std::move(group), std::move(syncs), score, through});
+#endif
             }
             stable_sort(loop_plans, [](const Plan& x, const Plan& y) {
                 return x.score > y.score;
             });
             usize kept = 0;
             for (Plan& p : loop_plans) {
+#if FTLC_CUDA
+                if (kept >= (p.syncs.empty() ? unrolled_ ? max_unrolled : machine.many_registers ? max_on_device : max_per_loop : max_with_syncs)) continue;
+#else
                 if (kept >= (p.syncs.empty() ? max_per_loop : max_with_syncs)) continue;
+#endif
                 ++kept;
                 taken[p.addr->id] = 1;
                 plans.push_back(std::move(p));
             }
         }
         if (plans.empty()) return hoisted;
+#if FTLC_CUDA
+        for (Plan& p : plans) transform(p.body, p.header, p.addr, p.accesses, p.syncs, p.through, p.if_stored);
+#else
         for (Plan& p : plans) transform(p.body, p.header, p.addr, p.accesses, p.syncs, p.through);
+#endif
         return true;
     }
 
    private:
+#if FTLC_CUDA
+#include "cuda/ir/promote_members.h"
+#endif
     const Module& m_;
     Function& f_;
     bool early_;
+#if FTLC_CUDA
+    bool unrolled_;
+#endif
     mutable Optional<AliasInfo> own_;
     Optional<AliasInfo> eager_;
     const AliasInfo& ai() const {
@@ -266,6 +339,9 @@ class Promoter {
         Inst* phi;
         Inst* start;
         int step;
+#if FTLC_CUDA
+        bool nsw;
+#endif
     };
     Vec<IV> ivs_;
 
@@ -298,7 +374,11 @@ class Promoter {
         for (Inst* phi : h->phis()) {
             if (phi->ty != Ty::I64 && phi->ty != Ty::I32) continue;
             int step = 0;
+#if FTLC_CUDA
+            bool ok = true, nsw = true;
+#else
             bool ok = true;
+#endif
             for (usize k = 0; k < phi->ops.size() && ok; ++k) {
                 if (k == pi) continue;
                 Inst* u = phi->ops[k];
@@ -308,9 +388,17 @@ class Promoter {
                     s = int(u->ops[1]->imm);
                 else if (u->op == Op::Sub && u->ops[0] == phi && u->ops[1]->is_const(1)) s = -1;
                 if (!s || (step && s != step)) ok = false;
+#if FTLC_CUDA
+                step = s, nsw &= u->nsw;
+#else
                 step = s;
+#endif
             }
+#if FTLC_CUDA
+            if (ok && step) ivs_.push_back({phi, phi->ops[pi], step, nsw});
+#else
             if (ok && step) ivs_.push_back({phi, phi->ops[pi], step});
+#endif
         }
     }
     bool distinct_index(Inst* i, Inst* j) const {
@@ -329,6 +417,27 @@ class Promoter {
         }
         return false;
     }
+#if FTLC_CUDA
+    bool passed_by(const AddrForm& fixed, u32 w, const AddrForm& moving, u32 wm) const {
+        if (fixed.idx || !moving.idx || fixed.base != moving.base || moving.scale <= 0) return false;
+        const Inst* i = moving.idx->op == Op::SExt ? moving.idx->ops[0] : moving.idx;
+        for (const IV& v : ivs_) {
+            if (v.phi != i || !v.start->is_const() || (i->ty == Ty::I32 && (i == moving.idx || !v.nsw))) continue;
+            const i64 first = moving.off + v.start->imm * moving.scale;
+            return v.step > 0 ? fixed.off + i64(w) <= first : first + i64(wm) <= fixed.off;
+        }
+        return false;
+    }
+    static AddrForm with_plain_index(AddrForm f) {
+        while (f.idx && f.idx->op == Op::SExt && f.idx->ops[0]->op == Op::Add && f.idx->ops[0]->nsw
+               && f.idx->ops[0]->ops[1]->is_const()) {
+            Inst* const sum = f.idx->ops[0];
+            f.off += sum->ops[1]->imm * f.scale, f.idx = sum->ops[0];
+        }
+        if (f.idx && f.idx->op == Op::SExt) f.idx = f.idx->ops[0];
+        return f;
+    }
+#endif
     static bool bounded_range(Inst* addr, u32 w, Inst*& base, i64& lo, i64& hi) {
         AddrForm f = address_form(addr);
         if (!f.idx && f.base->op == Op::Add && f.base->ty == Ty::I64) {
@@ -399,6 +508,9 @@ class Promoter {
             }
         }
         AddrForm fa = address_form(a), fb = address_form(b);
+#if FTLC_CUDA
+        if (passed_by(fa, w, fb, wb) || passed_by(fb, wb, fa, w)) return false;
+#endif
         if (!fa.idx) {
             Inst* base;
             i64 lo, hi;
@@ -413,8 +525,13 @@ class Promoter {
                 within(fa.off, i64(w), 0, S) && within(fb.off, i64(wb), 0, S);
             if (in_elem && (distinct_index(fa.idx, fb.idx) || distinct_index(fb.idx, fa.idx))) return false;
             if (target_has_neon && in_elem && (fa.off + i64(w) <= fb.off || fb.off + i64(wb) <= fa.off)) return false;
+#if FTLC_CUDA
+            const AddrForm pa = with_plain_index(fa), pb = with_plain_index(fb);
+            if (pa.idx == pb.idx && !(pa.off < pb.off + i64(wb) && pb.off < pa.off + i64(w))) return false;
+#else
             if (fa.idx == fb.idx && !(fa.off < fb.off + i64(wb) && fb.off < fa.off + i64(w)))
                 return false;
+#endif
         }
         return true;
     }
@@ -457,8 +574,26 @@ class Promoter {
         return ph;
     }
 
+#if FTLC_CUDA
+    static bool holds_float(Inst* v) {
+        Vec<Inst*> seen{v};
+        for (usize k = 0; k < seen.size(); ++k) {
+            const Inst* i = seen[k];
+            if (i->op == Op::FRound32 || (i->op == Op::Load && i->mem == Ty::F32)) continue;
+            if (i->op != Op::Phi || seen.size() > 16) return false;
+            for (Inst* o : i->ops)
+                if (!contains(seen, o)) seen.push_back(o);
+        }
+        return true;
+    }
+
+#endif
     void transform(
+#if FTLC_CUDA
+        const Vec<Block*>& body, Block* h, Inst* a, const Vec<Inst*>& acc, const Vec<Inst*>& syncs, bool through, bool if_stored
+#else
         const Vec<Block*>& body, Block* h, Inst* a, const Vec<Inst*>& acc, const Vec<Inst*>& syncs, bool through
+#endif
     ) {
         BlockMap<u8> in(f_.blocks.size() + 64);
         for (Block* x : body) in[x] = 1;
@@ -487,7 +622,21 @@ class Promoter {
         bool loaded = any_of(acc, [](const Inst* x) { return x->op == Op::Load; });
         IRBuilder pb = IRBuilder(f_).before_terminator(pre);
         if (loaded) pb.store(ty, slot, pb.load(ty, mem, a, sgn));
+#if FTLC_CUDA
+        Inst* flag = nullptr;
+        if (if_stored) {
+            flag = IRBuilder(f_).at_index(f_.blocks[0], 0).make(Op::Alloca, ptr_ty);
+            set_imm(flag, 4), flag->set_align(4);
+            pb.store(Ty::I32, flag, pb.constant(Ty::I32, 0));
+        }
+#endif
         for (Inst* x : acc) {
+#if FTLC_CUDA
+            if (flag && x->op == Op::Store) {
+                IRBuilder xb = IRBuilder(f_).before(x);
+                xb.store(Ty::I32, flag, xb.constant(Ty::I32, 1));
+            }
+#endif
             if (through && x->op == Op::Store) {
                 IRBuilder xb = IRBuilder(f_).at_index(x->block, x->block->index_of(x) + 1);
                 xb.store(ty, slot, narrow ? extended(xb, x->ops[1]) : x->ops[1]);
@@ -532,6 +681,12 @@ class Promoter {
                 nbk->succs = {e};
                 x->succs.set(si, nbk);
                 e->preds.replace_first(x, nbk);
+#if FTLC_CUDA
+                if (flag) {
+                    store_if(nbk, e, flag, [&](IRBuilder& wb) { wb.store(mem, a, wb.load(ty, ty, slot)); });
+                    continue;
+                }
+#endif
                 IRBuilder eb(f_, nbk);
                 eb.store(mem, a, eb.load(ty, ty, slot));
                 eb.make(Op::Br, Ty::None);
@@ -542,8 +697,13 @@ class Promoter {
 
 }
 
+#if FTLC_CUDA
+bool promote_loop_memory(const Module& m, Function& f, bool early, bool unrolled) {
+    if (!Promoter(m, f, early, unrolled).run()) return false;
+#else
 bool promote_loop_memory(const Module& m, Function& f, bool early) {
     if (!Promoter(m, f, early).run()) return false;
+#endif
     promote_allocas(f);
     return true;
 }
