@@ -1,4 +1,4 @@
-// switches and data shared by the front end, the IR and the ELF writer.
+// The modes of the command line, and data shared by the front end, the IR and the ELF writer.
 #pragma once
 #include "support/common.h"
 #include "targets.h"
@@ -25,16 +25,17 @@ bool same_type(const Type* a, const Type* b);
 inline bool gnu_std = false;  // -stdlib=libstdc++: g++'s C++ library in place of ftlc's own
 constexpr bool supported = target_is_x64 && target_os_linux;
 
-// How the program is compiled. ftlx_topics (interop.cpp) turns on what FTLC asks the plugin for it.
+// How the program is compiled. topics (interop.cpp) turns on what FTLC asks the plugin for it.
 inline bool fn_addresses = false;   // a pointer to a function is its address
 inline bool dynamic_image = false;  // what is written is linked with other files when it is loaded
-inline bool class_tables = false;   // an object, an exception and a callable hold the address of a record, not a number of the program
+inline bool class_tables =
+    false;   // an object, an exception and a callable hold the address of a record, not a number of the program
 inline bool itanium = false;        // classes, names and pointers to members are those of g++ and clang
 inline bool inexact = false;        // not every word of the template being read was understood
 
 enum : u8 { ClsNone, ClsInteger, ClsSse, ClsSseUp, ClsX87, ClsMemory };
 
-// The program may assign stdin, stdout or stderr: stdio.cpp.
+// The program may assign stdin, stdout or stderr: calls/stdio.cpp.
 inline bool std_assigned = false;
 
 // Shared libraries.
@@ -53,10 +54,13 @@ struct Library {
 struct Dynamic {
     bool unit = false;  // -c -fobject-code: one file, compiled as a library is, written as such a .o
     int unit_level = 0;
-    bool meets() const { return unit; }  // another file may have the same definitions: which of them are shared must be known
+    bool meets() const {
+        return unit;
+    }  // another file may have the same definitions: which of them are shared must be known
     String soname, runpath;
     Vec<Library> libs;
-    // Names a shared library keeps to itself: declared with visibility("hidden"), or not marked with -fvisibility=hidden.
+    // Names a shared library keeps to itself: declared with visibility("hidden"), or not marked with
+    // -fvisibility=hidden.
     UnorderedMap<u32, bool> hidden_names;
     UnorderedSet<String> own;  // --own: functions that stay ftlc's with the system's C library
     bool hidden_default = false;
@@ -75,23 +79,26 @@ struct Dynamic {
 };
 inline Dynamic dyn;
 // --own=memory: what one of these hands out, the others take back.
-constexpr const char* memory_names[] = {"malloc", "free", "calloc", "realloc", "reallocarray", "aligned_alloc", "posix_memalign", "memalign", "valloc",
-                                        "pvalloc", "malloc_usable_size", "free_sized", "free_aligned_sized"};
+constexpr const char* memory_names[] = {"malloc", "free", "calloc", "realloc", "reallocarray", "aligned_alloc",
+    "posix_memalign", "memalign", "valloc", "pvalloc", "malloc_usable_size", "free_sized", "free_aligned_sized"};
 inline bool is_memory(StringView n) {
     for (const char* m : memory_names)
         if (n == m) return true;
     return false;
 }
 inline bool own_call = false;  // printf(...) is being compiled as fprintf(stdout, ...)
-inline bool files_apart() { return !dyn.system || own_call || dyn.owns("fprintf"); }  // fprintf may be taken apart as upstream does
-inline bool own_printf() { return !dyn.foreign() && !std_assigned; }  // printf may be taken apart as upstream does
+inline bool files_apart() {
+    return !dyn.system || own_call || dyn.owns("fprintf");
+}  // fprintf may be taken apart as FTLC does
+inline bool own_printf() { return !dyn.foreign() && !std_assigned; }  // printf may be taken apart as FTLC does
 
 inline u32 std_symbol = 0;     // the program's word std
 inline u32 std_ns = ~0u;       // and its namespace, once there
 inline int std_unordered = 2;  // what partial_ordering::unordered holds
-// long double _Complex: rt/complex.c. The names stand here because every string in src/ is a name that all programs read (mkimage's compiler_names).
-inline constexpr const char* cld[] = {"__ftl_cld_mk", "__ftl_cld_add", "__ftl_cld_sub", "__ftl_cld_mul", "__ftl_cld_div", "__ftl_cld_eq",
-    "__ftl_cld_conj", "__ftl_cld_cproj", "__ftl_cld_neg"};
+// long double _Complex: rt/complex.c. The names stand here because every string in src/ is a name that all programs
+// read (mkimage's compiler_names).
+inline constexpr const char* cld[] = {"__ftl_cld_mk", "__ftl_cld_add", "__ftl_cld_sub", "__ftl_cld_mul",
+    "__ftl_cld_div", "__ftl_cld_eq", "__ftl_cld_conj", "__ftl_cld_cproj", "__ftl_cld_neg"};
 constexpr u8 call_stays = 3;  // Expr::bit_offset of a call, Inst::spare: never inlined
 inline i64 cxx_standard = 0;  // the value of __cplusplus for the -std= that was asked for; 0: none was
 
@@ -108,14 +115,17 @@ struct ProgramExt {
     Vec<Pair<String, Var*>> var_exports;
     const Var* frames = nullptr;  // how the unwinder gets through this file's frames
     UnorderedSet<const Var*> shared_tls;  // exported thread-locals that several modules define
-    UnorderedSet<const Var*> plain_tls;   // those of them without a constructor: nothing has to run before a thread's first use
-    UnorderedSet<String> weak, hidden;  // exports of a .o file: others may define it too; stays in the program or library
+    UnorderedSet<const Var*>
+        plain_tls;   // those of them without a constructor: nothing has to run before a thread's first use
+    UnorderedSet<String> weak,
+        hidden;  // exports of a .o file: others may define it too; stays in the program or library
     Vec<String> inside;  // of a .o file: functions of the C library that it calls and has compiled in
     UnorderedMap<const Var*, Func*> var_calls;  // errno: a function returns its address
     Func* tls_get_addr = nullptr;
     isize start = -1;  // index in fns of the program's entry
     Vec<String> ns_names;  // by StructDef::ns: "a::b::"
-    Vec<u32> sites;        // lines where a call's own place was asked for (std::source_location::current() as a default argument, __builtin_LINE())
+    Vec<u32> sites;  // lines where a call's own place was asked for (std::source_location::current() as a default
+                     // argument, __builtin_LINE())
     UnorderedMap<const Type*, String> enum_names;
     UnorderedSet<const Type*> local_enums;  // declared in a function: the name doesn't say which
 };
@@ -174,7 +184,8 @@ struct ModuleExt {
     i32 slot0 = 0;
     i32 keep = -1;
     isize start = -1;
-    Vec<u32> string_order;  // if an edit has put strings between others: Module::strings in the order they are laid out in
+    Vec<u32>
+        string_order;  // if an edit has put strings between others: Module::strings in the order they are laid out in
     Vec<u32> global_order;  // the same for Module::globals; those that come later stand behind them
     usize global_at(usize n) const { return n < global_order.size() ? global_order[n] : n; }
 };
@@ -183,18 +194,18 @@ struct ModuleExt {
 
 
 // which constants name a function. With real function pointers the front end still folds a function's address to
-// its number (Parser::func_id), and the type says that it is one: an Int node other than 0 (null) and -1 (never evaluated)
-// whose type is a pointer to function is always such a number. A number the program itself turns into such a pointer, and an
-// address it turns into something else, stays a Cast (Parser::scalar_cast). In static data an address is a relocation to a
-// variable that stands for the function (ProgramExt::fn_vars).
+// its number (Parser::func_id), and the type says that it is one: an Int node other than 0 (null) and -1 (never
+// evaluated) whose type is a pointer to function is always such a number. A number the program itself turns into such a
+// pointer, and an address it turns into something else, stays a Cast (Parser::scalar_cast). In static data an address
+// is a relocation to a variable that stands for the function (ProgramExt::fn_vars).
 
 namespace Ftl::Ftlx {
-// -fabi=gnu: a pointer to a member function. In memory and between functions that others may call it is g++'s: two words {address, or 8 * slot +
-// 1 if virtual; what to add to 'this'}. Inside a function
-// it stays upstream's one value: the first word, and the second from bit 48 on.
+// -fabi=gnu: a pointer to a member function. In memory and between functions that others may call it is g++'s: two
+// words {address, or 8 * slot + 1 if virtual; what to add to 'this'}. Inside a function it stays FTLC's one value: the
+// first word, and the second from bit 48 on.
 inline bool two_words(const Type* t) { return Plugin::is_member_function(t); }
-// -fabi=gnu: a pointer to a data member. Upstream's value is the place + 1, 0 is null; g++ has the place and -1. Again only memory and calls
-// from outside have g++'s; images of globals get it at the end (ftlx_finish).
+// -fabi=gnu: a pointer to a data member. FTLC's value is the place + 1, 0 is null; g++ has the place and -1. Again only
+// memory and calls from outside have g++'s; images of globals get it at the end (finish_classes).
 inline bool data_member(const Type* t) { return Ftlx::itanium && t && t->mem_of && t->kind != TypeKind::Ptr; }
 inline bool has_data_member(const Type* t) {
     if (t->kind == TypeKind::Array) return t->base && t->count > 0 && has_data_member(t->base);

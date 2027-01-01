@@ -5,7 +5,7 @@
 namespace Ftl::IR {
 inline Ftlx::ModuleExt& ext(const Module& m) { return m.plugin.as<Ftlx::ModuleExt>(); }
 // SysV's class of each eightbyte of a type of at most 16 bytes, as Ftlx::Cls*: the first in the low 4 bits.
-u32 ftlx_sysv_classes(const Type* t) {
+u32 sysv_classes(const Type* t) {
     using enum SysvClass;
     SysvClass c[2] = {None, None};
     sysv_classify(t, 0, c);
@@ -18,18 +18,19 @@ u32 ftlx_sysv_classes(const Type* t) {
     return of(c[0]) | of(c[1]) << 4;
 }
 namespace {
-// A slot global per function whose address is taken holds that address. Slots and functions' addresses in static data get a
-// relocation with neither string nor global: its addend is the index in ModuleExt::fns, or -1 for a word described by
-// ModuleExt::slots. The optimizer does not fold loads of such words.
+// A slot global per function whose address is taken holds that address. Slots and functions' addresses in static data
+// get a relocation with neither string nor global: its addend is the index in ModuleExt::fns, or -1 for a word
+// described by ModuleExt::slots. The optimizer does not fold loads of such words.
 
-static i32 ftlx_new_slot(Module& mod, String name, u32 size) {
+static i32 add_slot(Module& mod, String name, u32 size) {
     Global& g = mod.globals.emplace_back();
     g.name = std::move(name);
     g.data.assign(size, 0);
     g.size = size, g.align = 8, g.zero = false;
     return i32(mod.globals.size()) - 1;
 }
-static void ftlx_fill(Module& mod, i32 g, u32 offset, Ftlx::Slot::Kind kind, String symbol, i32 own = -1, i64 addend = 0) {
+static void fill_slot(
+    Module& mod, i32 g, u32 offset, Ftlx::Slot::Kind kind, String symbol, i32 own = -1, i64 addend = 0) {
     mod.globals[g].readonly = false;
     std::fill_n(mod.globals[g].data.begin() + offset, 8, 0);  // (null if nobody fills it in)
     mod.globals[g].relocs.push_back({offset, -1, -1, -1});
@@ -37,7 +38,7 @@ static void ftlx_fill(Module& mod, i32 g, u32 offset, Ftlx::Slot::Kind kind, Str
     ext(mod).slots.push_back({std::move(symbol), addend, g, offset, own, kind, optional});
 }
 
-static void ftlx_variables(Module& mod, const Program& prog) {
+static void variables(Module& mod, const Program& prog) {
     using Ftlx::Slot;
     const Ftlx::ProgramExt& x = ext(prog);
     usize n = mod.globals.size();
@@ -46,7 +47,8 @@ static void ftlx_variables(Module& mod, const Program& prog) {
     if (Ftlx::dyn.unit)
         for (const Var* v : x.plain_tls) plain.insert(v->id);
     for (const auto& [v, name] : x.var_imports) outside[v->id] = &name;
-    // A program may hold the only copy of a variable the library exports: the library reaches it through its symbol too.
+    // A program may hold the only copy of a variable the library exports: the library reaches it through its symbol
+    // too.
     if (Ftlx::dyn.shared)
         for (const auto& [name, v] : x.var_exports)
             if (!v->tls || x.shared_tls.contains(v)) outside[v->id] = &name;
@@ -57,30 +59,30 @@ static void ftlx_variables(Module& mod, const Program& prog) {
             auto it = r.global_index >= 0 ? outside.find(r.global_index) : outside.end();
             if (it == outside.end()) continue;
             mod.globals[i].relocs.erase(mod.globals[i].relocs.begin() + isize(k--));
-            ftlx_fill(mod, i32(i), r.offset, Slot::Address, *it->second, -1, r.addend);
+            fill_slot(mod, i32(i), r.offset, Slot::Address, *it->second, -1, r.addend);
         }
         if (mod.globals[i].name == "__ftl_x_self") {
-            ftlx_fill(mod, i32(i), 0, Slot::SelfDynamic, "");
-            ftlx_fill(mod, i32(i), 8, Slot::SelfAddress, "");
-            ftlx_fill(mod, i32(i), 16, Slot::SelfTls, "");
+            fill_slot(mod, i32(i), 0, Slot::SelfDynamic, "");
+            fill_slot(mod, i32(i), 8, Slot::SelfAddress, "");
+            fill_slot(mod, i32(i), 16, Slot::SelfTls, "");
         }
         auto it = outside.find(i64(i));
         bool imported = it != outside.end(), tls = mod.globals[i].tls;
         if (!imported && !(tls && Ftlx::dyn.shared)) continue;
         String symbol = imported ? *it->second : String();
-        i32 s = ftlx_new_slot(mod, "__ftlx_var." + mod.globals[i].name, tls ? 16 : 8);
+        i32 s = add_slot(mod, "__ftlx_var." + mod.globals[i].name, tls ? 16 : 8);
         (tls ? ext(mod).tls_slot : ext(mod).var_slot)[i64(i)] = s;
         if (tls) {
-            ftlx_fill(mod, s, 0, Slot::TlsModule, symbol, imported ? -1 : i32(i));
-            ftlx_fill(mod, s, 8, Slot::TlsOffset, symbol, imported ? -1 : i32(i));
+            fill_slot(mod, s, 0, Slot::TlsModule, symbol, imported ? -1 : i32(i));
+            fill_slot(mod, s, 8, Slot::TlsOffset, symbol, imported ? -1 : i32(i));
         } else {
-            ftlx_fill(mod, s, 0, Slot::Address, symbol);
+            fill_slot(mod, s, 0, Slot::Address, symbol);
         }
     }
     if (x.frames) ext(mod).frames.push_back(x.frames->id);
     // Exported variables are written from outside: a table that is always linked holds their addresses.
     if (x.var_exports.empty()) return;
-    const i32 keep = ext(mod).keep = ftlx_new_slot(mod, "__ftlx_keep", u32(8 * x.var_exports.size()));
+    const i32 keep = ext(mod).keep = add_slot(mod, "__ftlx_keep", u32(8 * x.var_exports.size()));
     u32 at = 0;
     for (const auto& [name, v] : x.var_exports) {
         ext(mod).var_exports.push_back({name, v->id});
@@ -90,7 +92,7 @@ static void ftlx_variables(Module& mod, const Program& prog) {
 }
 
 // A weak function that nobody defined has no address.
-static void ftlx_undefined(Module& mod, const Program& prog) {
+static void undefined_weak(Module& mod, const Program& prog) {
     auto none = [](const Func* f) {
         while (f->link) f = f->link;
         return !f->body;
@@ -101,9 +103,9 @@ static void ftlx_undefined(Module& mod, const Program& prog) {
         if (none(f)) std::erase_if(mod.globals[g->id].relocs, [&](const Global::Reloc& r) { return r.offset == off; });
 }
 
-static void ftlx_data(Module& mod, Program& prog) {
+static void module_data(Module& mod, Program& prog) {
     if (!Ftlx::fn_addresses) return;
-    ftlx_undefined(mod, prog);
+    undefined_weak(mod, prog);
     Vec<Func*>& roots = prog.roots;
     const Ftlx::ProgramExt& x = ext(prog);
     ext(mod).optional = x.optional;
@@ -120,11 +122,13 @@ static void ftlx_data(Module& mod, Program& prog) {
         }
         if (imports.empty()) continue;
         std::erase_if(mod.globals[i].relocs, [&](const Global::Reloc& r) {
-            return r.string_index < 0 && r.global_index < 0 && x.imports.contains(x.fns[usize(r.addend - Ftlx::first_fn)]);
+            return r.string_index < 0 && r.global_index < 0
+                && x.imports.contains(x.fns[usize(r.addend - Ftlx::first_fn)]);
         });
-        for (auto [offset, k] : imports) ftlx_fill(mod, i32(i), offset, Ftlx::Slot::Address, x.imports.find(x.fns[k])->second);
+        for (auto [offset, k] : imports)
+            fill_slot(mod, i32(i), offset, Ftlx::Slot::Address, x.imports.find(x.fns[k])->second);
     }
-    if (Ftlx::dynamic_image) ftlx_variables(mod, prog);
+    if (Ftlx::dynamic_image) variables(mod, prog);
     ext(mod).start = x.start;
     ext(mod).weak = x.weak, ext(mod).hidden = x.hidden;
     if (x.start >= 0 && seen.insert(x.fns[usize(x.start)]).second) roots.push_back(x.fns[usize(x.start)]);
@@ -134,8 +138,9 @@ static void ftlx_data(Module& mod, Program& prog) {
     }
     ext(mod).slot0 = i32(mod.globals.size());
     for (usize k = 0; k < n; ++k) {
-        i32 s = ftlx_new_slot(mod, "__ftlx_fn." + String(interner().name(x.fns[k]->name)), 8);
-        if (auto it = x.imports.find(x.fns[k]); it != x.imports.end()) ftlx_fill(mod, s, 0, Ftlx::Slot::Address, it->second);
+        i32 s = add_slot(mod, "__ftlx_fn." + String(interner().name(x.fns[k]->name)), 8);
+        if (auto it = x.imports.find(x.fns[k]); it != x.imports.end())
+            fill_slot(mod, s, 0, Ftlx::Slot::Address, it->second);
         // (read-only: the optimizer may then load it once, before a loop)
         else mod.globals[s].relocs.push_back({0, -1, -1, Ftlx::first_fn + i64(k)}), mod.globals[s].readonly = true;
     }
@@ -143,7 +148,7 @@ static void ftlx_data(Module& mod, Program& prog) {
 
 // These functions are entered from outside: listed as called by the asm of main (or of the exit function), they stay
 // reachable and keep their arguments. The alignment keeps two of them from sharing one address.
-static void ftlx_entries(Module& mod, const Program& prog, const std::function<Function*(const Func*)>& irf_of) {
+static void entries(Module& mod, const Program& prog, const std::function<Function*(const Func*)>& irf_of) {
     if (!Ftlx::fn_addresses) return;
     const Vec<Func*>& fns = ext(prog).fns;
     ext(mod).fns.assign(fns.size(), nullptr);
@@ -177,7 +182,7 @@ static void ftlx_entries(Module& mod, const Program& prog, const std::function<F
 
 struct PluginLowerer : Lowerer {
     // The address of a variable of another module, or of a thread-local of a shared library; null for all others.
-    Inst* ftlx_outside_addr(i64 id) {
+    Inst* outside_addr(i64 id) {
         const Ftlx::ModuleExt& x = ext(sh_.mod);
         if (auto it = x.var_call.find(id); it != x.var_call.end()) {
             names_addr_ = true;
@@ -201,11 +206,12 @@ struct PluginLowerer : Lowerer {
         return p;
     }
     // The slot that holds a function's address is loaded.
-    Inst* ftlx_function_addr(i64 id, const Type* t) {
+    Inst* function_addr(i64 id, const Type* t) {
         const auto& fns = ext(prog_).fns;
         const usize k = usize(id - Ftlx::first_fn);
         if (Ftlx::two_words(t))
-            if (auto it = ext(prog_).member_slots.find(k); it != ext(prog_).member_slots.end()) return iconst(it->second, Ty::I64);
+            if (auto it = ext(prog_).member_slots.find(k); it != ext(prog_).member_slots.end())
+                return iconst(it->second, Ty::I64);
         if (k >= fns.size()) fatal(SrcLoc{}, "internal: the address of an unknown function");
         if (!ext(prog_).imports.contains(fns[k])) func_of(fns[k]);
         Inst* p = emit(Op::Load, Ty::I64, {global_addr(ext(sh_.mod).slot0 + i64(k))});
@@ -213,15 +219,18 @@ struct PluginLowerer : Lowerer {
         return p;
     }
 
-    // -fabi=gnu, pointers to member functions (Ftlx::two_words): g++'s two words into the one value and back. A distance that doesn't fit stops the program.
-    Inst* ftlx_load_member(Inst* addr) {
+    // -fabi=gnu, pointers to member functions (Ftlx::two_words): g++'s two words into the one value and back. A
+    // distance that doesn't fit stops the program.
+    Inst* load_member_pointer(Inst* addr) {
         Inst* fn = load(Types::long_type, addr);
         Inst* add = load(Types::long_type, offset(addr, 8));
         Inst* high = emit(Op::Shl, Ty::I64, {add, iconst(48, Ty::I64)});
         Inst* null = emit(Op::Eq, Ty::I32, {fn, iconst(0, Ty::I64)});
         Block *bad = new_block(), *good = new_block();
-        cond_br(emit(Op::And, Ty::I32, {emit(Op::Ne, Ty::I32, {emit(Op::Sar, Ty::I64, {high, iconst(48, Ty::I64)}), add}),
-                                        emit(Op::Xor, Ty::I32, {null, iconst(1, Ty::I32)})}), bad, good);
+        cond_br(emit(Op::And, Ty::I32,
+                    {emit(Op::Ne, Ty::I32, {emit(Op::Sar, Ty::I64, {high, iconst(48, Ty::I64)}), add}),
+                        emit(Op::Xor, Ty::I32, {null, iconst(1, Ty::I32)})}),
+            bad, good);
         set_block(bad);
         emit(Op::Syscall, Ty::I64)->imm = asm_imm(AsmOp::Trap);
         emit(Op::Unreachable, Ty::None);
@@ -229,12 +238,12 @@ struct PluginLowerer : Lowerer {
         return emit(Op::Select, Ty::I64, {null, iconst(0, Ty::I64), emit(Op::Or, Ty::I64, {fn, high})});
     }
     // A pointer to a member in memory: of a function as above, of data one less than FTLC's value.
-    Inst* ftlx_load_gnu(const Type* t, Inst* addr, u8 tb, bool vol) {
-        if (Ftlx::two_words(t)) return ftlx_load_member(addr);
+    Inst* load_gnu(const Type* t, Inst* addr, u8 tb, bool vol) {
+        if (Ftlx::two_words(t)) return load_member_pointer(addr);
         if (!Ftlx::data_member(t)) fatal("internal: a pointer to a member of an unknown kind");
         return emit(Op::Add, Ty::I64, {load(Types::long_type, addr, tb, vol), iconst(1, Ty::I64)});
     }
-    void ftlx_store_gnu(const Type* t, Inst* addr, Inst* v, u8 tb, bool vol) {
+    void store_gnu(const Type* t, Inst* addr, Inst* v, u8 tb, bool vol) {
         if (Ftlx::two_words(t)) {
             store(Types::long_type, addr, emit(Op::And, Ty::I64, {v, iconst((i64{1} << 48) - 1, Ty::I64)}));
             return store(Types::long_type, offset(addr, 8), emit(Op::Sar, Ty::I64, {v, iconst(48, Ty::I64)}));
@@ -243,14 +252,15 @@ struct PluginLowerer : Lowerer {
         store(Types::long_type, addr, emit(Op::Sub, Ty::I64, {v, iconst(1, Ty::I64)}), tb, vol);
     }
     // Pointers to data members in what was just set to zero: null is -1.
-    void ftlx_null_members(Inst* addr, const Type* t) {
-        Ftlx::each_data_member(t, 0, [&](u64 at) { store(Types::long_type, offset(addr, u32(at)), iconst(-1, Ty::I64)); });
+    void null_members(Inst* addr, const Type* t) {
+        Ftlx::each_data_member(
+            t, 0, [&](u64 at) { store(Types::long_type, offset(addr, u32(at)), iconst(-1, Ty::I64)); });
     }
 };
 
 // The address of a function of this program never changes, whatever a loop's calls write.
 // (Not all read-only data: a const volatile object must be read each time.)
-bool ftlx_address_load(const Module& m, const Inst* load) {
+bool address_load(const Module& m, const Inst* load) {
     const Inst* a = load->ops[0];
     if (a->op != Op::GlobalAddr) return false;
     const i64 k = a->imm - ext(m).slot0;
