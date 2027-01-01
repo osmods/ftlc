@@ -6,23 +6,23 @@
 namespace Ast {
 struct Diagnostic {
     P<SourceFile> file_{};
-    Core::TextRange loc_{};
+    TextRange loc_{};
     i32 code_{};
-    Diagnostics::Category category_{};
-    Diagnostics::Message* message{};
+    Category category_{};
+    Message* message{};
     Slice<Str> message_args_{};
     Slice<Diagnostic*> message_chain_{};
     Slice<Diagnostic*> related_information_{};
     bool skipped_on_no_emit_{};
     SourceFile* file() { return file_; }
-    Core::TextRange loc() { return loc_; }
+    TextRange loc() { return loc_; }
     i32 code() { return code_; }
-    Diagnostics::Category category() { return category_; }
+    Category category() { return category_; }
     Slice<Str> message_args() { return message_args_; }
     Slice<Diagnostic*> message_chain() { return message_chain_; }
     Slice<Diagnostic*> related_information() { return related_information_; }
     bool skipped_on_no_emit() { return skipped_on_no_emit_; }
-    Str localize() { return Diagnostics::format(message->text, message_args_); }
+    Str localize() { return format(message->text, message_args_); }
     int pos() { return loc_.pos(); }
 
     int len() { return loc_.len(); }
@@ -57,29 +57,26 @@ struct Diagnostic {
     }
 };
 
-COLD Diagnostic* new_diagnostic(SourceFile* file, Core::TextRange loc, Diagnostics::Message* message, Slice<Any> args) {
-    return create(Diagnostic{.file_ = file,
-                             .loc_ = loc,
-                             .code_ = message->code(),
-                             .category_ = message->category(),
-                             .message = message,
-                             .message_args_ = Diagnostics::stringify_args(args)});
+COLD Diagnostic* new_diagnostic(SourceFile* file, TextRange loc, Message* message, Slice<Any> args) {
+    return create(Diagnostic{
+        .file_ = file, .loc_ = loc, .code_ = message->code(), .category_ = message->category(), .message = message,
+        .message_args_ = stringify_args(args)});
 }
 
-COLD Diagnostic* new_diagnostic_chain(Diagnostic* chain, Diagnostics::Message* message, Slice<Any> args) {
+COLD Diagnostic* new_diagnostic_chain(Diagnostic* chain, Message* message, Slice<Any> args) {
     if (chain)
         return new_diagnostic(chain->file_, chain->loc_, message, args)
             ->add_message_chain(chain)
             ->set_related_info(chain->related_information_);
-    return new_diagnostic(nullptr, Core::TextRange{}, message, args);
+    return new_diagnostic(nullptr, TextRange{}, message, args);
 }
 
-COLD Diagnostic* new_compiler_diagnostic(Diagnostics::Message* message, Slice<Any> args) {
-    return new_diagnostic(nullptr, Core::undefined_text_range(), message, args);
+COLD Diagnostic* new_compiler_diagnostic(Message* message, Slice<Any> args) {
+    return new_diagnostic(nullptr, undefined_text_range(), message, args);
 }
 
 DiagnosticLocationKey get_diagnostic_location_key(Diagnostic* diagnostic) {
-    TsPath::PathKey path{};
+    PathKey path{};
     if (diagnostic->file()) path = diagnostic->file()->path_key();
     return DiagnosticLocationKey{.path = path, .loc = diagnostic->loc(), .code = diagnostic->code()};
 }
@@ -87,8 +84,8 @@ DiagnosticLocationKey get_diagnostic_location_key(Diagnostic* diagnostic) {
 struct DiagnosticsCollection {
     Sync_::Mutex mu{};
     int count{};
-    HashMap<TsPath::PathKey, Slice<Diagnostic*>> file_diagnostics{};
-    Collections::Set<TsPath::PathKey> file_diagnostics_sorted{};
+    HashMap<PathKey, Slice<Diagnostic*>> file_diagnostics{};
+    Collections::Set<PathKey> file_diagnostics_sorted{};
     Slice<Diagnostic*> non_file_diagnostics{};
     bool non_file_diagnostics_sorted{};
     HashMap<DiagnosticLocationKey, Diagnostic*> diagnostic_index{};
@@ -113,7 +110,7 @@ struct DiagnosticsCollection {
         ++count;
         if (diagnostic->file()) {
             auto path = diagnostic->file()->path_key();
-            if (file_diagnostics == nullptr) file_diagnostics = make_map<TsPath::PathKey, Slice<Diagnostic*>>();
+            if (file_diagnostics == nullptr) file_diagnostics = make_map<PathKey, Slice<Diagnostic*>>();
             file_diagnostics.ref(path).push(diagnostic);
             file_diagnostics_sorted.delete_(path);
         } else {

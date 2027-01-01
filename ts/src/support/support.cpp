@@ -193,9 +193,9 @@ static void write_json(Strings::Builder& b, const Any& v) {
         b.write_byte(']');
     };
     if (v.is<Str>()) write_json(b, v.as<Str>());
-    else if (v.is<TsPath::PathPattern>()) write_json(b, Str(v.as<TsPath::PathPattern>()));
+    else if (v.is<PathPattern>()) write_json(b, Str(v.as<PathPattern>()));
     else if (v.is<Slice<Str>>()) list(v.as<Slice<Str>>());
-    else if (v.is<Slice<TsPath::PathPattern>>()) list(v.as<Slice<TsPath::PathPattern>>());
+    else if (v.is<Slice<PathPattern>>()) list(v.as<Slice<PathPattern>>());
     else if (v.is<Slice<Any>>()) list(v.as<Slice<Any>>());
     else if (v.is<TsOptions::JsonMap*>()) {
         b.write_byte('{');
@@ -419,6 +419,15 @@ void WorkerPool::call_helper() {
     --helpers;
     mu.unlock();
 }
+
+#if !defined(__wasm__)
+int fork_alone() {
+    std::scoped_lock l(helper_mu, spare_mu);
+    int process = fork();
+    if (!process) waiting_helpers = nullptr, helper_count = 0;
+    return process;
+}
+#endif
 
 int worker_threads = 0;
 #if defined(__linux__)

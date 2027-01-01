@@ -167,27 +167,6 @@ inline String expand_marked_macros(StringView source) {
     return out;
 }
 
-// Blocks between #ifdef FTLC_EXT_LIBSTDCXX (or #ifndef) and #endif // FTLC_EXT_LIBSTDCXX in the library's text.
-inline String with_switches(StringView text) {
-#ifdef FTLC_EXT_LIBSTDCXX
-    constexpr bool on = true;
-#else
-    constexpr bool on = false;
-#endif
-    String out;
-    bool keep = true;
-    for (usize i = 0; i < text.size();) {
-        usize end = std::min(text.find('\n', i), text.size() - 1) + 1;
-        StringView line = text.substr(i, end - i);
-        i = end;
-        if (!line.starts_with('#') || !line.contains("FTLC_EXT_LIBSTDCXX")) {
-            if (keep) out += line;
-        } else if (line.starts_with("#if")) keep = line.starts_with("#ifdef") == on;
-        else keep = line.starts_with("#endif") || !keep;
-    }
-    return out;
-}
-
 inline String library_text(const fs::path& path, StringView os = "") {
     std::error_code error;
     if (!fs::is_directory(path, error)) return read(path);
@@ -200,7 +179,7 @@ inline String library_text(const fs::path& path, StringView os = "") {
         if (space != StringView::npos && trim(line.substr(space)) != os) continue;
         fs::path part = path / line.substr(0, space);
         if (!fs::is_regular_file(part, error)) throw std::runtime_error((path / "order.txt").string() + ": no file " + String(line));
-        text += with_switches(read(part));
+        text += read(part);
     }
     if (text.empty()) throw std::runtime_error(path.string() + ": no parts (order.txt)");
     return text;
@@ -211,22 +190,16 @@ inline fs::path library_source(const fs::path& rt, StringView name, StringView e
     return fs::is_directory(rt / name, error) ? rt / name : rt / (String(name) + String(ext));
 }
 
-#ifdef FTLC_EXT_FNPTR
-inline fs::path ext_dir(const fs::path& src) { return src.parent_path() / "ext"; }
-#endif
-
-inline String runtime_text(const fs::path& runtime, StringView arch, StringView os) {
+inline String runtime_text(const fs::path& runtime, StringView arch, StringView os, const std::vector<fs::path>& more) {
     fs::path rt = runtime.parent_path();
     String family(arch.starts_with("wasm") ? "wasm" : arch);
     auto part = [](const fs::path& path) {
         std::error_code error;
         return fs::is_regular_file(path, error) ? read(path) : String();
     };
-    return part(rt / "os" / (String(os) + "_sys.h")) + library_text(runtime, os)
-#ifdef FTLC_EXT_FNPTR
-           + library_text(ext_dir(rt.parent_path()) / "rt", os)
-#endif
-           + part(rt / "arch" / (family + ".c"))
+    String plugins;
+    for (const fs::path& p : more) plugins += library_text(p, os);
+    return part(rt / "os" / (String(os) + "_sys.h")) + library_text(runtime, os) + plugins + part(rt / "arch" / (family + ".c"))
            + (os != "linux" && os != "wasi" ? part(rt / "os" / "linux.c") : String())
            + part(rt / "os" / (String(os) + ".c"));
 }
@@ -275,7 +248,7 @@ inline String strip_comments(StringView s) {
     return out;
 }
 
-inline String runtime_embed(const fs::path& rt, StringView target) {
+inline String runtime_embed(const fs::path& rt, StringView target, const std::vector<fs::path>& more = {}) {
     StringView arch = target.substr(0, target.find('-')), os = target.substr(target.find('-') + 1);
     String text = "namespace Ftl {\n";
     u64 hash = 1469598103934665603ull;
@@ -283,7 +256,7 @@ inline String runtime_embed(const fs::path& rt, StringView target) {
     for (StringView name : {"runtime_source", "prelude_source"}) {
         bool runtime = name == "runtime_source";
         fs::path path = library_source(rt, runtime ? "runtime" : "prelude", runtime ? ".c" : ".hpp");
-        String source = strip_comments(expand_marked_macros(runtime ? runtime_text(path, arch, os) : library_text(path, os)));
+        String source = strip_comments(expand_marked_macros(runtime ? runtime_text(path, arch, os, more) : library_text(path, os)));
         if (source.find(")FTLRT\"") != String::npos) throw std::runtime_error(path.string() + " contains the raw-string terminator");
         if (!runtime) hash *= prime;
         for (char c : source) hash = (hash ^ static_cast<u8>(c)) * prime;

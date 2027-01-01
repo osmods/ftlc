@@ -2958,7 +2958,7 @@ Expr* Parser::pin_address(Expr*& e, SrcLoc loc) {
     return set;
 }
 
-Expr* Parser::deref(Expr* e, SrcLoc loc) {
+Expr* Parser::deref(Expr* e, SrcLoc loc, bool written) {
     if (in_pattern_ && (reads_dependent(e) || unref(e->ty)->kind == TypeKind::Dep || unref(e->ty)->kind == TypeKind::TParam))
         return dependent_value_ref(loc);
     if (cxx() && (e->ty->is_struct() || e->ty->is_enum))
@@ -2983,7 +2983,9 @@ Expr* Parser::deref(Expr* e, SrcLoc loc) {
     if (e->kind == ExprKind::AddrOf && same_type(e->a->ty, e->ty->base)
         && !(cxx() && ((e->ty->pcv | e->ty->base->cv) & ~e->a->ty->cv & (Type::cv_const | Type::cv_volatile))))
         return e->a;
-    return at_operator(pointee_obj(e->ty->base, e), ExprKind::Deref, loc);
+    Expr* r = at_operator(pointee_obj(e->ty->base, e), ExprKind::Deref, loc);
+    if (written) pointer_read_ = r;
+    return r;
 }
 
 Expr* Parser::pointee_obj(Type* t, Expr* p) {
@@ -3076,11 +3078,11 @@ Expr* Parser::index(Expr* base, Expr* idx, SrcLoc loc) {
         if (sanitize.checks & SanBounds) idx = ub_index(base, idx, loc);
         Expr* sum = binary(ExprKind::Add, base, idx, loc);
         if (base->ty->kind == TypeKind::Array && sum->kind == ExprKind::Add) unchecked(sum);
-        Expr* r = deref(sum, loc);
+        Expr* r = deref(sum, loc, true);
         ub_index_result_ = ub_index_bound_ ? r : nullptr;
         return r;
     }
-    Expr* r = deref(binary(ExprKind::Add, base, idx, loc), loc);
+    Expr* r = deref(binary(ExprKind::Add, base, idx, loc), loc, true);
     r->xvalue = cxx() && base->ty->kind == TypeKind::Array && base->xvalue;
     return r;
 }

@@ -20,12 +20,12 @@ void put_flow_state(FlowState* f) {
     free_flow_state = f;
 }
 
-Type* get_flow_type_of_reference(Ast::Node* reference, Type* declared_type) {
+Type* get_flow_type_of_reference(Node* reference, Type* declared_type) {
     return get_flow_type_of_reference_ex(reference, declared_type, declared_type, nullptr, nullptr);
 }
 
-Type* get_flow_type_of_reference_ex(Ast::Node* reference, Type* declared_type, Type* initial_type,
-                                    Ast::Node* flow_container, Ast::FlowNode* flow_node) {
+Type* get_flow_type_of_reference_ex(Node* reference, Type* declared_type, Type* initial_type, Node* flow_container,
+                                    FlowNode* flow_node) {
     if (flow_analysis_disabled) return error_type;
     if (!flow_node) {
         flow_node = get_flow_node_of_node(reference);
@@ -33,15 +33,18 @@ Type* get_flow_type_of_reference_ex(Ast::Node* reference, Type* declared_type, T
     }
     auto f = get_flow_state();
     f->reference = reference;
-    f->root = Ast::assigned_name(reference, true);
-    f->names = Ast::names_in(reference);
-    if (Ast::is_this_in_type_query(reference)) f->root = f->names = ~u64(0);
+    f->root = assigned_name(reference, true);
+    f->names = names_in(reference);
+    if (is_this_in_type_query(reference)) f->root = f->names = ~u64(0);
     f->declared_type = declared_type;
-    f->initial_type = Core::coalesce<Type*, Type>(initial_type, declared_type);
+    f->initial_type = coalesce<Type*, Type>(initial_type, declared_type);
     f->flow_container = flow_container;
     f->shared_flow_start = len(shared_flows);
     ++flow_invocation_count;
+    f->start_doubts = doubts;
+    ++open_flows;
     auto evolved_type = get_type_at_flow_node(f, flow_node).t;
+    --open_flows;
     shared_flows = shared_flows.to(f->shared_flow_start);
     put_flow_state(f);
     Type* result_type{};
@@ -49,8 +52,7 @@ Type* get_flow_type_of_reference_ex(Ast::Node* reference, Type* declared_type, T
         result_type = auto_array_type;
     else result_type = finalize_evolving_array_type(evolved_type);
     if (result_type == unreachable_never_type
-        || reference->parent && Ast::is_non_null_expression(reference->parent)
-            && !(result_type->flags_ & TypeFlagsNever)
+        || reference->parent && is_non_null_expression(reference->parent) && !(result_type->flags_ & TypeFlagsNever)
             && (get_type_with_facts(result_type, TypeFactsNEUndefinedOrNull)->flags_ & TypeFlagsNever)) {
         return declared_type;
     }
@@ -63,13 +65,14 @@ FlowType stop_flow_analysis(FlowState* f) {
     return FlowType{.t = error_type};
 }
 
-FlowType get_type_at_flow_node(FlowState* f, Ast::FlowNode* flow) {
+FlowType get_type_at_flow_node(FlowState* f, FlowNode* flow) {
     if (f->depth == 2000) return stop_flow_analysis(f);
     auto depth = f->depth++;
-    Ast::FlowNode* shared_flow{};
+    f->deepest = max(f->deepest, f->depth);
+    FlowNode* shared_flow{};
     while (true) {
         auto flags = flow->flags;
-        if (flags & Ast::FlowFlagsShared) {
+        if (flags & FlowFlagsShared) {
             for (auto i = f->shared_flow_start; i < len(shared_flows); ++i) {
                 if (shared_flows[i].flow == flow) {
                     f->depth = depth;
@@ -79,7 +82,7 @@ FlowType get_type_at_flow_node(FlowState* f, Ast::FlowNode* flow) {
             shared_flow = flow;
         }
         FlowType t{};
-        if (flags & Ast::FlowFlagsAssignment) {
+        if (flags & FlowFlagsAssignment) {
             if (!(flow->names & f->root)) {
                 flow = flow->skip;
                 continue;
@@ -93,15 +96,15 @@ FlowType get_type_at_flow_node(FlowState* f, Ast::FlowNode* flow) {
                 flow = flow->antecedent;
                 continue;
             }
-        } else if (flags & Ast::FlowFlagsCall) {
+        } else if (flags & FlowFlagsCall) {
             if (!has_no_effects(flow)) t = get_type_at_flow_call(f, flow);
             if (t.is_nil()) {
                 flow = flow->antecedent;
                 continue;
             }
-        } else if (flags & Ast::FlowFlagsCondition) {
+        } else if (flags & FlowFlagsCondition) {
             if (can_narrow(f, flow)) {
-                t = get_type_at_flow_condition(f, flow);
+                t = known_flow_type(f, flow, [&] { return get_type_at_flow_condition(f, flow); });
             } else if (shared_flow) {
                 t = get_type_at_flow_node(f, flow->antecedent);
             } else {
@@ -109,39 +112,41 @@ FlowType get_type_at_flow_node(FlowState* f, Ast::FlowNode* flow) {
                     f->depth = depth;
                     return stop_flow_analysis(f);
                 }
+                f->deepest = max(f->deepest, f->depth);
                 flow = flow->antecedent;
                 continue;
             }
-        } else if (flags & Ast::FlowFlagsSwitchClause) {
-            t = get_type_at_switch_clause(f, flow);
-        } else if (flags & Ast::FlowFlagsBranchLabel) {
+        } else if (flags & FlowFlagsSwitchClause) {
+            t = known_flow_type(f, flow, [&] { return get_type_at_switch_clause(f, flow); });
+        } else if (flags & FlowFlagsBranchLabel) {
             auto antecedents = get_branch_label_antecedents(flow, f->reduce_labels);
             if (!antecedents->next) {
                 flow = antecedents->flow;
                 continue;
             }
-            t = get_type_at_flow_branch_label(f, flow, antecedents);
-        } else if (flags & Ast::FlowFlagsLoopLabel) {
+            t = known_flow_type(f, flow, [&] { return get_type_at_flow_branch_label(f, flow, antecedents); });
+        } else if (flags & FlowFlagsLoopLabel) {
             if (!flow->antecedents->next) {
                 flow = flow->antecedents->flow;
                 continue;
             }
             t = get_type_at_flow_loop_label(f, flow);
-        } else if (flags & Ast::FlowFlagsArrayMutation) {
+        } else if (flags & FlowFlagsArrayMutation) {
             t = get_type_at_flow_array_mutation(f, flow);
             if (t.is_nil()) {
                 flow = flow->antecedent;
                 continue;
             }
-        } else if (flags & Ast::FlowFlagsReduceLabel) {
+        } else if (flags & FlowFlagsReduceLabel) {
+            ++doubts;
             f->reduce_labels.push(flow->node->as_flow_reduce_label_data());
             t = get_type_at_flow_node(f, flow->antecedent);
             f->reduce_labels.pop();
-        } else if (flags & Ast::FlowFlagsStart) {
+        } else if (flags & FlowFlagsStart) {
             auto container = flow->node;
-            if (container && container != f->flow_container && !Ast::is_property_access_expression(f->reference)
-                && !Ast::is_element_access_expression(f->reference)
-                && !(f->reference->kind == Ast::KindThisKeyword && !Ast::is_arrow_function(container))) {
+            if (container && container != f->flow_container && !is_property_access_expression(f->reference)
+                && !is_element_access_expression(f->reference)
+                && !(f->reference->kind == KindThisKeyword && !is_arrow_function(container))) {
                 flow = container->flow_node_data()->flow_node;
                 continue;
             }
@@ -155,7 +160,27 @@ FlowType get_type_at_flow_node(FlowState* f, Ast::FlowNode* flow) {
     }
 }
 
-FlowType get_type_at_flow_assignment(FlowState* f, Ast::FlowNode* flow) {
+FlowType known_flow_type(FlowState* f, FlowNode* flow, const auto& find) {
+    if (len(f->reduce_labels) || inline_level || open_loops || effects_lookups || open_flows > 1
+        || f->declared_type == auto_type || f->declared_type == auto_array_type || len(type_resolutions))
+        return find();
+    if (f->ref_key.is_zero()) f->ref_key = get_flow_reference_key(f);
+    if (f->ref_key == non_dotted_name_cache_key) return find();
+    auto key = FlowLoopKey{.flow_node = flow, .ref_key = f->ref_key};
+    if (auto known = known_flow_types.lookup(key); known && f->depth + known->v.depth < 2000) {
+        f->deepest = max(f->deepest, f->depth + known->v.depth);
+        return FlowType{.t = known->v.t};
+    }
+    auto deepest = std::exchange(f->deepest, f->depth);
+    auto t = find();
+    if (t.incomplete || t.t == silent_never_type || t.t == unreachable_never_type || flow_analysis_disabled) ++doubts;
+    if (f->deepest - f->depth > 2 && f->start_doubts == doubts)
+        known_flow_types.set(key, KnownFlowType{.t = t.t, .depth = f->deepest - f->depth});
+    f->deepest = max(f->deepest, deepest);
+    return t;
+}
+
+FlowType get_type_at_flow_assignment(FlowState* f, FlowNode* flow) {
     auto node = flow->node;
     if (is_matching_reference(f->reference, node)) {
         if (!is_reachable_flow_node(flow)) return FlowType{.t = unreachable_never_type};
@@ -177,13 +202,13 @@ FlowType get_type_at_flow_assignment(FlowState* f, Ast::FlowNode* flow) {
     }
     if (contains_matching_reference(f->reference, node)) {
         if (!is_reachable_flow_node(flow)) return FlowType{.t = unreachable_never_type};
-        if (Ast::is_variable_declaration(node) && (Ast::is_in_js_file(node) || Ast::is_var_const_like(node))) {
-            if (auto init = node->initializer(); init && Ast::is_function_expression_or_arrow_function(init))
+        if (is_variable_declaration(node) && (is_in_js_file(node) || Ast::is_var_const_like(node))) {
+            if (auto init = node->initializer(); init && is_function_expression_or_arrow_function(init))
                 return get_type_at_flow_node(f, flow->antecedent);
         }
         return FlowType{.t = f->declared_type};
     }
-    if (Ast::is_variable_declaration(node) && Ast::is_for_in_statement(node->parent->parent)
+    if (is_variable_declaration(node) && is_for_in_statement(node->parent->parent)
         && (is_matching_reference(f->reference, node->parent->parent->expression())
             || optional_chain_contains_reference(node->parent->parent->expression(), f->reference))) {
         return FlowType{.t = get_non_nullable_type_if_needed(
@@ -192,19 +217,20 @@ FlowType get_type_at_flow_assignment(FlowState* f, Ast::FlowNode* flow) {
     return FlowType{};
 }
 
-Type* get_initial_or_assigned_type(FlowState* f, Ast::FlowNode* flow) {
-    if (Ast::is_variable_declaration(flow->node) || Ast::is_binding_element(flow->node))
+Type* get_initial_or_assigned_type(FlowState* f, FlowNode* flow) {
+    ++doubts;
+    if (is_variable_declaration(flow->node) || is_binding_element(flow->node))
         return get_narrowable_type_for_reference(get_initial_type(flow->node), f->reference, CheckModeNormal);
     return get_narrowable_type_for_reference(get_assigned_type(flow->node), f->reference, CheckModeNormal);
 }
 
-bool is_empty_array_assignment(Ast::Node* node) {
-    return Ast::is_variable_declaration(node) && node->initializer() && is_empty_array_literal(node->initializer())
-        || !Ast::is_binding_element(node) && Ast::is_binary_expression(node->parent)
+bool is_empty_array_assignment(Node* node) {
+    return is_variable_declaration(node) && node->initializer() && is_empty_array_literal(node->initializer())
+        || !is_binding_element(node) && is_binary_expression(node->parent)
         && is_empty_array_literal(node->parent->as_binary_expression()->right);
 }
 
-FlowType get_type_at_flow_call(FlowState* f, Ast::FlowNode* flow) {
+FlowType get_type_at_flow_call(FlowState* f, FlowNode* flow) {
     if (auto signature = get_effects_signature_at(flow)) {
         auto predicate = get_type_predicate_of_signature(signature);
         if (predicate
@@ -230,7 +256,7 @@ FlowType get_type_at_flow_call(FlowState* f, Ast::FlowNode* flow) {
     return FlowType{};
 }
 
-Type* narrow_type_by_type_predicate(FlowState* f, Type* t, TypePredicate* predicate, Ast::Node* call_expression,
+Type* narrow_type_by_type_predicate(FlowState* f, Type* t, TypePredicate* predicate, Node* call_expression,
                                     bool assume_true) {
     if (predicate->t
         && !(is_type_any(t) && (predicate->t == global_object_type || predicate->t == global_function_type))) {
@@ -252,14 +278,14 @@ Type* narrow_type_by_type_predicate(FlowState* f, Type* t, TypePredicate* predic
     return t;
 }
 
-Type* narrow_type_by_assertion(FlowState* f, Type* t, Ast::Node* expr) {
-    auto node = Ast::skip_parentheses(expr);
-    if (node->kind == Ast::KindFalseKeyword) return unreachable_never_type;
-    if (node->kind == Ast::KindBinaryExpression) {
-        if (node->as_binary_expression()->operator_token->kind == Ast::KindAmpersandAmpersandToken)
+Type* narrow_type_by_assertion(FlowState* f, Type* t, Node* expr) {
+    auto node = skip_parentheses(expr);
+    if (node->kind == KindFalseKeyword) return unreachable_never_type;
+    if (node->kind == KindBinaryExpression) {
+        if (node->as_binary_expression()->operator_token->kind == KindAmpersandAmpersandToken)
             return narrow_type_by_assertion(f, narrow_type_by_assertion(f, t, node->as_binary_expression()->left),
                                             node->as_binary_expression()->right);
-        if (node->as_binary_expression()->operator_token->kind == Ast::KindBarBarToken) {
+        if (node->as_binary_expression()->operator_token->kind == KindBarBarToken) {
             return get_union_type(few<Type*>(narrow_type_by_assertion(f, t, node->as_binary_expression()->left),
                                              narrow_type_by_assertion(f, t, node->as_binary_expression()->right)));
         }
@@ -267,14 +293,14 @@ Type* narrow_type_by_assertion(FlowState* f, Type* t, Ast::Node* expr) {
     return narrow_type(f, t, node, true);
 }
 
-FlowType get_type_at_flow_condition(FlowState* f, Ast::FlowNode* flow) {
+FlowType get_type_at_flow_condition(FlowState* f, FlowNode* flow) {
     auto flow_type = get_type_at_flow_node(f, flow->antecedent);
     if (flow_type.t->flags_ & TypeFlagsNever) return flow_type;
-    auto assume_true = (flow->flags & Ast::FlowFlagsTrueCondition) != Ast::FlowFlags(0);
+    auto assume_true = (flow->flags & FlowFlagsTrueCondition) != FlowFlags(0);
     auto non_evolving_type = finalize_evolving_array_type(flow_type.t);
     Type* narrowed_type{};
-    if (flow->flags & Ast::FlowFlagsNonNullish) {
-        auto node = Ast::skip_outer_expressions(flow->node, Ast::OEKAll);
+    if (flow->flags & FlowFlagsNonNullish) {
+        auto node = skip_outer_expressions(flow->node, OEKAll);
         narrowed_type =
             narrow_type_by_truthiness(f, narrow_type_by_optionality(f, non_evolving_type, node, true), node, false);
     } else {
@@ -284,20 +310,20 @@ FlowType get_type_at_flow_condition(FlowState* f, Ast::FlowNode* flow) {
     return new_flow_type(narrowed_type, flow_type.incomplete);
 }
 
-Type* narrow_type(FlowState* f, Type* t, Ast::Node* expr, bool assume_true) {
-    if (Ast::is_expression_of_optional_chain_root(expr)
-        || Ast::is_binary_expression(expr->parent)
-            && (expr->parent->as_binary_expression()->operator_token->kind == Ast::KindQuestionQuestionToken
-                || expr->parent->as_binary_expression()->operator_token->kind == Ast::KindQuestionQuestionEqualsToken)
+Type* narrow_type(FlowState* f, Type* t, Node* expr, bool assume_true) {
+    if (is_expression_of_optional_chain_root(expr)
+        || is_binary_expression(expr->parent)
+            && (expr->parent->as_binary_expression()->operator_token->kind == KindQuestionQuestionToken
+                || expr->parent->as_binary_expression()->operator_token->kind == KindQuestionQuestionEqualsToken)
             && expr->parent->as_binary_expression()->left == expr) {
         return narrow_type_by_optionality(f, t, expr, assume_true);
     }
     switch (expr->kind) {
-        case Ast::KindIdentifier: {
+        case KindIdentifier: {
             if (!is_matching_reference(f->reference, expr) && inline_level < 5) {
                 if (auto symbol = get_resolved_symbol(expr); is_constant_variable(symbol)) {
                     auto declaration = symbol->value_declaration();
-                    if (declaration && Ast::is_variable_declaration(declaration) && !declaration->type()
+                    if (declaration && is_variable_declaration(declaration) && !declaration->type()
                         && declaration->initializer() && is_constant_reference(f->reference)) {
                         ++inline_level;
                         auto result = narrow_type(f, t, declaration->initializer(), assume_true);
@@ -308,25 +334,22 @@ Type* narrow_type(FlowState* f, Type* t, Ast::Node* expr, bool assume_true) {
             }
             [[fallthrough]];
         }
-        case Ast::KindThisKeyword:
-        case Ast::KindSuperKeyword:
-        case Ast::KindPropertyAccessExpression:
-        case Ast::KindElementAccessExpression: return narrow_type_by_truthiness(f, t, expr, assume_true);
-        case Ast::KindCallExpression: return narrow_type_by_call_expression(f, t, expr, assume_true);
-        case Ast::KindParenthesizedExpression:
-        case Ast::KindNonNullExpression:
-        case Ast::KindSatisfiesExpression: return narrow_type(f, t, expr->expression(), assume_true);
-        case Ast::KindBinaryExpression:
+        case KindThisKeyword: case KindSuperKeyword: case KindPropertyAccessExpression:
+        case KindElementAccessExpression: return narrow_type_by_truthiness(f, t, expr, assume_true);
+        case KindCallExpression: return narrow_type_by_call_expression(f, t, expr, assume_true);
+        case KindParenthesizedExpression: case KindNonNullExpression:
+        case KindSatisfiesExpression: return narrow_type(f, t, expr->expression(), assume_true);
+        case KindBinaryExpression:
             return narrow_type_by_binary_expression(f, t, expr->as_binary_expression(), assume_true);
-        case Ast::KindPrefixUnaryExpression:
-            if (expr->as_prefix_unary_expression()->operator_ == Ast::KindExclamationToken)
+        case KindPrefixUnaryExpression:
+            if (expr->as_prefix_unary_expression()->operator_ == KindExclamationToken)
                 return narrow_type(f, t, expr->as_prefix_unary_expression()->operand, !assume_true);
             break;
     }
     return t;
 }
 
-Type* narrow_type_by_optionality(FlowState* f, Type* t, Ast::Node* expr, bool assume_present) {
+Type* narrow_type_by_optionality(FlowState* f, Type* t, Node* expr, bool assume_present) {
     if (is_matching_reference(f->reference, expr))
         return get_adjusted_type_with_facts(t,
                                             assume_present ? TypeFactsNEUndefinedOrNull : TypeFactsEQUndefinedOrNull);
@@ -338,7 +361,7 @@ Type* narrow_type_by_optionality(FlowState* f, Type* t, Ast::Node* expr, bool as
     return t;
 }
 
-Type* narrow_type_by_truthiness(FlowState* f, Type* t, Ast::Node* expr, bool assume_true) {
+Type* narrow_type_by_truthiness(FlowState* f, Type* t, Node* expr, bool assume_true) {
     if (is_matching_reference(f->reference, expr))
         return get_adjusted_type_with_facts(t, assume_true ? TypeFactsTruthy : TypeFactsFalsy);
     if (strict_null_checks && assume_true && optional_chain_contains_reference(expr, f->reference))
@@ -351,7 +374,7 @@ Type* narrow_type_by_truthiness(FlowState* f, Type* t, Ast::Node* expr, bool ass
     return t;
 }
 
-Type* narrow_type_by_call_expression(FlowState* f, Type* t, Ast::Node* call_expression, bool assume_true) {
+Type* narrow_type_by_call_expression(FlowState* f, Type* t, Node* call_expression, bool assume_true) {
     if (has_matching_argument(call_expression, f->reference)) {
         TypePredicate* predicate{};
         if (assume_true || !is_call_chain(call_expression)) {
@@ -361,15 +384,15 @@ Type* narrow_type_by_call_expression(FlowState* f, Type* t, Ast::Node* call_expr
         if (predicate && (predicate->kind == TypePredicateKindThis || predicate->kind == TypePredicateKindIdentifier))
             return narrow_type_by_type_predicate(f, t, predicate, call_expression, assume_true);
     }
-    if (contains_missing_type(t) && Ast::is_access_expression(f->reference)
-        && Ast::is_property_access_expression(call_expression->expression())) {
+    if (contains_missing_type(t) && is_access_expression(f->reference)
+        && is_property_access_expression(call_expression->expression())) {
         auto call_access = call_expression->expression();
         if (is_matching_reference(f->reference->expression(), get_reference_candidate(call_access->expression()))
-            && Ast::is_identifier(call_access->name()) && call_access->name()->text() == "hasOwnProperty"
+            && is_identifier(call_access->name()) && call_access->name()->text() == "hasOwnProperty"
             && len(call_expression->arguments()) == 1) {
             auto argument = call_expression->arguments()[0];
             if (auto [accessed_name, ok] = get_accessed_property_name(f->reference);
-                ok && Ast::is_string_literal_like(argument) && accessed_name == argument->text()) {
+                ok && is_string_literal_like(argument) && accessed_name == argument->text()) {
                 return get_type_with_facts(t, assume_true ? TypeFactsNEUndefined : TypeFactsEQUndefined);
             }
         }
@@ -377,23 +400,19 @@ Type* narrow_type_by_call_expression(FlowState* f, Type* t, Ast::Node* call_expr
     return t;
 }
 
-Type* narrow_type_by_binary_expression(FlowState* f, Type* t, Ast::BinaryExpression* expr, bool assume_true) {
+Type* narrow_type_by_binary_expression(FlowState* f, Type* t, BinaryExpression* expr, bool assume_true) {
     switch (expr->operator_token->kind) {
-        case Ast::KindEqualsToken:
-        case Ast::KindBarBarEqualsToken:
-        case Ast::KindAmpersandAmpersandEqualsToken:
-        case Ast::KindQuestionQuestionEqualsToken:
+        case KindEqualsToken: case KindBarBarEqualsToken: case KindAmpersandAmpersandEqualsToken:
+        case KindQuestionQuestionEqualsToken:
             return narrow_type_by_truthiness(f, narrow_type(f, t, expr->right, assume_true), expr->left, assume_true);
-        case Ast::KindEqualsEqualsToken:
-        case Ast::KindExclamationEqualsToken:
-        case Ast::KindEqualsEqualsEqualsToken:
-        case Ast::KindExclamationEqualsEqualsToken: {
+        case KindEqualsEqualsToken: case KindExclamationEqualsToken: case KindEqualsEqualsEqualsToken:
+        case KindExclamationEqualsEqualsToken: {
             auto operator_ = expr->operator_token->kind;
             auto left = get_reference_candidate(expr->left);
             auto right = get_reference_candidate(expr->right);
-            if (left->kind == Ast::KindTypeOfExpression && Ast::is_string_literal_like(right))
+            if (left->kind == KindTypeOfExpression && is_string_literal_like(right))
                 return narrow_type_by_typeof(f, t, left->as_type_of_expression(), operator_, right, assume_true);
-            if (right->kind == Ast::KindTypeOfExpression && Ast::is_string_literal_like(left))
+            if (right->kind == KindTypeOfExpression && is_string_literal_like(left))
                 return narrow_type_by_typeof(f, t, right->as_type_of_expression(), operator_, left, assume_true);
             if (is_matching_reference(f->reference, left))
                 return narrow_type_by_equality(t, operator_, right, assume_true);
@@ -413,18 +432,18 @@ Type* narrow_type_by_binary_expression(FlowState* f, Type* t, Ast::BinaryExpress
                 return narrow_type_by_constructor(t, operator_, right, assume_true);
             if (is_matching_constructor_reference(f, right))
                 return narrow_type_by_constructor(t, operator_, left, assume_true);
-            if (Ast::is_boolean_literal(right) && !Ast::is_access_expression(left))
+            if (is_boolean_literal(right) && !is_access_expression(left))
                 return narrow_type_by_boolean_comparison(f, t, left, right, operator_, assume_true);
-            if (Ast::is_boolean_literal(left) && !Ast::is_access_expression(right))
+            if (is_boolean_literal(left) && !is_access_expression(right))
                 return narrow_type_by_boolean_comparison(f, t, right, left, operator_, assume_true);
             break;
         }
-        case Ast::KindInstanceOfKeyword: return narrow_type_by_instanceof(f, t, expr, assume_true);
-        case Ast::KindInKeyword: {
-            if (Ast::is_private_identifier(expr->left))
+        case KindInstanceOfKeyword: return narrow_type_by_instanceof(f, t, expr, assume_true);
+        case KindInKeyword: {
+            if (is_private_identifier(expr->left))
                 return narrow_type_by_private_identifier_in_in_expression(f, t, expr, assume_true);
             auto target = get_reference_candidate(expr->right);
-            if (contains_missing_type(t) && Ast::is_access_expression(f->reference)
+            if (contains_missing_type(t) && is_access_expression(f->reference)
                 && is_matching_reference(f->reference->expression(), target)) {
                 if (auto left_type = get_type_of_expression(expr->left); is_type_usable_as_property_name(left_type)) {
                     if (auto [accessed_name, ok] = get_accessed_property_name(f->reference);
@@ -439,12 +458,12 @@ Type* narrow_type_by_binary_expression(FlowState* f, Type* t, Ast::BinaryExpress
             }
             break;
         }
-        case Ast::KindCommaToken: return narrow_type(f, t, expr->right, assume_true);
-        case Ast::KindAmpersandAmpersandToken:
+        case KindCommaToken: return narrow_type(f, t, expr->right, assume_true);
+        case KindAmpersandAmpersandToken:
             if (assume_true) return narrow_type(f, narrow_type(f, t, expr->left, true), expr->right, true);
             return get_union_type(
                 few<Type*>(narrow_type(f, t, expr->left, false), narrow_type(f, t, expr->right, false)));
-        case Ast::KindBarBarToken:
+        case KindBarBarToken:
             if (assume_true)
                 return get_union_type(
                     few<Type*>(narrow_type(f, t, expr->left, true), narrow_type(f, t, expr->right, true)));
@@ -453,12 +472,12 @@ Type* narrow_type_by_binary_expression(FlowState* f, Type* t, Ast::BinaryExpress
     return t;
 }
 
-Type* narrow_type_by_equality(Type* t, Ast::Kind operator_, Ast::Node* value, bool assume_true) {
+Type* narrow_type_by_equality(Type* t, Ast::Kind operator_, Node* value, bool assume_true) {
     if (t->flags_ & TypeFlagsAny) return t;
-    if (operator_ == Ast::KindExclamationEqualsToken || operator_ == Ast::KindExclamationEqualsEqualsToken)
+    if (operator_ == KindExclamationEqualsToken || operator_ == KindExclamationEqualsEqualsToken)
         assume_true = !assume_true;
     auto value_type = get_type_of_expression(value);
-    auto double_equals = operator_ == Ast::KindEqualsEqualsToken || operator_ == Ast::KindExclamationEqualsToken;
+    auto double_equals = operator_ == KindEqualsEqualsToken || operator_ == KindExclamationEqualsToken;
     if (value_type->flags_ & TypeFlagsNullable) {
         if (!strict_null_checks) return t;
         TypeFacts facts{};
@@ -496,9 +515,9 @@ Type* narrow_type_by_equality(Type* t, Ast::Kind operator_, Ast::Node* value, bo
     return t;
 }
 
-Type* narrow_type_by_typeof(FlowState* f, Type* t, Ast::TypeOfExpression* type_of_expr, Ast::Kind operator_,
-                            Ast::Node* literal, bool assume_true) {
-    if (operator_ == Ast::KindExclamationEqualsToken || operator_ == Ast::KindExclamationEqualsEqualsToken)
+Type* narrow_type_by_typeof(FlowState* f, Type* t, TypeOfExpression* type_of_expr, Ast::Kind operator_, Node* literal,
+                            bool assume_true) {
+    if (operator_ == KindExclamationEqualsToken || operator_ == KindExclamationEqualsEqualsToken)
         assume_true = !assume_true;
     if (auto target = get_reference_candidate(type_of_expr->expression); !is_matching_reference(f->reference, target)) {
         if (strict_null_checks && optional_chain_contains_reference(target, f->reference)
@@ -514,7 +533,7 @@ Type* narrow_type_by_typeof(FlowState* f, Type* t, Ast::TypeOfExpression* type_o
     return narrow_type_by_literal_expression(t, literal, assume_true);
 }
 
-Type* narrow_type_by_literal_expression(Type* t, Ast::Node* literal, bool assume_true) {
+Type* narrow_type_by_literal_expression(Type* t, Node* literal, bool assume_true) {
     if (assume_true) return narrow_type_by_type_name(t, literal->text());
     auto [facts, ok] = typeof_ne_facts.find(literal->text());
     if (!ok) facts = TypeFactsTypeofNEHostObject;
@@ -559,16 +578,15 @@ Type* narrow_type_by_type_facts(Type* t, Type* implied_type, TypeFacts facts) {
     });
 }
 
-Type* narrow_type_by_discriminant_property(Type* t, Ast::Node* access, Ast::Kind operator_, Ast::Node* value,
-                                           bool assume_true) {
-    if ((operator_ == Ast::KindEqualsEqualsEqualsToken || operator_ == Ast::KindExclamationEqualsEqualsToken)
+Type* narrow_type_by_discriminant_property(Type* t, Node* access, Ast::Kind operator_, Node* value, bool assume_true) {
+    if ((operator_ == KindEqualsEqualsEqualsToken || operator_ == KindExclamationEqualsEqualsToken)
         && (t->flags_ & TypeFlagsUnion)) {
         if (auto key_property_name = get_key_property_name(t); key_property_name != "") {
             if (auto [accessed_name, ok] = get_accessed_property_name(access);
                 ok && key_property_name == accessed_name) {
                 if (auto candidate = get_constituent_type_for_key_type(t, get_type_of_expression(value))) {
-                    if (assume_true && operator_ == Ast::KindEqualsEqualsEqualsToken
-                        || !assume_true && operator_ == Ast::KindExclamationEqualsEqualsToken) {
+                    if (assume_true && operator_ == KindEqualsEqualsEqualsToken
+                        || !assume_true && operator_ == KindExclamationEqualsEqualsToken) {
                         return candidate;
                     }
                     if (auto prop_type = get_type_of_property_of_type(candidate, key_property_name);
@@ -583,10 +601,10 @@ Type* narrow_type_by_discriminant_property(Type* t, Ast::Node* access, Ast::Kind
         t, access, [&](Type* t) -> Type* { return narrow_type_by_equality(t, operator_, value, assume_true); });
 }
 
-Type* narrow_type_by_discriminant(Type* t, Ast::Node* access, Func<Type*(Type*)> narrow_type) {
+Type* narrow_type_by_discriminant(Type* t, Node* access, Func<Type*(Type*)> narrow_type) {
     auto [prop_name, ok] = get_accessed_property_name(access);
     if (!ok) return t;
-    auto optional_chain = Ast::is_optional_chain(access);
+    auto optional_chain = is_optional_chain(access);
     auto remove_nullable = strict_null_checks && (optional_chain || is_non_null_access(access))
         && maybe_type_of_kind(t, TypeFlagsNullable);
     auto non_null_type = t;
@@ -596,26 +614,24 @@ Type* narrow_type_by_discriminant(Type* t, Ast::Node* access, Func<Type*(Type*)>
     if (remove_nullable && optional_chain) prop_type = get_optional_type(prop_type, false);
     auto narrowed_prop_type = narrow_type(prop_type);
     return filter_type(t, [&](Type* t) -> bool {
-        auto discriminant_type =
-            Core::or_else(get_type_of_property_or_index_signature_of_type(t, prop_name), unknown_type);
+        auto discriminant_type = or_else(get_type_of_property_or_index_signature_of_type(t, prop_name), unknown_type);
         return !(discriminant_type->flags_ & TypeFlagsNever) && !(narrowed_prop_type->flags_ & TypeFlagsNever)
             && are_types_comparable(narrowed_prop_type, discriminant_type);
     });
 }
 
-bool is_matching_constructor_reference(FlowState* f, Ast::Node* expr) {
-    Ast::Node* name{};
-    if (Ast::is_property_access_expression(expr)) name = expr->as_property_access_expression()->name();
-    else if (Ast::is_element_access_expression(expr)
-             && Ast::is_string_literal_like(expr->as_element_access_expression()->argument_expression))
+bool is_matching_constructor_reference(FlowState* f, Node* expr) {
+    Node* name{};
+    if (is_property_access_expression(expr)) name = expr->as_property_access_expression()->name();
+    else if (is_element_access_expression(expr)
+             && is_string_literal_like(expr->as_element_access_expression()->argument_expression))
         name = expr->as_element_access_expression()->argument_expression;
     return name && name->text() == "constructor" && is_matching_reference(f->reference, expr->expression());
 }
 
-Type* narrow_type_by_constructor(Type* t, Ast::Kind operator_, Ast::Node* identifier, bool assume_true) {
-    if (assume_true && operator_ != Ast::KindEqualsEqualsToken && operator_ != Ast::KindEqualsEqualsEqualsToken
-        || !assume_true && operator_ != Ast::KindExclamationEqualsToken
-            && operator_ != Ast::KindExclamationEqualsEqualsToken) {
+Type* narrow_type_by_constructor(Type* t, Ast::Kind operator_, Node* identifier, bool assume_true) {
+    if (assume_true && operator_ != KindEqualsEqualsToken && operator_ != KindEqualsEqualsEqualsToken
+        || !assume_true && operator_ != KindExclamationEqualsToken && operator_ != KindExclamationEqualsEqualsToken) {
         return t;
     }
     auto identifier_type = get_type_of_expression(identifier);
@@ -637,14 +653,14 @@ bool is_constructed_by(Type* source, Type* target) {
     return is_type_subtype_of(source, target);
 }
 
-Type* narrow_type_by_boolean_comparison(FlowState* f, Type* t, Ast::Node* expr, Ast::Node* bool_value,
-                                        Ast::Kind operator_, bool assume_true) {
-    assume_true = (assume_true != (bool_value->kind == Ast::KindTrueKeyword))
-        != (operator_ != Ast::KindExclamationEqualsEqualsToken && operator_ != Ast::KindExclamationEqualsToken);
+Type* narrow_type_by_boolean_comparison(FlowState* f, Type* t, Node* expr, Node* bool_value, Ast::Kind operator_,
+                                        bool assume_true) {
+    assume_true = (assume_true != (bool_value->kind == KindTrueKeyword))
+        != (operator_ != KindExclamationEqualsEqualsToken && operator_ != KindExclamationEqualsToken);
     return narrow_type(f, t, expr, assume_true);
 }
 
-Type* narrow_type_by_instanceof(FlowState* f, Type* t, Ast::BinaryExpression* expr, bool assume_true) {
+Type* narrow_type_by_instanceof(FlowState* f, Type* t, BinaryExpression* expr, bool assume_true) {
     auto left = get_reference_candidate(expr->left);
     if (!is_matching_reference(f->reference, left)) {
         if (assume_true && strict_null_checks && optional_chain_contains_reference(left, f->reference))
@@ -721,7 +737,7 @@ Type* get_narrowed_type_worker(Type* t, Type* candidate, bool assume_true, bool 
         };
         return this->map_type(t, [&](Type* t) -> Type* {
             if (maybe_type_of_kind(t, TypeFlagsInstantiable)) {
-                auto constraint = Core::or_else(get_base_constraint_of_type(t), unknown_type);
+                auto constraint = or_else(get_base_constraint_of_type(t), unknown_type);
                 if (is_related(n, constraint)) return get_intersection_type(few<Type*>(t, n));
             }
             return never_type;
@@ -746,15 +762,14 @@ Type* get_instance_type(Type* constructor_type) {
     return empty_object_type;
 }
 
-Type* narrow_type_by_private_identifier_in_in_expression(FlowState* f, Type* t, Ast::BinaryExpression* expr,
+Type* narrow_type_by_private_identifier_in_in_expression(FlowState* f, Type* t, BinaryExpression* expr,
                                                          bool assume_true) {
     if (auto target = get_reference_candidate(expr->right); !is_matching_reference(f->reference, target)) return t;
     auto symbol = get_symbol_for_private_identifier_expression(expr->left);
     if (!symbol) return t;
     auto class_symbol = symbol->parent();
-    Type* target_type = Ast::has_static_modifier(symbol->value_declaration())
-        ? get_type_of_symbol(class_symbol)
-        : get_declared_type_of_symbol(class_symbol);
+    Type* target_type = has_static_modifier(symbol->value_declaration()) ? get_type_of_symbol(class_symbol)
+                                                                         : get_declared_type_of_symbol(class_symbol);
     return get_narrowed_type(t, target_type, assume_true, true);
 }
 
@@ -774,17 +789,15 @@ Type* narrow_type_by_in_keyword(FlowState* f, Type* t, Type* name_type, bool ass
 
 bool is_type_presence_possible(Type* t, Str prop_name, bool assume_true) {
     auto prop = get_property_of_type(t, prop_name);
-    if (prop)
-        return (prop->flags() & Ast::SymbolFlagsOptional) || (prop->check_flags() & Ast::CheckFlagsPartial)
-            || assume_true;
+    if (prop) return (prop->flags() & SymbolFlagsOptional) || (prop->check_flags() & CheckFlagsPartial) || assume_true;
     return get_applicable_index_info_for_name(t, prop_name) || !assume_true;
 }
 
-Type* narrow_type_by_optional_chain_containment(FlowState* f, Type* t, Ast::Kind operator_, Ast::Node* value,
+Type* narrow_type_by_optional_chain_containment(FlowState* f, Type* t, Ast::Kind operator_, Node* value,
                                                 bool assume_true) {
-    auto equals_operator = operator_ == Ast::KindEqualsEqualsToken || operator_ == Ast::KindEqualsEqualsEqualsToken;
+    auto equals_operator = operator_ == KindEqualsEqualsToken || operator_ == KindEqualsEqualsEqualsToken;
     TypeFlags nullable_flags{};
-    if (operator_ == Ast::KindEqualsEqualsToken || operator_ == Ast::KindExclamationEqualsToken)
+    if (operator_ == KindEqualsEqualsToken || operator_ == KindExclamationEqualsToken)
         nullable_flags = TypeFlagsNullable;
     else nullable_flags = TypeFlagsUndefined;
     auto value_type = get_type_of_expression(value);
@@ -797,17 +810,17 @@ Type* narrow_type_by_optional_chain_containment(FlowState* f, Type* t, Ast::Kind
     return t;
 }
 
-FlowType get_type_at_switch_clause(FlowState* f, Ast::FlowNode* flow) {
+FlowType get_type_at_switch_clause(FlowState* f, FlowNode* flow) {
     auto data = flow->node->as_flow_switch_clause_data();
-    auto expr = Ast::skip_parentheses(data->switch_statement->expression());
+    auto expr = skip_parentheses(data->switch_statement->expression());
     auto flow_type = get_type_at_flow_node(f, flow->antecedent);
     auto non_evolving_type = finalize_evolving_array_type(flow_type.t);
     auto t = non_evolving_type;
     if (is_matching_reference(f->reference, expr)) {
         t = narrow_type_by_switch_on_discriminant(t, data);
-    } else if (expr->kind == Ast::KindTypeOfExpression && is_matching_reference(f->reference, expr->expression())) {
+    } else if (expr->kind == KindTypeOfExpression && is_matching_reference(f->reference, expr->expression())) {
         t = narrow_type_by_switch_on_type_of(t, data);
-    } else if (expr->kind == Ast::KindTrueKeyword) {
+    } else if (expr->kind == KindTrueKeyword) {
         t = narrow_type_by_switch_on_true(f, t, data);
     } else {
         if (strict_null_checks) {
@@ -815,7 +828,7 @@ FlowType get_type_at_switch_clause(FlowState* f, Ast::FlowNode* flow) {
                 t = narrow_type_by_switch_optional_chain_containment(t, data, [&](Type* t) {
                     return (t->flags_ & (TypeFlagsUndefined | TypeFlagsNever)) == TypeFlags(0);
                 });
-            } else if (Ast::is_type_of_expression(expr)
+            } else if (is_type_of_expression(expr)
                        && optional_chain_contains_reference(expr->expression(), f->reference)) {
                 t = narrow_type_by_switch_optional_chain_containment(t, data, [&](Type* t) {
                     return !((t->flags_ & TypeFlagsNever)
@@ -830,7 +843,7 @@ FlowType get_type_at_switch_clause(FlowState* f, Ast::FlowNode* flow) {
     return new_flow_type(t, flow_type.incomplete);
 }
 
-Type* narrow_type_by_switch_on_discriminant(Type* t, Ast::FlowSwitchClauseData* data) {
+Type* narrow_type_by_switch_on_discriminant(Type* t, FlowSwitchClauseData* data) {
     auto switch_types = get_switch_clause_types(data->switch_statement);
     if (len(switch_types) == 0) return t;
     auto clause_types = switch_types.sub(data->clause_start, data->clause_end);
@@ -875,12 +888,11 @@ Type* narrow_type_by_switch_on_discriminant(Type* t, Ast::FlowSwitchClauseData* 
     return get_union_type(few<Type*>(case_type, default_type));
 }
 
-Type* narrow_type_by_switch_on_type_of(Type* t, Ast::FlowSwitchClauseData* data) {
+Type* narrow_type_by_switch_on_type_of(Type* t, FlowSwitchClauseData* data) {
     auto witnesses = get_switch_clause_type_of_witnesses(data->switch_statement);
     if (witnesses == nullptr) return t;
     auto clauses = data->switch_statement->as_switch_statement()->case_block->as_case_block()->clauses->nodes;
-    auto default_index = Core::find_index<Ast::Node*>(
-        clauses, [&](Ast::Node* clause) { return clause->kind == Ast::KindDefaultClause; });
+    auto default_index = find_index<Node*>(clauses, [&](Node* clause) { return clause->kind == KindDefaultClause; });
     auto clause_start = int(data->clause_start);
     auto clause_end = int(data->clause_end);
     if ((clause_start == clause_end || default_index >= clause_start && default_index < clause_end)) {
@@ -894,41 +906,39 @@ Type* narrow_type_by_switch_on_type_of(Type* t, Ast::FlowSwitchClauseData* data)
     }));
 }
 
-Type* narrow_type_by_switch_on_true(FlowState* f, Type* t, Ast::FlowSwitchClauseData* data) {
+Type* narrow_type_by_switch_on_true(FlowState* f, Type* t, FlowSwitchClauseData* data) {
     auto clauses = data->switch_statement->as_switch_statement()->case_block->as_case_block()->clauses->nodes;
-    auto default_index = Core::find_index<Ast::Node*>(
-        clauses, [&](Ast::Node* clause) { return clause->kind == Ast::KindDefaultClause; });
+    auto default_index = find_index<Node*>(clauses, [&](Node* clause) { return clause->kind == KindDefaultClause; });
     auto clause_start = int(data->clause_start);
     auto clause_end = int(data->clause_end);
     auto has_default_clause = clause_start == clause_end || default_index >= clause_start && default_index < clause_end;
     for (int i = 0; i < clause_start; ++i) {
         auto clause = clauses[i];
-        if (clause->kind == Ast::KindCaseClause) t = narrow_type(f, t, clause->expression(), false);
+        if (clause->kind == KindCaseClause) t = narrow_type(f, t, clause->expression(), false);
     }
     if (has_default_clause) {
         for (auto i = clause_end; i < len(clauses); ++i) {
             auto clause = clauses[i];
-            if (clause->kind == Ast::KindCaseClause) t = narrow_type(f, t, clause->expression(), false);
+            if (clause->kind == KindCaseClause) t = narrow_type(f, t, clause->expression(), false);
         }
         return t;
     }
-    return get_union_type(
-        Core::map<Ast::Node*, Type*>(clauses.sub(clause_start, clause_end), [&](Ast::Node* clause) -> Type* {
-            if (clause->kind == Ast::KindCaseClause) return narrow_type(f, t, clause->expression(), true);
-            return never_type;
-        }));
+    return get_union_type(Core::map<Node*, Type*>(clauses.sub(clause_start, clause_end), [&](Node* clause) -> Type* {
+        if (clause->kind == KindCaseClause) return narrow_type(f, t, clause->expression(), true);
+        return never_type;
+    }));
 }
 
-Type* narrow_type_by_switch_optional_chain_containment(Type* t, Ast::FlowSwitchClauseData* data,
+Type* narrow_type_by_switch_optional_chain_containment(Type* t, FlowSwitchClauseData* data,
                                                        Func<bool(Type*)> clause_check) {
     auto every_clause_checks = data->clause_start != data->clause_end
-        && Core::every(get_switch_clause_types(data->switch_statement).sub(data->clause_start, data->clause_end),
-                       clause_check);
+        && every(get_switch_clause_types(data->switch_statement).sub(data->clause_start, data->clause_end),
+                 clause_check);
     if (every_clause_checks) return get_type_with_facts(t, TypeFactsNEUndefinedOrNull);
     return t;
 }
 
-Type* narrow_type_by_switch_on_discriminant_property(Type* t, Ast::Node* access, Ast::FlowSwitchClauseData* data) {
+Type* narrow_type_by_switch_on_discriminant_property(Type* t, Node* access, FlowSwitchClauseData* data) {
     if (data->clause_start < data->clause_end && (t->flags_ & TypeFlagsUnion)) {
         auto [accessed_name, _1] = get_accessed_property_name(access);
         if (accessed_name != "" && get_key_property_name(t) == accessed_name) {
@@ -945,14 +955,14 @@ Type* narrow_type_by_switch_on_discriminant_property(Type* t, Ast::Node* access,
         t, access, [&](Type* t) -> Type* { return narrow_type_by_switch_on_discriminant(t, data); });
 }
 
-FlowType get_type_at_flow_branch_label(FlowState* f, Ast::FlowNode* flow, Ast::FlowList* antecedents) {
+FlowType get_type_at_flow_branch_label(FlowState* f, FlowNode* flow, FlowList* antecedents) {
     auto antecedent_start = len(antecedent_types);
     bool subtype_reduction = false;
     bool seen_incomplete = false;
-    Ast::FlowNode* bypass_flow{};
+    FlowNode* bypass_flow{};
     for (auto list = antecedents; list; list = list->next) {
         auto antecedent = list->flow;
-        if (!bypass_flow && (antecedent->flags & Ast::FlowFlagsSwitchClause)
+        if (!bypass_flow && (antecedent->flags & FlowFlagsSwitchClause)
             && antecedent->node->as_flow_switch_clause_data()->is_empty()) {
             bypass_flow = antecedent;
             continue;
@@ -994,7 +1004,7 @@ Type* get_union_or_evolving_array_type(FlowState* f, Slice<Type*> types, UnionRe
             types, [this](Type* a0) -> Type* { return get_element_type_of_evolving_array_type(a0); })));
     }
     auto result = recombine_unknown_type(
-        get_union_type_ex(Core::same_map(types, [this](Type* a0) -> Type* { return finalize_evolving_array_type(a0); }),
+        get_union_type_ex(same_map(types, [this](Type* a0) -> Type* { return finalize_evolving_array_type(a0); }),
                           subtype_reduction, nullptr, nullptr));
     if (result != f->declared_type && (result->flags_ & f->declared_type->flags_ & TypeFlagsUnion)
         && Slices::equal(result->as_union_type()->types_, f->declared_type->as_union_type()->types_)) {
@@ -1003,7 +1013,8 @@ Type* get_union_or_evolving_array_type(FlowState* f, Slice<Type*> types, UnionRe
     return result;
 }
 
-FlowType get_type_at_flow_loop_label(FlowState* f, Ast::FlowNode* flow) {
+FlowType get_type_at_flow_loop_label(FlowState* f, FlowNode* flow) {
+    ++doubts;
     if (f->ref_key.is_zero()) f->ref_key = get_flow_reference_key(f);
     if (f->ref_key == non_dotted_name_cache_key) return FlowType{.t = f->declared_type};
     auto key = FlowLoopKey{.flow_node = flow, .ref_key = f->ref_key};
@@ -1021,14 +1032,16 @@ FlowType get_type_at_flow_loop_label(FlowState* f, Ast::FlowNode* flow) {
             flow_type = first_antecedent_type;
         } else {
             flow_loop_stack.push(FlowLoopInfo{.key = key, .types = antecedent_types});
+            ++open_loops;
             auto save_flow_type_cache = flow_type_cache;
             flow_type_cache = nullptr;
             flow_type = get_type_at_flow_node(f, list->flow);
             flow_type_cache = save_flow_type_cache;
             flow_loop_stack.pop();
+            --open_loops;
             if (auto cached = flow_loop_cache[key]; cached) return FlowType{.t = cached};
         }
-        antecedent_types = Core::append_if_unique<Type*>(antecedent_types, flow_type.t);
+        antecedent_types = append_if_unique<Type*>(antecedent_types, flow_type.t);
         if (!is_type_subset_of(flow_type.t, f->initial_type)) subtype_reduction = true;
         if (flow_type.t == f->declared_type) break;
     }
@@ -1039,11 +1052,11 @@ FlowType get_type_at_flow_loop_label(FlowState* f, Ast::FlowNode* flow) {
     return FlowType{.t = result};
 }
 
-FlowType get_type_at_flow_array_mutation(FlowState* f, Ast::FlowNode* flow) {
+FlowType get_type_at_flow_array_mutation(FlowState* f, FlowNode* flow) {
     if (f->declared_type == auto_type || f->declared_type == auto_array_type) {
         auto node = flow->node;
-        Ast::Node* expr = Ast::is_call_expression(node) ? node->expression()->expression()
-                                                        : node->as_binary_expression()->left->expression();
+        Node* expr = Ast::is_call_expression(node) ? node->expression()->expression()
+                                                   : node->as_binary_expression()->left->expression();
         if (is_matching_reference(f->reference, get_reference_candidate(expr))) {
             auto flow_type = get_type_at_flow_node(f, flow->antecedent);
             if (flow_type.t->object_flags_ & ObjectFlagsEvolvingArray) {
@@ -1066,7 +1079,7 @@ FlowType get_type_at_flow_array_mutation(FlowState* f, Ast::FlowNode* flow) {
     return FlowType{};
 }
 
-Ast::Node* get_discriminant_property_access(FlowState* f, Ast::Node* expr, Type* computed_type) {
+Node* get_discriminant_property_access(FlowState* f, Node* expr, Type* computed_type) {
     if ((f->declared_type->flags_ & TypeFlagsUnion) || (computed_type->flags_ & TypeFlagsUnion)) {
         if (auto access = get_candidate_discriminant_property_access(f, expr)) {
             if (auto [name, ok] = get_accessed_property_name(access); ok) {
@@ -1080,30 +1093,30 @@ Ast::Node* get_discriminant_property_access(FlowState* f, Ast::Node* expr, Type*
     return nullptr;
 }
 
-Ast::Node* get_candidate_discriminant_property_access(FlowState* f, Ast::Node* expr) {
-    if (Ast::is_binding_pattern(f->reference) || Ast::is_function_expression_or_arrow_function(f->reference)
-        || Ast::is_object_literal_method(f->reference)) {
-        if (Ast::is_identifier(expr)) {
+Node* get_candidate_discriminant_property_access(FlowState* f, Node* expr) {
+    if (is_binding_pattern(f->reference) || is_function_expression_or_arrow_function(f->reference)
+        || is_object_literal_method(f->reference)) {
+        if (is_identifier(expr)) {
             auto symbol = get_resolved_symbol(expr);
             auto declaration = get_export_symbol_of_value_symbol_if_exported(symbol)->value_declaration();
-            if (declaration && (Ast::is_binding_element(declaration) || Ast::is_parameter_declaration(declaration))
+            if (declaration && (is_binding_element(declaration) || is_parameter_declaration(declaration))
                 && f->reference == declaration->parent && !declaration->initializer()
                 && !has_dot_dot_dot_token(declaration)) {
                 return declaration;
             }
         }
-    } else if (Ast::is_access_expression(expr)) {
+    } else if (is_access_expression(expr)) {
         if (is_matching_reference(f->reference, expr->expression())) return expr;
-    } else if (Ast::is_identifier(expr)) {
+    } else if (is_identifier(expr)) {
         if (auto symbol = get_resolved_symbol(expr); is_constant_variable(symbol)) {
             auto declaration = symbol->value_declaration();
             auto initializer = get_candidate_variable_declaration_initializer(declaration);
-            if (initializer && Ast::is_access_expression(initializer)
+            if (initializer && is_access_expression(initializer)
                 && is_matching_reference(f->reference, initializer->expression()))
                 return initializer;
-            if (Ast::is_binding_element(declaration) && !declaration->initializer()) {
+            if (is_binding_element(declaration) && !declaration->initializer()) {
                 initializer = get_candidate_variable_declaration_initializer(declaration->parent->parent);
-                if (initializer && (Ast::is_identifier(initializer) || Ast::is_access_expression(initializer))
+                if (initializer && (is_identifier(initializer) || is_access_expression(initializer))
                     && is_matching_reference(f->reference, initializer)) {
                     return declaration;
                 }
@@ -1129,24 +1142,23 @@ Type* get_element_type_of_evolving_array_type(Type* t) {
     return never_type;
 }
 
-bool is_evolving_array_operation_target(Ast::Node* node) {
+bool is_evolving_array_operation_target(Node* node) {
     auto root = get_reference_root(node);
     auto parent = root->parent;
-    auto is_length_push_or_unshift = Ast::is_property_access_expression(parent)
+    auto is_length_push_or_unshift = is_property_access_expression(parent)
         && (parent->name()->text() == "length"
-            || Ast::is_call_expression(parent->parent) && Ast::is_identifier(parent->name())
-                && Ast::is_push_or_unshift_identifier(parent->name()));
+            || Ast::is_call_expression(parent->parent) && is_identifier(parent->name())
+                && is_push_or_unshift_identifier(parent->name()));
     auto is_element_assignment =
-        Ast::is_element_access_expression(parent) && parent->expression() == root
-        && Ast::is_binary_expression(parent->parent)
-        && parent->parent->as_binary_expression()->operator_token->kind == Ast::KindEqualsToken
-        && parent->parent->as_binary_expression()->left == parent && !Ast::is_assignment_target(parent->parent)
+        is_element_access_expression(parent) && parent->expression() == root && is_binary_expression(parent->parent)
+        && parent->parent->as_binary_expression()->operator_token->kind == KindEqualsToken
+        && parent->parent->as_binary_expression()->left == parent && !is_assignment_target(parent->parent)
         && is_type_assignable_to_kind(
             get_type_of_expression(parent->as_element_access_expression()->argument_expression), TypeFlagsNumberLike);
     return is_length_push_or_unshift || is_element_assignment;
 }
 
-Type* add_evolving_array_element_type(Type* evolving_array_type, Ast::Node* node) {
+Type* add_evolving_array_element_type(Type* evolving_array_type, Node* node) {
     auto new_element_type =
         get_regular_type_of_object_literal(get_base_type_of_literal_type(get_context_free_type_of_expression(node)));
     auto element_type = evolving_array_type->as_evolving_array_type()->element_type;
@@ -1171,39 +1183,36 @@ Type* create_final_array_type(Type* element_type) {
     return create_array_type(element_type);
 }
 
-void report_flow_control_error(Ast::Node* node) {
-    auto block = Ast::find_ancestor(node, Ast::is_function_or_module_block);
-    auto source_file = Ast::get_source_file_of_node(node);
+void report_flow_control_error(Node* node) {
+    auto block = find_ancestor(node, is_function_or_module_block);
+    auto source_file = get_source_file_of_node(node);
     auto span = Scanner::get_range_of_token_at_position(source_file, block->statement_list()->pos());
-    add_diagnostic(Ast::new_diagnostic(
-        source_file, span, Diagnostics::The_containing_function_or_module_body_is_too_large_for_control_flow_analysis,
-        nullptr));
+    add_diagnostic(new_diagnostic(
+        source_file, span, The_containing_function_or_module_body_is_too_large_for_control_flow_analysis, nullptr));
 }
 
-bool is_matching_reference(Ast::Node* source, Ast::Node* target) {
+bool is_matching_reference(Node* source, Node* target) {
     switch (target->kind) {
-        case Ast::KindParenthesizedExpression:
-        case Ast::KindNonNullExpression: return is_matching_reference(source, target->expression());
-        case Ast::KindBinaryExpression:
-            return Ast::is_assignment_expression(target, false)
+        case KindParenthesizedExpression:
+        case KindNonNullExpression: return is_matching_reference(source, target->expression());
+        case KindBinaryExpression:
+            return is_assignment_expression(target, false)
                 && is_matching_reference(source, target->as_binary_expression()->left)
-                || Ast::is_binary_expression(target)
-                && target->as_binary_expression()->operator_token->kind == Ast::KindCommaToken
+                || is_binary_expression(target)
+                && target->as_binary_expression()->operator_token->kind == KindCommaToken
                 && is_matching_reference(source, target->as_binary_expression()->right);
     }
     switch (source->kind) {
-        case Ast::KindMetaProperty:
-            return Ast::is_meta_property(target)
+        case KindMetaProperty:
+            return is_meta_property(target)
                 && source->as_meta_property()->keyword_token == target->as_meta_property()->keyword_token
                 && source->name()->text() == target->name()->text();
-        case Ast::KindIdentifier:
-        case Ast::KindPrivateIdentifier:
-            if (source->kind
-                == Ast::KindIdentifier) {
-                auto name = Ast::is_identifier(target)                                        ? target
-                    : Ast::is_variable_declaration(target) || Ast::is_binding_element(target) ? target->name()
-                                                                                              : nullptr;
-                if (name && Ast::is_identifier(name)) {
+        case KindIdentifier: case KindPrivateIdentifier:
+            if (source->kind == KindIdentifier) {
+                auto name = is_identifier(target)                                   ? target
+                    : is_variable_declaration(target) || is_binding_element(target) ? target->name()
+                                                                                    : nullptr;
+                if (name && is_identifier(name)) {
                     auto a = name->as_identifier()->text, b = source->as_identifier()->text;
                     if (a.a.v != b.a.v
                         && (len(b) <= 64 || a != b)) {
@@ -1213,29 +1222,27 @@ bool is_matching_reference(Ast::Node* source, Ast::Node* target) {
                     }
                 }
             }
-            if (Ast::is_this_in_type_query(source)) return target->kind == Ast::KindThisKeyword;
-            if (Ast::is_identifier(target)) return get_resolved_symbol(source) == get_resolved_symbol(target);
-            if (Ast::is_variable_declaration(target) || Ast::is_binding_element(target))
+            if (is_this_in_type_query(source)) return target->kind == KindThisKeyword;
+            if (is_identifier(target)) return get_resolved_symbol(source) == get_resolved_symbol(target);
+            if (is_variable_declaration(target) || is_binding_element(target))
                 return get_export_symbol_of_value_symbol_if_exported(get_resolved_symbol(source))
                     == get_symbol_of_declaration(target);
             return false;
-        case Ast::KindThisKeyword: return target->kind == Ast::KindThisKeyword;
-        case Ast::KindSuperKeyword: return target->kind == Ast::KindSuperKeyword;
-        case Ast::KindNonNullExpression:
-        case Ast::KindParenthesizedExpression:
-        case Ast::KindSatisfiesExpression: return is_matching_reference(source->expression(), target);
-        case Ast::KindPropertyAccessExpression:
-        case Ast::KindElementAccessExpression: {
-            if (!Ast::is_access_expression(target)) return false;
+        case KindThisKeyword: return target->kind == KindThisKeyword;
+        case KindSuperKeyword: return target->kind == KindSuperKeyword;
+        case KindNonNullExpression: case KindParenthesizedExpression:
+        case KindSatisfiesExpression: return is_matching_reference(source->expression(), target);
+        case KindPropertyAccessExpression: case KindElementAccessExpression: {
+            if (!is_access_expression(target)) return false;
             if (auto [source_property_name, ok] = get_accessed_property_name(source); ok) {
                 if (auto [target_property_name, ok] = get_accessed_property_name(target); ok)
                     return target_property_name == source_property_name
                         && is_matching_reference(source->expression(), target->expression());
             }
-            if (Ast::is_element_access_expression(source) && Ast::is_element_access_expression(target)) {
+            if (is_element_access_expression(source) && is_element_access_expression(target)) {
                 auto source_arg = source->as_element_access_expression()->argument_expression;
                 auto target_arg = target->as_element_access_expression()->argument_expression;
-                if (Ast::is_identifier(source_arg) && Ast::is_identifier(target_arg)) {
+                if (is_identifier(source_arg) && is_identifier(target_arg)) {
                     auto symbol = get_resolved_symbol(source_arg);
                     if (symbol == get_resolved_symbol(target_arg)
                         && (is_constant_variable(symbol)
@@ -1246,17 +1253,17 @@ bool is_matching_reference(Ast::Node* source, Ast::Node* target) {
             }
             break;
         }
-        case Ast::KindQualifiedName:
-            if (Ast::is_access_expression(target)) {
+        case KindQualifiedName:
+            if (is_access_expression(target)) {
                 if (auto [target_property_name, ok] = get_accessed_property_name(target); ok) {
                     return source->as_qualified_name()->right->text() == target_property_name
                         && is_matching_reference(source->as_qualified_name()->left, target->expression());
                 }
             }
             break;
-        case Ast::KindBinaryExpression:
-            return Ast::is_binary_expression(source)
-                && source->as_binary_expression()->operator_token->kind == Ast::KindCommaToken
+        case KindBinaryExpression:
+            return is_binary_expression(source)
+                && source->as_binary_expression()->operator_token->kind == KindCommaToken
                 && is_matching_reference(source->as_binary_expression()->right, target);
     }
     return false;
@@ -1268,18 +1275,17 @@ CacheHashKey get_flow_reference_key(FlowState* f) {
     return non_dotted_name_cache_key;
 }
 
-bool write_flow_cache_key(KeyBuilder* b, Ast::Node* node, Type* declared_type, Type* initial_type,
-                          Ast::Node* flow_container) {
+bool write_flow_cache_key(KeyBuilder* b, Node* node, Type* declared_type, Type* initial_type, Node* flow_container) {
     switch (node->kind) {
-        case Ast::KindIdentifier: {
-            if (!Ast::is_this_in_type_query(node)) {
+        case KindIdentifier: {
+            if (!is_this_in_type_query(node)) {
                 auto symbol = get_resolved_symbol(node);
                 if (symbol == unknown_symbol) return false;
                 b->write_symbol(symbol);
             }
             [[fallthrough]];
         }
-        case Ast::KindThisKeyword:
+        case KindThisKeyword:
             b->write_byte(':');
             b->write_type(declared_type);
             if (initial_type != declared_type) {
@@ -1291,17 +1297,15 @@ bool write_flow_cache_key(KeyBuilder* b, Ast::Node* node, Type* declared_type, T
                 b->write_node(flow_container);
             }
             return true;
-        case Ast::KindNonNullExpression:
-        case Ast::KindParenthesizedExpression:
+        case KindNonNullExpression: case KindParenthesizedExpression:
             return write_flow_cache_key(b, node->expression(), declared_type, initial_type, flow_container);
-        case Ast::KindQualifiedName:
+        case KindQualifiedName:
             if (!write_flow_cache_key(b, node->as_qualified_name()->left, declared_type, initial_type, flow_container))
                 return false;
             b->write_byte('.');
             b->write_string(node->as_qualified_name()->right->text());
             return true;
-        case Ast::KindPropertyAccessExpression:
-        case Ast::KindElementAccessExpression: {
+        case KindPropertyAccessExpression: case KindElementAccessExpression: {
             if (auto [prop_name, ok] = get_accessed_property_name(node); ok) {
                 if (!write_flow_cache_key(b, node->expression(), declared_type, initial_type, flow_container))
                     return false;
@@ -1309,8 +1313,8 @@ bool write_flow_cache_key(KeyBuilder* b, Ast::Node* node, Type* declared_type, T
                 b->write_string(prop_name);
                 return true;
             }
-            if (Ast::is_element_access_expression(node)
-                && Ast::is_identifier(node->as_element_access_expression()->argument_expression)) {
+            if (is_element_access_expression(node)
+                && is_identifier(node->as_element_access_expression()->argument_expression)) {
                 auto symbol = get_resolved_symbol(node->as_element_access_expression()->argument_expression);
                 if (is_constant_variable(symbol)
                     || is_parameter_or_mutable_local_variable(symbol) && !is_symbol_assigned(symbol)) {
@@ -1323,12 +1327,8 @@ bool write_flow_cache_key(KeyBuilder* b, Ast::Node* node, Type* declared_type, T
             }
             break;
         }
-        case Ast::KindObjectBindingPattern:
-        case Ast::KindArrayBindingPattern:
-        case Ast::KindFunctionDeclaration:
-        case Ast::KindFunctionExpression:
-        case Ast::KindArrowFunction:
-        case Ast::KindMethodDeclaration:
+        case KindObjectBindingPattern: case KindArrayBindingPattern: case KindFunctionDeclaration:
+        case KindFunctionExpression: case KindArrowFunction: case KindMethodDeclaration:
             b->write_node(node);
             b->write_byte('#');
             b->write_type(declared_type);
@@ -1337,155 +1337,147 @@ bool write_flow_cache_key(KeyBuilder* b, Ast::Node* node, Type* declared_type, T
     return false;
 }
 
-Tup2<Str, bool> get_accessed_property_name(Ast::Node* access) {
-    if (Ast::is_property_access_expression(access)) return {access->name()->text(), true};
-    if (Ast::is_element_access_expression(access))
+Tup2<Str, bool> get_accessed_property_name(Node* access) {
+    if (is_property_access_expression(access)) return {access->name()->text(), true};
+    if (is_element_access_expression(access))
         return try_get_element_access_expression_name(access->as_element_access_expression());
-    if (Ast::is_binding_element(access)) return get_destructuring_property_name(access);
-    if (Ast::is_parameter_declaration(access))
+    if (is_binding_element(access)) return get_destructuring_property_name(access);
+    if (is_parameter_declaration(access))
         return {Strconv::itoa(Slices::index(access->parent->parameters(), access)), true};
     return {"", false};
 }
 
-Tup2<Str, bool> try_get_element_access_expression_name(Ast::ElementAccessExpression* node) {
-    if (Ast::is_string_or_numeric_literal_like(node->argument_expression))
-        return {node->argument_expression->text(), true};
-    else if (Ast::is_entity_name_expression(node->argument_expression))
+Tup2<Str, bool> try_get_element_access_expression_name(ElementAccessExpression* node) {
+    if (is_string_or_numeric_literal_like(node->argument_expression)) return {node->argument_expression->text(), true};
+    else if (is_entity_name_expression(node->argument_expression))
         return try_get_name_from_entity_name_expression(node->argument_expression);
     return {"", false};
 }
 
-Tup2<Str, bool> try_get_name_from_entity_name_expression(Ast::Node* node) {
-    auto symbol = resolve_entity_name(node, Ast::SymbolFlagsValue, true, false, nullptr);
-    if (!symbol || !(is_constant_variable(symbol) || (symbol->flags() & Ast::SymbolFlagsEnumMember)))
-        return {"", false};
+Tup2<Str, bool> try_get_name_from_entity_name_expression(Node* node) {
+    auto symbol = resolve_entity_name(node, SymbolFlagsValue, true, false, nullptr);
+    if (!symbol || !(is_constant_variable(symbol) || (symbol->flags() & SymbolFlagsEnumMember))) return {"", false};
     auto declaration = symbol->value_declaration();
     if (!declaration) return {"", false};
     if (auto t = try_get_type_from_type_node(declaration)) {
         if (auto [name, ok] = try_get_name_from_type(t); ok) return {name, true};
     }
-    if (has_only_expression_initializer(declaration) && !Ast::is_binding_element(declaration)
+    if (has_only_expression_initializer(declaration) && !is_binding_element(declaration)
         && is_block_scoped_name_declared_before_use(declaration, node)) {
         if (auto initializer = declaration->initializer(); initializer) {
             if (auto initializer_type = get_type_of_expression(initializer); initializer_type)
                 return try_get_name_from_type(initializer_type);
-        } else if (Ast::is_enum_member(declaration)) {
-            return Ast::try_get_text_of_property_name(declaration->name());
+        } else if (is_enum_member(declaration)) {
+            return try_get_text_of_property_name(declaration->name());
         }
     }
     return {"", false};
 }
 
-Tup2<Str, bool> get_destructuring_property_name(Ast::Node* node) {
+Tup2<Str, bool> get_destructuring_property_name(Node* node) {
     auto parent = node->parent;
-    if (Ast::is_binding_element(node) && Ast::is_object_binding_pattern(parent))
+    if (is_binding_element(node) && is_object_binding_pattern(parent))
         return get_literal_property_name_text(get_binding_element_property_name(node));
-    if (Ast::is_property_assignment(node) || Ast::is_shorthand_property_assignment(node))
+    if (is_property_assignment(node) || is_shorthand_property_assignment(node))
         return get_literal_property_name_text(node->name());
-    if (Ast::is_array_literal_expression(parent) || Ast::is_array_binding_pattern(parent))
+    if (is_array_literal_expression(parent) || is_array_binding_pattern(parent))
         return {Strconv::itoa(Slices::index(parent->elements(), node)), true};
     return {"", false};
 }
 
-Tup2<Str, bool> get_literal_property_name_text(Ast::Node* name) {
+Tup2<Str, bool> get_literal_property_name_text(Node* name) {
     auto t = get_literal_type_from_property_name(name);
     if (t->flags_ & (TypeFlagsStringLiteral | TypeFlagsNumberLiteral))
         return {Evaluator::any_to_string(t->as_literal_type()->value), true};
     return {"", false};
 }
 
-bool is_constant_reference(Ast::Node* node) {
+bool is_constant_reference(Node* node) {
     switch (node->kind) {
-        case Ast::KindThisKeyword: return true;
-        case Ast::KindIdentifier: {
-            if (!Ast::is_this_in_type_query(node)) {
+        case KindThisKeyword: return true;
+        case KindIdentifier: {
+            if (!is_this_in_type_query(node)) {
                 auto symbol = get_resolved_symbol(node);
                 return is_constant_variable(symbol)
                     || is_parameter_or_mutable_local_variable(symbol) && !is_symbol_assigned(symbol)
-                    || symbol->value_declaration() && Ast::is_function_expression(symbol->value_declaration());
+                    || symbol->value_declaration() && is_function_expression(symbol->value_declaration());
             }
             break;
         }
-        case Ast::KindPropertyAccessExpression:
-        case Ast::KindElementAccessExpression: {
+        case KindPropertyAccessExpression: case KindElementAccessExpression: {
             if (is_constant_reference(node->expression())) {
                 if (auto symbol = get_resolved_symbol_or_nil(node)) return is_readonly_symbol(symbol);
             }
             break;
         }
-        case Ast::KindObjectBindingPattern:
-        case Ast::KindArrayBindingPattern: {
-            auto root_declaration = Ast::get_root_declaration(node->parent);
-            if (Ast::is_parameter_declaration(root_declaration)
-                || Ast::is_variable_declaration(root_declaration) && Ast::is_catch_clause(root_declaration->parent)) {
+        case KindObjectBindingPattern: case KindArrayBindingPattern: {
+            auto root_declaration = get_root_declaration(node->parent);
+            if (is_parameter_declaration(root_declaration)
+                || is_variable_declaration(root_declaration) && is_catch_clause(root_declaration->parent)) {
                 return !is_some_symbol_assigned(root_declaration);
             }
-            return Ast::is_variable_declaration(root_declaration) && is_var_const_like(root_declaration);
+            return is_variable_declaration(root_declaration) && is_var_const_like(root_declaration);
         }
     }
     return false;
 }
 
-INLINE bool contains_matching_reference(Ast::Node* source, Ast::Node* target) {
-    while (Ast::is_access_expression(source)) {
+INLINE bool contains_matching_reference(Node* source, Node* target) {
+    while (is_access_expression(source)) {
         source = source->expression();
         if (is_matching_reference(source, target)) return true;
     }
     return false;
 }
 
-bool optional_chain_contains_reference(Ast::Node* source, Ast::Node* target) {
-    while (Ast::is_optional_chain(source)) {
+bool optional_chain_contains_reference(Node* source, Node* target) {
+    while (is_optional_chain(source)) {
         source = source->expression();
         if (is_matching_reference(source, target)) return true;
     }
     return false;
 }
 
-Ast::Node* get_reference_candidate(Ast::Node* node) {
+Node* get_reference_candidate(Node* node) {
     switch (node->kind) {
-        case Ast::KindParenthesizedExpression: return get_reference_candidate(node->expression());
-        case Ast::KindBinaryExpression:
+        case KindParenthesizedExpression: return get_reference_candidate(node->expression());
+        case KindBinaryExpression:
             switch (node->as_binary_expression()->operator_token->kind) {
-                case Ast::KindEqualsToken:
-                case Ast::KindBarBarEqualsToken:
-                case Ast::KindAmpersandAmpersandEqualsToken:
-                case Ast::KindQuestionQuestionEqualsToken:
+                case KindEqualsToken: case KindBarBarEqualsToken: case KindAmpersandAmpersandEqualsToken:
+                case KindQuestionQuestionEqualsToken:
                     return get_reference_candidate(node->as_binary_expression()->left);
-                case Ast::KindCommaToken: return get_reference_candidate(node->as_binary_expression()->right);
+                case KindCommaToken: return get_reference_candidate(node->as_binary_expression()->right);
             }
             break;
     }
     return node;
 }
 
-Ast::Node* get_reference_root(Ast::Node* node) {
+Node* get_reference_root(Node* node) {
     auto parent = node->parent;
-    if (Ast::is_parenthesized_expression(parent)
-        || Ast::is_binary_expression(parent)
-            && parent->as_binary_expression()->operator_token->kind == Ast::KindEqualsToken
+    if (is_parenthesized_expression(parent)
+        || is_binary_expression(parent) && parent->as_binary_expression()->operator_token->kind == KindEqualsToken
             && parent->as_binary_expression()->left == node
-        || Ast::is_binary_expression(parent)
-            && parent->as_binary_expression()->operator_token->kind == Ast::KindCommaToken
+        || is_binary_expression(parent) && parent->as_binary_expression()->operator_token->kind == KindCommaToken
             && parent->as_binary_expression()->right == node) {
         return get_reference_root(parent);
     }
     return node;
 }
 
-bool has_matching_argument(Ast::Node* expression, Ast::Node* reference) {
+bool has_matching_argument(Node* expression, Node* reference) {
     for (auto argument : expression->arguments())
         if (is_or_contains_matching_reference(reference, argument)
             || optional_chain_contains_reference(argument, reference))
             return true;
-    if (Ast::is_property_access_expression(expression->expression())
+    if (is_property_access_expression(expression->expression())
         && is_or_contains_matching_reference(reference, expression->expression()->expression())) {
         return true;
     }
     return false;
 }
 
-bool is_or_contains_matching_reference(Ast::Node* source, Ast::Node* target) {
+bool is_or_contains_matching_reference(Node* source, Node* target) {
     return is_matching_reference(source, target) || contains_matching_reference(source, target);
 }
 
@@ -1516,7 +1508,7 @@ Type* replace_primitives_with_literals(Type* type_with_primitives, Type* type_wi
     return type_with_primitives;
 }
 
-bool is_exhaustive_switch_statement(Ast::Node* node) {
+bool is_exhaustive_switch_statement(Node* node) {
     auto links = switch_statement_links.get(node);
     if (links->exhaustive_state == ExhaustiveStateUnknown) {
         links->exhaustive_state = ExhaustiveStateComputing;
@@ -1524,13 +1516,14 @@ bool is_exhaustive_switch_statement(Ast::Node* node) {
         if (links->exhaustive_state == ExhaustiveStateComputing)
             links->exhaustive_state = is_exhaustive ? ExhaustiveStateTrue : ExhaustiveStateFalse;
     } else if (links->exhaustive_state == ExhaustiveStateComputing) {
+        ++doubts;
         links->exhaustive_state = ExhaustiveStateFalse;
     }
     return links->exhaustive_state == ExhaustiveStateTrue;
 }
 
-bool compute_exhaustive_switch_statement(Ast::Node* node) {
-    if (Ast::is_type_of_expression(node->expression())) {
+bool compute_exhaustive_switch_statement(Node* node) {
+    if (is_type_of_expression(node->expression())) {
         auto witnesses = get_switch_clause_type_of_witnesses(node);
         if (witnesses == nullptr) return false;
         auto operand_constraint =
@@ -1556,14 +1549,14 @@ bool each_type_contained_in(Type* source, Slice<Type*> types) {
     return Slices::contains(types, source);
 }
 
-Slice<Str> get_switch_clause_type_of_witnesses(Ast::Node* node) {
+Slice<Str> get_switch_clause_type_of_witnesses(Node* node) {
     auto links = switch_statement_links.get(node);
     if (!links->witnesses_computed) {
         auto clauses = node->as_switch_statement()->case_block->as_case_block()->clauses->nodes;
         auto witnesses = make_slice<Str>(len(clauses));
         for (auto [i, clause] : enumerate(clauses)) {
-            if (clause->kind == Ast::KindCaseClause) {
-                if (!Ast::is_string_literal_like(clause->expression())) {
+            if (clause->kind == KindCaseClause) {
+                if (!is_string_literal_like(clause->expression())) {
                     witnesses = nullptr;
                     break;
                 }
@@ -1588,7 +1581,7 @@ TypeFacts get_not_equal_facts_from_typeof_switch(int start, int end, Slice<Str> 
     return facts;
 }
 
-Slice<Type*> get_switch_clause_types(Ast::Node* node) {
+Slice<Type*> get_switch_clause_types(Node* node) {
     auto links = switch_statement_links.get(node);
     if (!links->switch_types_computed) {
         auto clauses = node->as_switch_statement()->case_block->as_case_block()->clauses->nodes;
@@ -1600,41 +1593,41 @@ Slice<Type*> get_switch_clause_types(Ast::Node* node) {
     return links->switch_types;
 }
 
-Type* get_type_of_switch_clause(Ast::Node* clause) {
-    if (clause->kind == Ast::KindCaseClause)
+Type* get_type_of_switch_clause(Node* clause) {
+    if (clause->kind == KindCaseClause)
         return get_regular_type_of_literal_type(get_type_of_expression(clause->expression()));
     return never_type;
 }
 
-INLINE bool has_no_effects(Ast::FlowNode* call) { return __atomic_load_n(&call->own, __ATOMIC_RELAXED) & flow_bit; }
+INLINE bool has_no_effects(FlowNode* call) { return __atomic_load_n(&call->own, __ATOMIC_RELAXED) & flow_bit; }
 
-Signature* get_effects_signature_at(Ast::FlowNode* call) {
+Signature* get_effects_signature_at(FlowNode* call) {
     auto signature = get_effects_signature(call->node);
     if (!signature && !effects_lookups)
         __atomic_fetch_or(&call->own, flow_bit, __ATOMIC_RELAXED);
     return signature;
 }
 
-Signature* get_effects_signature(Ast::Node* node) {
+Signature* get_effects_signature(Node* node) {
     auto links = signature_links.get(node);
     auto signature = links->effects_signature;
     if (!signature) {
         ++effects_lookups;
         Type* func_type{};
-        if (Ast::is_binary_expression(node)) {
+        if (is_binary_expression(node)) {
             auto right_type = check_non_null_expression(node->as_binary_expression()->right);
             func_type = get_symbol_has_instance_method_of_object_type(right_type);
-        } else if (Ast::is_expression_statement(node->parent)) {
+        } else if (is_expression_statement(node->parent)) {
             func_type = get_type_of_dotted_name(node->expression(), nullptr);
-        } else if (node->expression()->kind != Ast::KindSuperKeyword) {
-            if (Ast::is_optional_chain(node))
+        } else if (node->expression()->kind != KindSuperKeyword) {
+            if (is_optional_chain(node))
                 func_type = check_non_null_type(
                     get_optional_expression_type(check_expression(node->expression()), node->expression()),
                     node->expression());
             else func_type = check_non_null_expression(node->expression());
         }
         Type* apparent_type = func_type ? get_apparent_type(func_type) : nullptr;
-        auto signatures = get_signatures_of_type(Core::or_else(apparent_type, unknown_type), SignatureKindCall);
+        auto signatures = get_signatures_of_type(or_else(apparent_type, unknown_type), SignatureKindCall);
         if (len(signatures) == 1 && len(signatures[0]->type_parameters()) == 0) signature = signatures[0];
         else if (Core::some(signatures, [this](Signature* a0) { return has_type_predicate_or_never_return_type(a0); }))
             signature = get_resolved_signature(node, nullptr, CheckModeNormal);
@@ -1665,23 +1658,23 @@ Str get_property_name_for_known_symbol_name(Str symbol_name) {
         if (unique_type && is_type_usable_as_property_name(unique_type))
             return get_property_name_from_type(unique_type);
     }
-    return Ast::internal_symbol_name_prefix + "@" + symbol_name;
+    return internal_symbol_name_prefix + "@" + symbol_name;
 }
 
-Type* get_type_of_dotted_name(Ast::Node* node, Ast::Diagnostic* diagnostic) {
-    if (!(node->flags & Ast::NodeFlagsInWithStatement)) {
+Type* get_type_of_dotted_name(Node* node, Diagnostic* diagnostic) {
+    if (!(node->flags & NodeFlagsInWithStatement)) {
         switch (node->kind) {
-            case Ast::KindIdentifier: {
+            case KindIdentifier: {
                 return get_explicit_type_of_symbol(
                     get_export_symbol_of_value_symbol_if_exported(get_resolved_symbol(node)), diagnostic);
             }
-            case Ast::KindThisKeyword: return get_explicit_this_type(node);
-            case Ast::KindSuperKeyword: return check_super_expression(node);
-            case Ast::KindPropertyAccessExpression: {
+            case KindThisKeyword: return get_explicit_this_type(node);
+            case KindSuperKeyword: return check_super_expression(node);
+            case KindPropertyAccessExpression: {
                 if (auto t = get_type_of_dotted_name(node->expression(), diagnostic)) {
                     auto name = node->name();
-                    Ast::Symbol* prop{};
-                    if (Ast::is_private_identifier(name)) {
+                    Symbol* prop{};
+                    if (is_private_identifier(name)) {
                         if (t->symbol_)
                             prop = get_property_of_type(
                                 t, Binder::get_symbol_name_for_private_identifier(t->symbol_, name->text()));
@@ -1692,28 +1685,27 @@ Type* get_type_of_dotted_name(Ast::Node* node, Ast::Diagnostic* diagnostic) {
                 }
                 break;
             }
-            case Ast::KindParenthesizedExpression: return get_type_of_dotted_name(node->expression(), diagnostic);
+            case KindParenthesizedExpression: return get_type_of_dotted_name(node->expression(), diagnostic);
         }
     }
     return nullptr;
 }
 
-Type* get_explicit_type_of_symbol(Ast::Symbol* symbol, Ast::Diagnostic* diagnostic) {
+Type* get_explicit_type_of_symbol(Symbol* symbol, Diagnostic* diagnostic) {
     symbol = resolve_symbol(symbol);
     if (!resolving_explicit_type_of_symbol.add_if_absent(symbol)) return nullptr;
     auto d1_a0 = symbol;
     Defer d1_([&] { resolving_explicit_type_of_symbol.delete_(d1_a0); });
-    if (symbol->flags()
-        & ((Ast::SymbolFlagsFunction | Ast::SymbolFlagsMethod) | Ast::SymbolFlagsClass | Ast::SymbolFlagsValueModule))
+    if (symbol->flags() & ((SymbolFlagsFunction | SymbolFlagsMethod) | SymbolFlagsClass | SymbolFlagsValueModule))
         return get_type_of_symbol(symbol);
-    if (symbol->flags() & (Ast::SymbolFlagsVariable | Ast::SymbolFlagsProperty)) {
-        if (symbol->check_flags() & Ast::CheckFlagsMapped) {
+    if (symbol->flags() & (SymbolFlagsVariable | SymbolFlagsProperty)) {
+        if (symbol->check_flags() & CheckFlagsMapped) {
             auto origin = mapped_symbol_links.get(this, symbol)->synthetic_origin;
             if (origin && get_explicit_type_of_symbol(origin, diagnostic)) return get_type_of_symbol(symbol);
         }
         if (auto declaration = symbol->value_declaration()) {
             if (is_declaration_with_explicit_type_annotation(declaration)) return get_type_of_symbol(symbol);
-            if (Ast::is_variable_declaration(declaration) && Ast::is_for_of_statement(declaration->parent->parent)) {
+            if (is_variable_declaration(declaration) && is_for_of_statement(declaration->parent->parent)) {
                 auto statement = declaration->parent->parent;
                 if (auto expression_type = get_type_of_dotted_name(statement->expression(), nullptr)) {
                     IterationUse use{};
@@ -1723,24 +1715,24 @@ Type* get_explicit_type_of_symbol(Ast::Symbol* symbol, Ast::Diagnostic* diagnost
                 }
             }
             if (diagnostic) {
-                diagnostic->add_related_info(new_diagnostic_for_node(
-                    declaration, Diagnostics::X_0_needs_an_explicit_type_annotation, Args(symbol_to_string(symbol))));
+                diagnostic->add_related_info(new_diagnostic_for_node(declaration, X_0_needs_an_explicit_type_annotation,
+                                                                     Args(symbol_to_string(symbol))));
             }
         }
     }
     return nullptr;
 }
 
-bool is_declaration_with_explicit_type_annotation(Ast::Node* node) {
-    return (Ast::is_variable_declaration(node) || Ast::is_property_declaration(node)
-            || Ast::is_property_signature_declaration(node) || Ast::is_parameter_declaration(node))
+bool is_declaration_with_explicit_type_annotation(Node* node) {
+    return (is_variable_declaration(node) || is_property_declaration(node) || is_property_signature_declaration(node)
+            || is_parameter_declaration(node))
         && node->type()
         || is_expando_property_function_with_return_type_annotation(node);
 }
 
-bool is_expando_property_function_with_return_type_annotation(Ast::Node* node) {
-    if (Ast::is_binary_expression(node)) {
-        if (auto expr = node->as_binary_expression()->right; Ast::is_function_like(expr) && expr->type()) return true;
+bool is_expando_property_function_with_return_type_annotation(Node* node) {
+    if (is_binary_expression(node)) {
+        if (auto expr = node->as_binary_expression()->right; is_function_like(expr) && expr->type()) return true;
     }
     return false;
 }
@@ -1748,16 +1740,16 @@ bool is_expando_property_function_with_return_type_annotation(Ast::Node* node) {
 bool has_type_predicate_or_never_return_type(Signature* sig) {
     return get_type_predicate_of_signature(sig)
         || sig->declaration_
-        && (Core::or_else(get_return_type_from_annotation(sig->declaration_), unknown_type)->flags_ & TypeFlagsNever);
+        && (or_else(get_return_type_from_annotation(sig->declaration_), unknown_type)->flags_ & TypeFlagsNever);
 }
 
-Type* get_explicit_this_type(Ast::Node* node) {
+Type* get_explicit_this_type(Node* node) {
     auto container = Ast::get_this_container(node, false, false);
-    if (Ast::is_function_like(container)) {
+    if (is_function_like(container)) {
         auto signature = get_signature_from_declaration(container);
         if (signature->this_parameter()) return get_explicit_type_of_symbol(signature->this_parameter(), nullptr);
     }
-    if (container->parent && Ast::is_class_like(container->parent)) {
+    if (container->parent && is_class_like(container->parent)) {
         auto symbol = get_symbol_of_declaration(container->parent);
         if (Ast::is_static(container)) return get_type_of_symbol(symbol);
         else return get_declared_type_of_symbol(symbol)->as_interface_type()->this_type;
@@ -1765,35 +1757,35 @@ Type* get_explicit_this_type(Ast::Node* node) {
     return nullptr;
 }
 
-Type* get_initial_type(Ast::Node* node) {
+Type* get_initial_type(Node* node) {
     switch (node->kind) {
-        case Ast::KindVariableDeclaration: return get_initial_type_of_variable_declaration(node);
-        case Ast::KindBindingElement: return get_initial_type_of_binding_element(node);
+        case KindVariableDeclaration: return get_initial_type_of_variable_declaration(node);
+        case KindBindingElement: return get_initial_type_of_binding_element(node);
     }
     panic(Str("Unhandled case in getInitialType"));
 }
 
-Type* get_initial_type_of_variable_declaration(Ast::Node* node) {
+Type* get_initial_type_of_variable_declaration(Node* node) {
     if (node->initializer()) return get_type_of_initializer(node->initializer());
-    if (Ast::is_for_in_statement(node->parent->parent)) return string_type;
-    if (Ast::is_for_of_statement(node->parent->parent)) {
+    if (is_for_in_statement(node->parent->parent)) return string_type;
+    if (is_for_of_statement(node->parent->parent)) {
         if (auto t = check_right_hand_side_of_for_of(node->parent->parent)) return t;
     }
     return error_type;
 }
 
-Type* get_type_of_initializer(Ast::Node* node) {
+Type* get_type_of_initializer(Node* node) {
     if (type_node_links.has(node)) {
         if (auto t = type_node_links.get(node)->resolved_type) return t;
     }
     return get_type_of_expression(node);
 }
 
-Type* get_initial_type_of_binding_element(Ast::Node* node) {
+Type* get_initial_type_of_binding_element(Node* node) {
     auto pattern = node->parent;
     auto parent_type = get_initial_type(pattern->parent);
     Type* t{};
-    if (Ast::is_object_binding_pattern(pattern))
+    if (is_object_binding_pattern(pattern))
         t = get_type_of_destructured_property(parent_type, get_binding_element_property_name(node));
     else if (!has_dot_dot_dot_token(node))
         t = get_type_of_destructured_array_element(parent_type, Slices::index(pattern->elements(), node));
@@ -1801,34 +1793,34 @@ Type* get_initial_type_of_binding_element(Ast::Node* node) {
     return get_type_with_default(t, node->initializer());
 }
 
-Type* get_assigned_type(Ast::Node* node) {
+Type* get_assigned_type(Node* node) {
     auto parent = node->parent;
     switch (parent->kind) {
-        case Ast::KindForInStatement: return string_type;
-        case Ast::KindForOfStatement: {
+        case KindForInStatement: return string_type;
+        case KindForOfStatement: {
             if (auto t = check_right_hand_side_of_for_of(parent)) return t;
             break;
         }
-        case Ast::KindBinaryExpression: return get_assigned_type_of_binary_expression(parent);
-        case Ast::KindDeleteExpression: return undefined_type;
-        case Ast::KindArrayLiteralExpression: return get_assigned_type_of_array_literal_element(parent, node);
-        case Ast::KindSpreadElement: return get_assigned_type_of_spread_expression(parent);
-        case Ast::KindPropertyAssignment: return get_assigned_type_of_property_assignment(parent);
-        case Ast::KindShorthandPropertyAssignment: return get_assigned_type_of_shorthand_property_assignment(parent);
+        case KindBinaryExpression: return get_assigned_type_of_binary_expression(parent);
+        case KindDeleteExpression: return undefined_type;
+        case KindArrayLiteralExpression: return get_assigned_type_of_array_literal_element(parent, node);
+        case KindSpreadElement: return get_assigned_type_of_spread_expression(parent);
+        case KindPropertyAssignment: return get_assigned_type_of_property_assignment(parent);
+        case KindShorthandPropertyAssignment: return get_assigned_type_of_shorthand_property_assignment(parent);
     }
     return error_type;
 }
 
-Type* get_assigned_type_of_binary_expression(Ast::Node* node) {
+Type* get_assigned_type_of_binary_expression(Node* node) {
     auto is_destructuring_default_assignment =
-        Ast::is_array_literal_expression(node->parent) && is_destructuring_assignment_target(node->parent)
-        || Ast::is_property_assignment(node->parent) && is_destructuring_assignment_target(node->parent->parent);
+        is_array_literal_expression(node->parent) && is_destructuring_assignment_target(node->parent)
+        || is_property_assignment(node->parent) && is_destructuring_assignment_target(node->parent->parent);
     if (is_destructuring_default_assignment)
         return get_type_with_default(get_assigned_type(node), node->as_binary_expression()->right);
     return get_type_of_expression(node->as_binary_expression()->right);
 }
 
-Type* get_assigned_type_of_array_literal_element(Ast::Node* node, Ast::Node* element) {
+Type* get_assigned_type_of_array_literal_element(Node* node, Node* element) {
     return get_type_of_destructured_array_element(get_assigned_type(node), Slices::index(node->elements(), element));
 }
 
@@ -1844,12 +1836,11 @@ Type* get_type_of_destructured_array_element(Type* t, int index) {
 
 Type* include_undefined_in_index_signature(Type* t) {
     if (!t) return nullptr;
-    if (compiler_options->no_unchecked_indexed_access == Core::TSTrue)
-        return get_union_type(few<Type*>(t, missing_type));
+    if (compiler_options->no_unchecked_indexed_access == TSTrue) return get_union_type(few<Type*>(t, missing_type));
     return t;
 }
 
-Type* get_assigned_type_of_spread_expression(Ast::Node* node) {
+Type* get_assigned_type_of_spread_expression(Node* node) {
     return get_type_of_destructured_spread_expression(get_assigned_type(node->parent));
 }
 
@@ -1859,11 +1850,11 @@ Type* get_type_of_destructured_spread_expression(Type* t) {
     return create_array_type(element_type);
 }
 
-Type* get_assigned_type_of_property_assignment(Ast::Node* node) {
+Type* get_assigned_type_of_property_assignment(Node* node) {
     return get_type_of_destructured_property(get_assigned_type(node->parent), node->name());
 }
 
-Type* get_type_of_destructured_property(Type* t, Ast::Node* name) {
+Type* get_type_of_destructured_property(Type* t, Node* name) {
     auto name_type = get_literal_type_from_property_name(name);
     if (!is_type_usable_as_property_name(name_type)) return error_type;
     auto text = get_property_name_from_type(name_type);
@@ -1873,17 +1864,17 @@ Type* get_type_of_destructured_property(Type* t, Ast::Node* name) {
     return error_type;
 }
 
-Type* get_assigned_type_of_shorthand_property_assignment(Ast::Node* node) {
+Type* get_assigned_type_of_shorthand_property_assignment(Node* node) {
     return get_type_with_default(get_assigned_type_of_property_assignment(node),
                                  node->as_shorthand_property_assignment()->object_assignment_initializer);
 }
 
-bool is_destructuring_assignment_target(Ast::Node* parent) {
-    return Ast::is_binary_expression(parent->parent) && parent->parent->as_binary_expression()->left == parent
-        || Ast::is_for_of_statement(parent->parent) && parent->parent->initializer() == parent;
+bool is_destructuring_assignment_target(Node* parent) {
+    return is_binary_expression(parent->parent) && parent->parent->as_binary_expression()->left == parent
+        || is_for_of_statement(parent->parent) && parent->parent->initializer() == parent;
 }
 
-Type* get_type_with_default(Type* t, Ast::Node* default_expression) {
+Type* get_type_with_default(Type* t, Node* default_expression) {
     if (default_expression)
         return get_union_type(few<Type*>(get_non_undefined_type(t), get_type_of_expression(default_expression)));
     return t;
@@ -1920,54 +1911,50 @@ bool type_maybe_assignable_to(Type* source, Type* target) {
     return false;
 }
 
-Ast::Node* get_type_predicate_argument(TypePredicate* predicate, Ast::Node* call_expression) {
+Node* get_type_predicate_argument(TypePredicate* predicate, Node* call_expression) {
     if (predicate->kind == TypePredicateKindIdentifier || predicate->kind == TypePredicateKindAssertsIdentifier) {
         auto arguments = call_expression->arguments();
         if (predicate->parameter_index >= 0 && int(predicate->parameter_index) < len(arguments))
             return arguments[predicate->parameter_index];
     } else {
-        auto invoked_expression = Ast::skip_parentheses(call_expression->expression());
-        if (Ast::is_access_expression(invoked_expression))
-            return Ast::skip_parentheses(invoked_expression->expression());
+        auto invoked_expression = skip_parentheses(call_expression->expression());
+        if (is_access_expression(invoked_expression)) return skip_parentheses(invoked_expression->expression());
     }
     return nullptr;
 }
 
-Type* get_flow_type_in_constructor(Ast::Symbol* symbol, Ast::Node* constructor) {
-    Ast::Node* access_name{};
-    if (Strings::has_prefix(symbol->name(), Ast::internal_symbol_name_prefix + "#"))
-        access_name =
-            factory.make<Ast::PrivateIdentifier>(symbol->name().from(Strings::index(symbol->name(), "@") + 1));
+Type* get_flow_type_in_constructor(Symbol* symbol, Node* constructor) {
+    Node* access_name{};
+    if (Strings::has_prefix(symbol->name(), internal_symbol_name_prefix + "#"))
+        access_name = factory.make<PrivateIdentifier>(symbol->name().from(Strings::index(symbol->name(), "@") + 1));
     else access_name = factory.new_identifier(symbol->name());
-    auto reference =
-        factory.make<Ast::PropertyAccessExpression>(factory.new_token(Ast::KindThisKeyword), nullptr, access_name);
+    auto reference = factory.make<PropertyAccessExpression>(factory.new_token(KindThisKeyword), nullptr, access_name);
     reference->expression()->parent = reference;
     reference->parent = constructor;
     reference->flow_node_data()->flow_node = constructor->as_constructor_declaration()->return_flow_node;
     auto flow_type = get_flow_type_of_property(reference, symbol);
     if (no_implicit_any && (flow_type == auto_type || flow_type == auto_array_type)) {
-        error(symbol->value_declaration(), Diagnostics::Member_0_implicitly_has_an_1_type,
+        error(symbol->value_declaration(), Member_0_implicitly_has_an_1_type,
               Args{symbol_to_string(symbol), type_to_string(flow_type)});
     }
     if (every_type(flow_type, [this](Type* a0) { return is_nullable_type(a0); })) return nullptr;
     return convert_auto_to_any(flow_type);
 }
 
-Type* get_flow_type_in_static_blocks(Ast::Symbol* symbol, Slice<Ast::Node*> static_blocks) {
-    Ast::Node* access_name{};
-    if (Strings::has_prefix(symbol->name(), Ast::internal_symbol_name_prefix + "#"))
-        access_name =
-            factory.make<Ast::PrivateIdentifier>(symbol->name().from(Strings::index(symbol->name(), "@") + 1));
+Type* get_flow_type_in_static_blocks(Symbol* symbol, Slice<Node*> static_blocks) {
+    Node* access_name{};
+    if (Strings::has_prefix(symbol->name(), internal_symbol_name_prefix + "#"))
+        access_name = factory.make<PrivateIdentifier>(symbol->name().from(Strings::index(symbol->name(), "@") + 1));
     else access_name = factory.new_identifier(symbol->name());
     for (auto static_block : static_blocks) {
         auto reference =
-            factory.make<Ast::PropertyAccessExpression>(factory.new_token(Ast::KindThisKeyword), nullptr, access_name);
+            factory.make<PropertyAccessExpression>(factory.new_token(KindThisKeyword), nullptr, access_name);
         reference->expression()->parent = reference;
         reference->parent = static_block;
         reference->flow_node_data()->flow_node = static_block->as_class_static_block_declaration()->return_flow_node;
         auto flow_type = get_flow_type_of_property(reference, symbol);
         if (no_implicit_any && (flow_type == auto_type || flow_type == auto_array_type)) {
-            error(symbol->value_declaration(), Diagnostics::Member_0_implicitly_has_an_1_type,
+            error(symbol->value_declaration(), Member_0_implicitly_has_an_1_type,
                   Args{symbol_to_string(symbol), type_to_string(flow_type)});
         }
         if (every_type(flow_type, [this](Type* a0) { return is_nullable_type(a0); })) continue;
@@ -1976,7 +1963,7 @@ Type* get_flow_type_in_static_blocks(Ast::Symbol* symbol, Slice<Ast::Node*> stat
     return nullptr;
 }
 
-bool is_reachable_flow_node(Ast::FlowNode* flow) {
+bool is_reachable_flow_node(FlowNode* flow) {
     auto f = get_flow_state();
     auto result = is_reachable_flow_node_worker(f, flow, false);
     put_flow_state(f);
@@ -1985,11 +1972,11 @@ bool is_reachable_flow_node(Ast::FlowNode* flow) {
     return result;
 }
 
-bool is_reachable_flow_node_worker(FlowState* f, Ast::FlowNode* flow, bool no_cache_check) {
+bool is_reachable_flow_node_worker(FlowState* f, FlowNode* flow, bool no_cache_check) {
     while (true) {
         if (flow == last_flow_node) return last_flow_node_reachable;
         auto flags = flow->flags;
-        if (flags & Ast::FlowFlagsShared) {
+        if (flags & FlowFlagsShared) {
             if (!no_cache_check && len(f->reduce_labels) == 0) {
                 if (auto [reachable, ok] = flow_node_reachable.find(flow); ok) return reachable;
                 auto reachable = is_reachable_flow_node_worker(f, flow, true);
@@ -1998,11 +1985,11 @@ bool is_reachable_flow_node_worker(FlowState* f, Ast::FlowNode* flow, bool no_ca
             }
             no_cache_check = false;
         }
-        if (flags & Ast::FlowFlagsAssignment) {
+        if (flags & FlowFlagsAssignment) {
             flow = flow->skip;
-        } else if (flags & (Ast::FlowFlagsCondition | Ast::FlowFlagsArrayMutation)) {
+        } else if (flags & (FlowFlagsCondition | FlowFlagsArrayMutation)) {
             flow = flow->antecedent;
-        } else if (flags & Ast::FlowFlagsCall) {
+        } else if (flags & FlowFlagsCall) {
             if (auto signature = has_no_effects(flow) ? nullptr : get_effects_signature_at(flow); signature) {
                 if (auto predicate = get_type_predicate_of_signature(signature);
                     predicate && predicate->kind == TypePredicateKindAssertsIdentifier && !predicate->t) {
@@ -2015,54 +2002,55 @@ bool is_reachable_flow_node_worker(FlowState* f, Ast::FlowNode* flow, bool no_ca
                 if (get_return_type_of_signature(signature)->flags_ & TypeFlagsNever) return false;
             }
             flow = flow->antecedent;
-        } else if (flags & Ast::FlowFlagsBranchLabel) {
+        } else if (flags & FlowFlagsBranchLabel) {
             for (auto list = get_branch_label_antecedents(flow, f->reduce_labels); list; list = list->next)
                 if (is_reachable_flow_node_worker(f, list->flow, false)) return true;
             return false;
-        } else if (flags & Ast::FlowFlagsLoopLabel) {
+        } else if (flags & FlowFlagsLoopLabel) {
             if (!flow->antecedents) return false;
             flow = flow->antecedents->flow;
-        } else if (flags & Ast::FlowFlagsSwitchClause) {
+        } else if (flags & FlowFlagsSwitchClause) {
             auto data = flow->node->as_flow_switch_clause_data();
             if (data->clause_start == data->clause_end && is_exhaustive_switch_statement(data->switch_statement))
                 return false;
             flow = flow->antecedent;
-        } else if (flags & Ast::FlowFlagsReduceLabel) {
+        } else if (flags & FlowFlagsReduceLabel) {
             last_flow_node = nullptr;
+            ++doubts;
             f->reduce_labels.push(flow->node->as_flow_reduce_label_data());
             auto result = is_reachable_flow_node_worker(f, flow->antecedent, false);
             f->reduce_labels.pop();
             return result;
         } else {
-            return (flags & Ast::FlowFlagsUnreachable) == Ast::FlowFlags(0);
+            return (flags & FlowFlagsUnreachable) == FlowFlags(0);
         }
     }
 }
 
-bool is_false_expression(Ast::Node* expr) {
-    auto node = Ast::skip_parentheses(expr);
-    if (node->kind == Ast::KindFalseKeyword) return true;
-    if (Ast::is_binary_expression(node)) {
+bool is_false_expression(Node* expr) {
+    auto node = skip_parentheses(expr);
+    if (node->kind == KindFalseKeyword) return true;
+    if (is_binary_expression(node)) {
         auto binary = node->as_binary_expression();
-        return binary->operator_token->kind == Ast::KindAmpersandAmpersandToken
+        return binary->operator_token->kind == KindAmpersandAmpersandToken
             && (is_false_expression(binary->left) || is_false_expression(binary->right))
-            || binary->operator_token->kind == Ast::KindBarBarToken && is_false_expression(binary->left)
+            || binary->operator_token->kind == KindBarBarToken && is_false_expression(binary->left)
             && is_false_expression(binary->right);
     }
     return false;
 }
 
-bool is_post_super_flow_node(Ast::FlowNode* flow, bool no_cache_check) {
+bool is_post_super_flow_node(FlowNode* flow, bool no_cache_check) {
     auto f = get_flow_state();
     auto result = is_post_super_flow_node_worker(f, flow, no_cache_check);
     put_flow_state(f);
     return result;
 }
 
-bool is_post_super_flow_node_worker(FlowState* f, Ast::FlowNode* flow, bool no_cache_check) {
+bool is_post_super_flow_node_worker(FlowState* f, FlowNode* flow, bool no_cache_check) {
     while (true) {
         auto flags = flow->flags;
-        if (flags & Ast::FlowFlagsShared) {
+        if (flags & FlowFlagsShared) {
             if (!no_cache_check) {
                 if (auto [post_super, ok] = flow_node_post_super.find(flow); ok) return post_super;
                 auto post_super = is_post_super_flow_node_worker(f, flow, true);
@@ -2071,48 +2059,47 @@ bool is_post_super_flow_node_worker(FlowState* f, Ast::FlowNode* flow, bool no_c
             }
             no_cache_check = false;
         }
-        if (flags
-            & ((Ast::FlowFlagsAssignment | Ast::FlowFlagsCondition) | Ast::FlowFlagsArrayMutation
-               | Ast::FlowFlagsSwitchClause)) {
+        if (flags & ((FlowFlagsAssignment | FlowFlagsCondition) | FlowFlagsArrayMutation | FlowFlagsSwitchClause)) {
             flow = flow->antecedent;
-        } else if (flags & Ast::FlowFlagsCall) {
-            if (flow->node->expression()->kind == Ast::KindSuperKeyword) return true;
+        } else if (flags & FlowFlagsCall) {
+            if (flow->node->expression()->kind == KindSuperKeyword) return true;
             flow = flow->antecedent;
-        } else if (flags & Ast::FlowFlagsBranchLabel) {
+        } else if (flags & FlowFlagsBranchLabel) {
             for (auto list = get_branch_label_antecedents(flow, f->reduce_labels); list; list = list->next)
                 if (!is_post_super_flow_node_worker(f, list->flow, false)) return false;
             return true;
-        } else if (flags & Ast::FlowFlagsLoopLabel) {
+        } else if (flags & FlowFlagsLoopLabel) {
             flow = flow->antecedents->flow;
-        } else if (flags & Ast::FlowFlagsReduceLabel) {
+        } else if (flags & FlowFlagsReduceLabel) {
+            ++doubts;
             f->reduce_labels.push(flow->node->as_flow_reduce_label_data());
             auto result = is_post_super_flow_node_worker(f, flow->antecedent, false);
             f->reduce_labels.pop();
             return result;
         } else {
-            return (flags & Ast::FlowFlagsUnreachable) != Ast::FlowFlags(0);
+            return (flags & FlowFlagsUnreachable) != FlowFlags(0);
         }
     }
 }
 
-bool is_symbol_assigned_definitely(Ast::Symbol* symbol) {
+bool is_symbol_assigned_definitely(Symbol* symbol) {
     ensure_assignments_marked(symbol);
     return marked_assignment_symbol_links.get(symbol)->has_definite_assignment;
 }
 
-bool is_symbol_assigned(Ast::Symbol* symbol) {
+bool is_symbol_assigned(Symbol* symbol) {
     ensure_assignments_marked(symbol);
     return marked_assignment_symbol_links.get(symbol)->last_assignment_pos != 0;
 }
 
-bool is_past_last_assignment(Ast::Symbol* symbol, Ast::Node* location) {
+bool is_past_last_assignment(Symbol* symbol, Node* location) {
     ensure_assignments_marked(symbol);
     auto last_assignment_pos = marked_assignment_symbol_links.get(symbol)->last_assignment_pos;
     return last_assignment_pos == 0 || location && int(last_assignment_pos) < location->pos();
 }
 
-void ensure_assignments_marked(Ast::Symbol* symbol) {
-    auto parent = Ast::find_ancestor(symbol->value_declaration(), Ast::is_function_or_source_file);
+void ensure_assignments_marked(Symbol* symbol) {
+    auto parent = find_ancestor(symbol->value_declaration(), is_function_or_source_file);
     if (!parent) return;
     if (auto links = node_links.get(parent); !(links->flags & NodeCheckFlagsAssignmentsMarked)) {
         links->flags |= NodeCheckFlagsAssignmentsMarked;
@@ -2120,25 +2107,25 @@ void ensure_assignments_marked(Ast::Symbol* symbol) {
     }
 }
 
-bool has_parent_with_assignments_marked(Ast::Node* node) {
-    return Ast::find_ancestor(node->parent,
-                              [&](Ast::Node* node) {
-                                  return Ast::is_function_or_source_file(node)
-                                      && (node_links.get(node)->flags & NodeCheckFlagsAssignmentsMarked);
-                              })
+bool has_parent_with_assignments_marked(Node* node) {
+    return find_ancestor(node->parent,
+                         [&](Node* node) {
+                             return is_function_or_source_file(node)
+                                 && (node_links.get(node)->flags & NodeCheckFlagsAssignmentsMarked);
+                         })
         != nullptr;
 }
 
-bool mark_node_assignments_worker(Ast::Node* node) {
+bool mark_node_assignments_worker(Node* node) {
     switch (node->kind) {
-        case Ast::KindIdentifier: {
+        case KindIdentifier: {
             if (auto assignment_kind = get_assignment_target_kind(node); assignment_kind != AssignmentKindNone) {
                 if (auto symbol = get_resolved_symbol(node); is_parameter_or_mutable_local_variable(symbol)) {
                     auto links = marked_assignment_symbol_links.get(symbol);
                     if (auto pos = links->last_assignment_pos; pos == 0 || pos != Math::max_int32) {
-                        auto referencing_function = Ast::find_ancestor(node, Ast::is_function_or_source_file);
+                        auto referencing_function = find_ancestor(node, is_function_or_source_file);
                         auto declaring_function =
-                            Ast::find_ancestor(symbol->value_declaration(), Ast::is_function_or_source_file);
+                            find_ancestor(symbol->value_declaration(), is_function_or_source_file);
                         if (referencing_function == declaring_function)
                             links->last_assignment_pos =
                                 i32(extend_assignment_position(node, symbol->value_declaration()));
@@ -2149,12 +2136,12 @@ bool mark_node_assignments_worker(Ast::Node* node) {
             }
             return false;
         }
-        case Ast::KindExportSpecifier: {
+        case KindExportSpecifier: {
             auto export_declaration = node->as_export_specifier()->parent->parent->as_export_declaration();
             auto name = node->property_name_or_name();
             if (!node->is_type_only() && !export_declaration->is_type_only && !export_declaration->module_specifier
-                && !Ast::is_string_literal(name)) {
-                auto symbol = resolve_entity_name(name, Ast::SymbolFlagsValue, true, true, nullptr);
+                && !is_string_literal(name)) {
+                auto symbol = resolve_entity_name(name, SymbolFlagsValue, true, true, nullptr);
                 if (symbol && is_parameter_or_mutable_local_variable(symbol)) {
                     auto links = marked_assignment_symbol_links.get(symbol);
                     links->last_assignment_pos = Math::max_int32;
@@ -2166,46 +2153,35 @@ bool mark_node_assignments_worker(Ast::Node* node) {
     return !cannot_assign(node) && node->for_each_child(mark_node_assignments);
 }
 
-void mark_assignments_in(Ast::Node* root) {
-    auto file = Ast::get_source_file_of_node(root);
-    if (Ast::is_in_js_file(root) || file->is_declaration_file)
+void mark_assignments_in(Node* root) {
+    auto file = get_source_file_of_node(root);
+    if (is_in_js_file(root) || file->is_declaration_file)
         return void(mark_node_assignments(root));
     auto all = file->assignments;
     int done = 0;
-    for (int i =
-             Slices::binary_search_func(all, root->pos(), [](Ast::Node* n, int pos) -> int { return n->pos() - pos; })
-                 .a;
+    for (int i = Slices::binary_search_func(all, root->pos(), [](Node* n, int pos) -> int { return n->pos() - pos; }).a;
          i < len(all) && all[i]->pos() < root->end(); i++) {
         auto node = all[i].get();
-        if (node->pos() < done
-            || Ast::find_ancestor(node, [&](Ast::Node* n) { return n == root || cannot_assign(n); }) != root)
+        if (node->pos() < done || find_ancestor(node, [&](Node* n) { return n == root || cannot_assign(n); }) != root)
             continue;
-        auto target = Ast::is_binary_expression(node) ? node->as_binary_expression()->left.get()
-            : Ast::is_for_in_or_of_statement(node)    ? node->initializer()
-            : Ast::is_prefix_unary_expression(node)   ? node->as_prefix_unary_expression()->operand.get()
-            : Ast::is_export_specifier(node)          ? node
-                                                      : node->as_postfix_unary_expression()->operand.get();
+        auto target = is_binary_expression(node) ? node->as_binary_expression()->left.get()
+            : is_for_in_or_of_statement(node)    ? node->initializer()
+            : is_prefix_unary_expression(node)   ? node->as_prefix_unary_expression()->operand.get()
+            : is_export_specifier(node)          ? node
+                                                 : node->as_postfix_unary_expression()->operand.get();
         mark_node_assignments_worker(target);
         done = target->end();
     }
 }
 
-int extend_assignment_position(Ast::Node* node, Ast::Node* declaration) {
+int extend_assignment_position(Node* node, Node* declaration) {
     auto pos = node->pos();
     while (node && node->pos() > declaration->pos()) {
         switch (node->kind) {
-            case Ast::KindVariableStatement:
-            case Ast::KindExpressionStatement:
-            case Ast::KindIfStatement:
-            case Ast::KindDoStatement:
-            case Ast::KindWhileStatement:
-            case Ast::KindForStatement:
-            case Ast::KindForInStatement:
-            case Ast::KindForOfStatement:
-            case Ast::KindWithStatement:
-            case Ast::KindSwitchStatement:
-            case Ast::KindTryStatement:
-            case Ast::KindClassDeclaration: pos = node->end(); break;
+            case KindVariableStatement: case KindExpressionStatement: case KindIfStatement: case KindDoStatement:
+            case KindWhileStatement: case KindForStatement: case KindForInStatement: case KindForOfStatement:
+            case KindWithStatement: case KindSwitchStatement: case KindTryStatement:
+            case KindClassDeclaration: pos = node->end(); break;
         }
         node = node->parent;
     }

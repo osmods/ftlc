@@ -4,11 +4,11 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace TsOptions {
-Core::Tristate parse_tristate(Any value) {
-    if (value == nullptr) return Core::TSUnknown;
-    if (auto [v, ok] = as_ok<Core::Tristate>(value); ok) return v;
-    if (value == Any(true)) return Core::TSTrue;
-    else return Core::TSFalse;
+Tristate parse_tristate(Any value) {
+    if (value == nullptr) return TSUnknown;
+    if (auto [v, ok] = as_ok<Tristate>(value); ok) return v;
+    if (value == Any(true)) return TSTrue;
+    else return TSFalse;
 }
 
 Slice<Str> parse_string_array(Any value) {
@@ -38,30 +38,29 @@ Str parse_string(Any value) {
     return "";
 }
 
-TsPath::RootedFilePath parse_file_name(Any value) {
+RootedFilePath parse_file_name(Any value) {
     auto path = parse_string(value);
     if (path == "") return "";
-    return TsPath::rooted_file_path_from_normalized(path);
+    return rooted_file_path_from_normalized(path);
 }
 
-TsPath::RootedDirectoryPath parse_directory_name(Any value) {
+RootedDirectoryPath parse_directory_name(Any value) {
     auto path = parse_string(value);
     if (path == "") return "";
-    return TsPath::rooted_directory_path_from_normalized(path);
+    return rooted_directory_path_from_normalized(path);
 }
 
-TsPath::RootedPath parse_file_or_directory_name(Any value) {
+RootedPath parse_file_or_directory_name(Any value) {
     auto path = parse_string(value);
     if (path == "") return "";
-    return TsPath::rooted_path_from_normalized(path);
+    return rooted_path_from_normalized(path);
 }
 
-Slice<TsPath::RootedDirectoryPath> parse_directory_names(Any value) {
-    return Core::map<Str, TsPath::RootedDirectoryPath>(parse_string_array(value),
-                                                       [&](Str path) -> TsPath::RootedDirectoryPath {
-                                                           if (path == "") return "";
-                                                           return TsPath::rooted_directory_path_from_normalized(path);
-                                                       });
+Slice<RootedDirectoryPath> parse_directory_names(Any value) {
+    return Core::map<Str, RootedDirectoryPath>(parse_string_array(value), [&](Str path) -> RootedDirectoryPath {
+        if (path == "") return "";
+        return rooted_directory_path_from_normalized(path);
+    });
 }
 
 int* parse_number(Any value) {
@@ -95,7 +94,7 @@ ParsedCompilerOptions* merge_parsed_compiler_options(ParsedCompilerOptions* targ
                                                      ParsedCompilerOptions* source_options, Any raw_source) {
     if (!source_options) return target_options;
     if (!target_options)
-        target_options = create(ParsedCompilerOptions{.compiler_options = create<Core::CompilerOptions>(),
+        target_options = create(ParsedCompilerOptions{.compiler_options = create<CompilerOptions>(),
                                                       .unresolved_paths = make_map<Str, Any>()});
     Collections::Set<Str> explicit_null_fields{};
     if (auto raw = as<JsonMap*>(raw_source))
@@ -110,10 +109,10 @@ ParsedCompilerOptions* merge_parsed_compiler_options(ParsedCompilerOptions* targ
     return target_options;
 }
 
-Any convert_option_to_absolute_path(Str name, Any value, TsPath::RootedDirectoryPath cwd) {
+Any convert_option_to_absolute_path(Str name, Any value, RootedDirectoryPath cwd) {
     auto absolute = [&](Any path) -> Any {
         auto [text, ok] = as_ok<Str>(path);
-        return ok ? Any(TsPath::get_normalized_absolute_path(text, cwd)) : path;
+        return ok ? Any(get_normalized_absolute_path(text, cwd)) : path;
     };
     auto option = command_line_compiler_options_map.get(name);
     if (!option) return value;

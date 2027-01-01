@@ -8,9 +8,6 @@
 #include "front/intarith.h"
 #include "front/lexer_raw.cpp"
 #include "front/ast.h"
-#ifdef FTLC_EXT_FNPTR
-#include "ftlx/ftlx.h"
-#endif
 
 namespace Ftl {
 inline int binary_precedence(Tok k, ExprKind& op) {
@@ -2458,11 +2455,8 @@ struct Preprocessor {
     static u8 ldbl_kind() {
         return x87_long_double ? 1 : 2;
     }
-#ifdef FTLC_EXT_LIBSTDCXX
-#include "ftlx/stdcxx/gnu_std_macros.inc"
-#endif
     void predefine_flags() {
-        STD_NOTE(if (Ftlx::gnu_std && lex_options.cxx) ftlx_gnu_macros())
+        FTLC_HOOK(if (Plugin::other_std && lex_options.cxx) Plugin::hooks->predefined(*this);)
         if (x87_long_double) int_macro("__FTL_X87_LONG_DOUBLE", 1);
         if (!lex_options.cxx && gnu89_inline) {
             macros.erase(interner().intern("__GNUC_STDC_INLINE__"));
@@ -3314,6 +3308,8 @@ struct Preprocessor {
         else if (found && S_ISCHR(st.st_mode) && limit < 0)
             fatal(loc, "cannot #embed the device '{}' without limit(N)", path);
         if (FILE* f = found ? std::fopen(path.c_str(), "rb") : nullptr) {
+            struct stat opened;
+            String stamp = Track::on() && fstat(fileno(f), &opened) == 0 ? Track::read_stamp(opened) : String();
             char buf[65536];
             usize want = limit >= 0 && (!S_ISREG(st.st_mode) || !Track::on()) ? usize(limit) : ~usize{0};
             if (S_ISREG(st.st_mode) && st.st_size > 0)
@@ -3323,7 +3319,7 @@ struct Preprocessor {
                  && (n = std::fread(buf, 1, min(sizeof buf, want - bytes.size()), f)) > 0;)
                 bytes.append(buf, n);
             std::fclose(f);
-            Track::read(path, bytes);
+            Track::read(path, bytes, stamp);
         } else {
             fatal(loc, "'{}' file not found", path);
         }

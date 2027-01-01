@@ -4,12 +4,12 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace Checker {
-Ast::FlowNode* get_flow_node_of_node(Ast::Node* node) {
+FlowNode* get_flow_node_of_node(Node* node) {
     if (auto flow_node_data = node->flow_node_data()) return flow_node_data->flow_node;
     return nullptr;
 }
 
-Ast::FlowList* get_branch_label_antecedents(Ast::FlowNode* flow, Slice<Ast::FlowReduceLabelData*> reduce_labels) {
+FlowList* get_branch_label_antecedents(FlowNode* flow, Slice<FlowReduceLabelData*> reduce_labels) {
     auto i = len(reduce_labels);
     while (i != 0) {
         --i;
@@ -18,9 +18,9 @@ Ast::FlowList* get_branch_label_antecedents(Ast::FlowNode* flow, Slice<Ast::Flow
     return flow->antecedents;
 }
 
-Ast::Node* get_candidate_variable_declaration_initializer(Ast::Node* node) {
-    if (Ast::is_variable_declaration(node) && !node->type()) {
-        if (auto initializer = node->initializer(); initializer) return Ast::skip_parentheses(initializer);
+Node* get_candidate_variable_declaration_initializer(Node* node) {
+    if (is_variable_declaration(node) && !node->type()) {
+        if (auto initializer = node->initializer(); initializer) return skip_parentheses(initializer);
     }
     return nullptr;
 }
@@ -48,9 +48,9 @@ bool is_coercible_under_double_equals(Type* source, Type* target) {
         && (target->flags_ & ((TypeFlagsNumber | TypeFlagsString) | TypeFlagsBoolean));
 }
 
-static bool cannot_assign(Ast::Node* node) {
-    return Ast::is_interface_declaration(node) || Ast::is_type_or_js_type_alias_declaration(node)
-        || Ast::is_enum_declaration(node) || Ast::is_type_node(node);
+static bool cannot_assign(Node* node) {
+    return is_interface_declaration(node) || is_type_or_js_type_alias_declaration(node) || is_enum_declaration(node)
+        || is_type_node(node);
 }
 
 }

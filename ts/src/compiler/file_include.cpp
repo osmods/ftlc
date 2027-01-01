@@ -4,7 +4,7 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace Compiler {
-FileIncludeReason* new_referenced_file_include_reason(FileIncludeKind kind, TsPath::PathKey file, int index,
+FileIncludeReason* new_referenced_file_include_reason(FileIncludeKind kind, PathKey file, int index,
                                                       SyntheticImportKind synthetic) {
     return create(FileIncludeReason{
         .kind = kind,
@@ -13,15 +13,15 @@ FileIncludeReason* new_referenced_file_include_reason(FileIncludeKind kind, TsPa
 
 Str ReferenceFileLocation::text() {
     if (node)
-        if (!Ast::node_is_synthesized(node))
+        if (!node_is_synthesized(node))
             return file->text().sub(Scanner::skip_trivia(file->text(), node->loc.pos()), node->end());
         else return Fmt::sprintf("\"%s\"", Args(node->text()));
     else return file->text().sub(ref->pos(), ref->end());
 }
 
-Ast::Diagnostic* ReferenceFileLocation::diagnostic_at(Diagnostics::Message* message, Slice<Any> args) {
+Diagnostic* ReferenceFileLocation::diagnostic_at(Message* message, Slice<Any> args) {
     if (node) return TsOptions::create_diagnostic_for_node_in_source_file(file, node, message, args);
-    else return Ast::new_diagnostic(file, static_cast<Core::TextRange&>((*ref)), message, args);
+    else return new_diagnostic(file, static_cast<TextRange&>((*ref)), message, args);
 }
 
 bool FileIncludeReason::is_referenced_file(FileIncludeReason* r) {
@@ -33,7 +33,7 @@ ReferenceFileLocation* FileIncludeReason::get_referenced_location(Program* progr
     auto file = program->get_source_file_by_path(ref->file);
     switch (kind) {
         case file_include_kind_import: {
-            Ast::Node* specifier{};
+            Node* specifier{};
             auto is_synthetic = ref->synthetic != SyntheticImportNone;
             if (ref->synthetic == SyntheticImportHelpers) {
                 specifier = program->result_of(ref->file).import_helpers_import_specifier;
@@ -44,7 +44,7 @@ ReferenceFileLocation* FileIncludeReason::get_referenced_location(Program* progr
             } else {
                 auto aug_index = len(file->imports());
                 for (auto imp : file->module_augmentations) {
-                    if (imp->kind == Ast::KindStringLiteral) {
+                    if (imp->kind == KindStringLiteral) {
                         if (aug_index == ref->index) {
                             specifier = imp;
                             break;
@@ -67,14 +67,14 @@ ReferenceFileLocation* FileIncludeReason::get_referenced_location(Program* progr
     }
 }
 
-Ast::Diagnostic* FileIncludeReason::to_diagnostic(Program* program, bool relative_file_name,
-                                                  TsPath::RootedDirectoryPath relative_to) {
+Diagnostic* FileIncludeReason::to_diagnostic(Program* program, bool relative_file_name,
+                                             RootedDirectoryPath relative_to) {
     auto key = IncludeReasonDiagnosticKey{
         .reason = this, .relative_file_name = relative_file_name, .relative_to = relative_to};
     if (auto [diagnostic, ok] = program->include_processor.reason_diagnostics.load(key); ok) return diagnostic;
-    auto diagnostic = compute_diagnostic(program, [&](TsPath::RootedFilePath file_name) -> Str {
+    auto diagnostic = compute_diagnostic(program, [&](RootedFilePath file_name) -> Str {
         if (relative_file_name) {
-            if (auto [relative_path, ok] = TsPath::relative_path_from_directory(relative_to, file_name); ok)
+            if (auto [relative_path, ok] = relative_path_from_directory(relative_to, file_name); ok)
                 return relative_path.as_string();
         }
         return file_name.as_string();
@@ -83,8 +83,7 @@ Ast::Diagnostic* FileIncludeReason::to_diagnostic(Program* program, bool relativ
     return diagnostic;
 }
 
-Ast::Diagnostic* FileIncludeReason::compute_diagnostic(Program* program,
-                                                       Func<Str(TsPath::RootedFilePath)> to_file_name) {
+Diagnostic* FileIncludeReason::compute_diagnostic(Program* program, Func<Str(RootedFilePath)> to_file_name) {
     if (FileIncludeReason::is_referenced_file(this)) return compute_reference_file_diagnostic(program, to_file_name);
     switch (kind) {
         case file_include_kind_root_file: {
@@ -92,88 +91,83 @@ Ast::Diagnostic* FileIncludeReason::compute_diagnostic(Program* program,
             if (config->config_file) {
                 auto file_name = config->file_names()[index];
                 if (auto matched_file_spec = config->get_matched_file_spec(file_name); matched_file_spec != "") {
-                    return Ast::new_compiler_diagnostic(Diagnostics::Part_of_files_list_in_tsconfig_json,
-                                                        Args(matched_file_spec, to_file_name(file_name)));
+                    return new_compiler_diagnostic(Part_of_files_list_in_tsconfig_json,
+                                                   Args(matched_file_spec, to_file_name(file_name)));
                 }
                 auto [matched_include_spec, is_default_include_spec] = config->get_matched_include_spec(file_name);
                 if (matched_include_spec != "" && is_default_include_spec) {
-                    return Ast::new_compiler_diagnostic(
-                        Diagnostics::Matched_by_default_include_pattern_Asterisk_Asterisk_Slash_Asterisk, nullptr);
+                    return new_compiler_diagnostic(Matched_by_default_include_pattern_Asterisk_Asterisk_Slash_Asterisk,
+                                                   nullptr);
                 }
                 if (matched_include_spec != "") {
-                    return Ast::new_compiler_diagnostic(
-                        Diagnostics::Matched_by_include_pattern_0_in_1,
+                    return new_compiler_diagnostic(
+                        Matched_by_include_pattern_0_in_1,
                         Args(matched_include_spec, to_file_name(TsOptions::ParsedCommandLine::config_name(config))));
                 }
             }
-            return Ast::new_compiler_diagnostic(Diagnostics::Root_file_specified_for_compilation, nullptr);
+            return new_compiler_diagnostic(Root_file_specified_for_compilation, nullptr);
         }
         case file_include_kind_automatic_type_directive_file: {
             auto [type_reference, package_id] = *automatic_type_directive;
             if (package_id.name == "") {
-                return Ast::new_compiler_diagnostic(
-                    program->options()->uses_wildcard_types()
-                        ? Diagnostics::Entry_point_for_implicit_type_library_0
-                        : Diagnostics::Entry_point_of_type_library_0_specified_in_compilerOptions,
-                    Args(type_reference));
+                return new_compiler_diagnostic(program->options()->uses_wildcard_types()
+                                                   ? Entry_point_for_implicit_type_library_0
+                                                   : Entry_point_of_type_library_0_specified_in_compilerOptions,
+                                               Args(type_reference));
             }
-            return Ast::new_compiler_diagnostic(
+            return new_compiler_diagnostic(
                 program->options()->uses_wildcard_types()
-                    ? Diagnostics::Entry_point_for_implicit_type_library_0_with_packageId_1
-                    : Diagnostics::Entry_point_of_type_library_0_specified_in_compilerOptions_with_packageId_1,
+                    ? Entry_point_for_implicit_type_library_0_with_packageId_1
+                    : Entry_point_of_type_library_0_specified_in_compilerOptions_with_packageId_1,
                 Args(type_reference, package_id.string()));
         }
         case file_include_kind_lib_file:
             if (!is_default_lib)
-                return Ast::new_compiler_diagnostic(Diagnostics::Library_0_specified_in_compilerOptions,
-                                                    Args(program->options()->lib[index]));
-            if (auto target = Core::script_target_string(program->options()->get_emit_script_target()); target != "")
-                return Ast::new_compiler_diagnostic(Diagnostics::Default_library_for_target_0, Args(target));
-            return Ast::new_compiler_diagnostic(Diagnostics::Default_library, nullptr);
+                return new_compiler_diagnostic(Library_0_specified_in_compilerOptions,
+                                               Args(program->options()->lib[index]));
+            if (auto target = script_target_string(program->options()->get_emit_script_target()); target != "")
+                return new_compiler_diagnostic(Default_library_for_target_0, Args(target));
+            return new_compiler_diagnostic(Default_library, nullptr);
         default: panic(Fmt::sprintf("unknown reason: %v", Args(kind)));
     }
 }
 
-Ast::Diagnostic* FileIncludeReason::compute_reference_file_diagnostic(Program* program,
-                                                                      Func<Str(TsPath::RootedFilePath)> to_file_name) {
+Diagnostic* FileIncludeReason::compute_reference_file_diagnostic(Program* program,
+                                                                 Func<Str(RootedFilePath)> to_file_name) {
     auto location = program->include_processor.get_reference_location(this, program);
     auto text = location->text();
     auto file_name = to_file_name(location->file->file_name());
-    auto explain = [&](Diagnostics::Message* message, Diagnostics::Message* with_package_id) {
-        if (location->package_id.name == "") return Ast::new_compiler_diagnostic(message, Args(text, file_name));
-        return Ast::new_compiler_diagnostic(with_package_id, Args(text, file_name, location->package_id.string()));
+    auto explain = [&](Message* message, Message* with_package_id) {
+        if (location->package_id.name == "") return new_compiler_diagnostic(message, Args(text, file_name));
+        return new_compiler_diagnostic(with_package_id, Args(text, file_name, location->package_id.string()));
     };
     switch (kind) {
         case file_include_kind_import:
             if (!location->is_synthetic)
-                return explain(Diagnostics::Imported_via_0_from_file_1,
-                               Diagnostics::Imported_via_0_from_file_1_with_packageId_2);
+                return explain(Imported_via_0_from_file_1, Imported_via_0_from_file_1_with_packageId_2);
             if (referenced_file->synthetic == SyntheticImportHelpers)
                 return explain(
-                    Diagnostics::Imported_via_0_from_file_1_to_import_importHelpers_as_specified_in_compilerOptions,
-                    Diagnostics::
-                        Imported_via_0_from_file_1_with_packageId_2_to_import_importHelpers_as_specified_in_compilerOptions);
-            return explain(
-                Diagnostics::Imported_via_0_from_file_1_to_import_jsx_and_jsxs_factory_functions,
-                Diagnostics::Imported_via_0_from_file_1_with_packageId_2_to_import_jsx_and_jsxs_factory_functions);
-        case file_include_kind_reference_file: return explain(Diagnostics::Referenced_via_0_from_file_1, nullptr);
+                    Imported_via_0_from_file_1_to_import_importHelpers_as_specified_in_compilerOptions,
+                    Imported_via_0_from_file_1_with_packageId_2_to_import_importHelpers_as_specified_in_compilerOptions);
+            return explain(Imported_via_0_from_file_1_to_import_jsx_and_jsxs_factory_functions,
+                           Imported_via_0_from_file_1_with_packageId_2_to_import_jsx_and_jsxs_factory_functions);
+        case file_include_kind_reference_file: return explain(Referenced_via_0_from_file_1, nullptr);
         case file_include_kind_type_reference_directive:
-            return explain(Diagnostics::Type_library_referenced_via_0_from_file_1,
-                           Diagnostics::Type_library_referenced_via_0_from_file_1_with_packageId_2);
-        case file_include_kind_lib_reference_directive:
-            return explain(Diagnostics::Library_referenced_via_0_from_file_1, nullptr);
+            return explain(Type_library_referenced_via_0_from_file_1,
+                           Type_library_referenced_via_0_from_file_1_with_packageId_2);
+        case file_include_kind_lib_reference_directive: return explain(Library_referenced_via_0_from_file_1, nullptr);
         default: panic(Fmt::sprintf("unknown reason: %v", Args(kind)));
     }
 }
 
-Ast::Diagnostic* FileIncludeReason::to_related_info(Program* program) {
+Diagnostic* FileIncludeReason::to_related_info(Program* program) {
     if (FileIncludeReason::is_referenced_file(this)) return compute_reference_file_related_info(program);
     auto config = program->opts.config;
     if (!config->config_file) return nullptr;
     auto config_source = config->config_file->source_file;
     auto options = program->options();
     auto options_syntax = program->include_processor.get_compiler_options_object_literal_syntax(program);
-    auto related_at = [&](Ast::Node* node, Diagnostics::Message* message) -> Ast::Diagnostic* {
+    auto related_at = [&](Node* node, Message* message) -> Diagnostic* {
         return node ? TsOptions::create_diagnostic_for_node_in_source_file(config_source, node, message, nullptr)
                     : nullptr;
     };
@@ -183,48 +177,47 @@ Ast::Diagnostic* FileIncludeReason::to_related_info(Program* program) {
             if (auto matched_file_spec = config->get_matched_file_spec(file_name); matched_file_spec != "")
                 return related_at(
                     TsOptions::get_ts_config_prop_array_element_value(config_source, "files", matched_file_spec),
-                    Diagnostics::File_is_matched_by_files_list_specified_here);
+                    File_is_matched_by_files_list_specified_here);
             if (auto [matched_include_spec, is_default_include_spec] = config->get_matched_include_spec(file_name);
                 matched_include_spec != "" && !is_default_include_spec)
                 return related_at(
                     TsOptions::get_ts_config_prop_array_element_value(config_source, "include", matched_include_spec),
-                    Diagnostics::File_is_matched_by_include_pattern_specified_here);
+                    File_is_matched_by_include_pattern_specified_here);
             return nullptr;
         }
         case file_include_kind_automatic_type_directive_file:
             if (options->uses_wildcard_types()) return nullptr;
             return related_at(TsOptions::get_options_syntax_by_array_element_value(
                                   options_syntax, "types", automatic_type_directive->type_reference),
-                              Diagnostics::File_is_entry_point_of_type_library_specified_here);
+                              File_is_entry_point_of_type_library_specified_here);
         case file_include_kind_lib_file:
             if (!is_default_lib)
                 return related_at(
                     TsOptions::get_options_syntax_by_array_element_value(options_syntax, "lib", options->lib[index]),
-                    Diagnostics::File_is_library_specified_here);
-            if (auto target = Core::script_target_string(options->get_emit_script_target()); target != "")
+                    File_is_library_specified_here);
+            if (auto target = script_target_string(options->get_emit_script_target()); target != "")
                 return related_at(
-                    TsOptions::for_each_property_assignment<Ast::Node>(
+                    TsOptions::for_each_property_assignment<Node>(
                         options_syntax, "target",
                         TsOptions::get_callback_for_finding_property_assignment_by_value(target), nullptr),
-                    Diagnostics::File_is_default_library_for_target_specified_here);
+                    File_is_default_library_for_target_specified_here);
             return nullptr;
         default: panic(Fmt::sprintf("unknown reason: %v", Args(kind)));
     }
 }
 
-Ast::Diagnostic* FileIncludeReason::compute_reference_file_related_info(Program* program) {
+Diagnostic* FileIncludeReason::compute_reference_file_related_info(Program* program) {
     auto reference_location = program->include_processor.get_reference_location(this, program);
     if (reference_location->is_synthetic) return nullptr;
     switch (kind) {
         case file_include_kind_import:
-            return reference_location->diagnostic_at(Diagnostics::File_is_included_via_import_here, nullptr);
+            return reference_location->diagnostic_at(File_is_included_via_import_here, nullptr);
         case file_include_kind_reference_file:
-            return reference_location->diagnostic_at(Diagnostics::File_is_included_via_reference_here, nullptr);
+            return reference_location->diagnostic_at(File_is_included_via_reference_here, nullptr);
         case file_include_kind_type_reference_directive:
-            return reference_location->diagnostic_at(Diagnostics::File_is_included_via_type_library_reference_here,
-                                                     nullptr);
+            return reference_location->diagnostic_at(File_is_included_via_type_library_reference_here, nullptr);
         case file_include_kind_lib_reference_directive:
-            return reference_location->diagnostic_at(Diagnostics::File_is_included_via_library_reference_here, nullptr);
+            return reference_location->diagnostic_at(File_is_included_via_library_reference_here, nullptr);
         default: panic(Fmt::sprintf("unknown reason: %v", Args(kind)));
     }
 }

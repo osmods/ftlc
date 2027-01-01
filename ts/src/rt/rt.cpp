@@ -83,7 +83,11 @@ char* arena_slow(usize n) {
 alignas(8) Atom empty_atom{str_hash("", 0), 0};
 
 struct AtomTable {
-    P<Atom>* slots = nullptr;
+    struct Slot {
+        P<Atom> a;
+        u32 h;
+    };
+    Slot* slots = nullptr;
     u32 mask = 0, live = 0;
 };
 
@@ -108,14 +112,14 @@ SLOW static Atom* new_atom(Str s, u32 h) {
 
 SLOW static void grow_atoms(AtomTable& t) {
     u32 old = t.slots ? t.mask + 1 : 0, size = old ? old * 2 : 1024;
-    auto slots = static_cast<P<Atom>*>(alloc_zero(size * sizeof(P<Atom>)));
+    auto slots = static_cast<AtomTable::Slot*>(alloc_zero(size * sizeof(AtomTable::Slot)));
     for (u32 i = 0; i < old; ++i)
-        if (auto a = t.slots[i]) {
-            u32 j = a->h & (size - 1);
-            while (slots[j]) j = (j + 1) & (size - 1);
-            slots[j] = a;
+        if (auto from = t.slots[i]; from.a) {
+            u32 j = from.h & (size - 1);
+            while (slots[j].a) j = (j + 1) & (size - 1);
+            slots[j] = from;
         }
-    if (old) free_block(t.slots, old * sizeof(P<Atom>));
+    if (old) free_block(t.slots, old * sizeof(AtomTable::Slot));
     t.slots = slots;
     t.mask = size - 1;
 }
@@ -124,9 +128,9 @@ Atom* find_atom(Str s, u32 h) {
     auto& t = atoms;
     if (UNLIKELY(s.n > 64 || t.live * 2 >= t.mask)) return add_atom(s, h);
     for (u32 i = h;; ++i) {
-        Atom* a = t.slots[i & t.mask];
-        if (!a) return add_atom(s, h);
-        if (a->h == h && a->n == s.n) return same_bytes(a->chars(), s.p, s.n) ? a : add_atom(s, h);
+        auto slot = t.slots[i & t.mask];
+        if (!slot.a) return add_atom(s, h);
+        if (Atom* a = slot.a; slot.h == h && a->n == s.n) return same_bytes(a->chars(), s.p, s.n) ? a : add_atom(s, h);
     }
 }
 
@@ -135,12 +139,13 @@ Atom* add_atom(Str s, u32 h) {
     auto& t = atoms;
     if (t.live * 2 >= t.mask) grow_atoms(t);
     for (u32 i = h;; ++i) {
-        auto& a = t.slots[i & t.mask];
-        if (!a) {
+        auto& slot = t.slots[i & t.mask];
+        if (!slot.a) {
             ++t.live;
-            return a = new_atom(s, h);
+            slot = {new_atom(s, h), h};
+            return slot.a;
         }
-        if (a->h == h && a->n == s.n && same_bytes(a->chars(), s.p, s.n)) return a;
+        if (Atom* a = slot.a; slot.h == h && a->n == s.n && same_bytes(a->chars(), s.p, s.n)) return a;
     }
 }
 

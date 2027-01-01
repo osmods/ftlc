@@ -13,13 +13,13 @@ template <class T> Stored<T>* Arena<T>::create() { return ::create<Stored<T>>();
 template <class T> Slice<T> Arena<T>::new_slice(int size) { return size ? make_slice<T>(size) : nullptr; }
 template <class T> Slice<T> Arena<T>::new_slice1(T t) { return slice_of<T>(t); }
 template <class T> Slice<T> Arena<T>::clone(Slice<T> t) { return len(t) ? Slices::clone(t) : nullptr; }
-TsPath::RootedFilePath resolve_project_reference_path(ProjectReference* ref) {
+RootedFilePath resolve_project_reference_path(ProjectReference* ref) {
     return resolve_config_file_name_of_project_reference(ref->path);
 }
 
-TsPath::RootedFilePath resolve_config_file_name_of_project_reference(TsPath::RootedPath path) {
-    if (TsPath::RootedFilePath file_name = path; file_name.extension_is(TsPath::extension_json)) return file_name;
-    return TsPath::RootedDirectoryPath(path).resolve_file("tsconfig.json");
+RootedFilePath resolve_config_file_name_of_project_reference(RootedPath path) {
+    if (RootedFilePath file_name = path; file_name.extension_is(extension_json)) return file_name;
+    return RootedDirectoryPath(path).resolve_file("tsconfig.json");
 }
 
 template <class K, class V> auto LinkStore<K, V>::get(K key) -> R {
@@ -69,19 +69,12 @@ template <class V> auto PagedLinkStore<V>::try_get(u64 key) -> R {
 
 Str module_kind_string(ModuleKind kind) {
     switch (kind) {
-        case ModuleKindNone: return "None";
-        case ModuleKindCommonJS: return "CommonJS";
-        case ModuleKindAMD: return "AMD";
-        case ModuleKindUMD: return "UMD";
-        case ModuleKindSystem: return "System";
-        case ModuleKindES2015: return "ES2015";
-        case ModuleKindES2020: return "ES2020";
-        case ModuleKindES2022: return "ES2022";
-        case ModuleKindESNext: return "ESNext";
-        case ModuleKindNode16: return "Node16";
-        case ModuleKindNode18: return "Node18";
-        case ModuleKindNode20: return "Node20";
-        case ModuleKindNodeNext: return "NodeNext";
+        case ModuleKindNone: return "None"; case ModuleKindCommonJS: return "CommonJS";
+        case ModuleKindAMD: return "AMD"; case ModuleKindUMD: return "UMD"; case ModuleKindSystem: return "System";
+        case ModuleKindES2015: return "ES2015"; case ModuleKindES2020: return "ES2020";
+        case ModuleKindES2022: return "ES2022"; case ModuleKindESNext: return "ESNext";
+        case ModuleKindNode16: return "Node16"; case ModuleKindNode18: return "Node18";
+        case ModuleKindNode20: return "Node20"; case ModuleKindNodeNext: return "NodeNext";
         case ModuleKindPreserve: return "Preserve";
     }
     return Str("ModuleKind(") + Strconv::itoa(int(kind)) + ")";
@@ -98,10 +91,8 @@ Str script_target_string(ScriptTarget target) {
 Str module_resolution_kind_string(ModuleResolutionKind value) {
     switch (value) {
         case ModuleResolutionKind(0): panic(Str("should not use zero value of ModuleResolutionKind"));
-        case ModuleResolutionKindClassic: return "Classic";
-        case ModuleResolutionKindNode10: return "Node10";
-        case ModuleResolutionKindNode16: return "Node16";
-        case ModuleResolutionKindNodeNext: return "NodeNext";
+        case ModuleResolutionKindClassic: return "Classic"; case ModuleResolutionKindNode10: return "Node10";
+        case ModuleResolutionKindNode16: return "Node16"; case ModuleResolutionKindNodeNext: return "NodeNext";
         case ModuleResolutionKindBundler: return "Bundler";
         default: panic(Str("unhandled case in ModuleResolutionKind.String"));
     }
@@ -110,10 +101,8 @@ Str module_resolution_kind_string(ModuleResolutionKind value) {
 Str jsx_emit_string(JsxEmit value) {
     switch (value) {
         case JsxEmit(0): panic(Str("should not use zero value of JsxEmit"));
-        case JsxEmitPreserve: return "preserve";
-        case JsxEmitReact: return "react";
-        case JsxEmitReactNative: return "react-native";
-        case JsxEmitReactJSX: return "react-jsx";
+        case JsxEmitPreserve: return "preserve"; case JsxEmitReact: return "react";
+        case JsxEmitReactNative: return "react-native"; case JsxEmitReactJSX: return "react-jsx";
         case JsxEmitReactJSXDev: return "react-jsxdev";
         default: panic(Str("unhandled case in JsxEmit.String"));
     }
@@ -125,8 +114,6 @@ Pattern try_parse_pattern(Str pattern) {
         return Pattern{.text = pattern, .star_index = star_index};
     return Pattern{};
 }
-
-bool Pattern::is_valid() { return star_index == -1 || star_index < len(text); }
 
 bool Pattern::matches(Str candidate) {
     if (star_index == -1) return text == candidate;
@@ -156,12 +143,6 @@ template <class T, class F1> T find_best_pattern_match(Slice<T> values, const F1
 
 TextRange new_text_range(int pos, int end) { return TextRange{.pos_ = TextPos(pos), .end_ = TextPos(end)}; }
 TextRange undefined_text_range() { return TextRange{.pos_ = TextPos(-1), .end_ = TextPos(-1)}; }
-int TextRange::pos() { return int(pos_); }
-int TextRange::end() { return int(end_); }
-int TextRange::len() { return int(end_ - pos_); }
-bool TextRange::contains(int pos) { return pos >= int(this->pos_) && pos < int(end_); }
-bool TextRange::contains_inclusive(int pos) { return pos >= int(this->pos_) && pos <= int(end_); }
-
 int compare_text_ranges(TextRange r1, TextRange r2) {
     if (auto c = int(r1.pos_) - int(r2.pos_); c != 0) return c;
     return int(r1.end_) - int(r2.end_);
@@ -420,23 +401,21 @@ template <class T> Slice<T> flatten(Slice<Slice<T>> array) {
     return result;
 }
 
-ScriptKind get_script_kind_from_file_name(TsPath::RootedFilePath file_name) {
+ScriptKind get_script_kind_from_file_name(RootedFilePath file_name) {
     if (auto extension = file_name.any_extension(nullptr); extension != "") {
         auto lower_case = Strings::to_lower(extension);
-        if (lower_case == TsPath::extension_js || lower_case == TsPath::extension_cjs
-            || lower_case == TsPath::extension_mjs)
+        if (lower_case == extension_js || lower_case == extension_cjs || lower_case == extension_mjs)
             return ScriptKindJS;
-        else if (lower_case == TsPath::extension_jsx) return ScriptKindJSX;
-        else if (lower_case == TsPath::extension_ts || lower_case == TsPath::extension_cts
-                 || lower_case == TsPath::extension_mts)
+        else if (lower_case == extension_jsx) return ScriptKindJSX;
+        else if (lower_case == extension_ts || lower_case == extension_cts || lower_case == extension_mts)
             return ScriptKindTS;
-        else if (lower_case == TsPath::extension_tsx) return ScriptKindTSX;
-        else if (lower_case == TsPath::extension_json) return ScriptKindJSON;
+        else if (lower_case == extension_tsx) return ScriptKindTSX;
+        else if (lower_case == extension_json) return ScriptKindJSON;
     }
     return ScriptKindUnknown;
 }
 
-ScriptKind ensure_script_kind_from_file_name(TsPath::RootedFilePath file_name) {
+ScriptKind ensure_script_kind_from_file_name(RootedFilePath file_name) {
     if (auto kind = get_script_kind_from_file_name(file_name); kind != ScriptKindUnknown) return kind;
     return ScriptKindTS;
 }
