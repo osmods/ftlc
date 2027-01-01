@@ -4,9 +4,9 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace Compiler {
-Ast::DiagnosticsCollection* IncludeProcessor::get_diagnostics(Program* p) {
+DiagnosticsCollection* IncludeProcessor::get_diagnostics(Program* p) {
     computed_diagnostics_once.run([&]() {
-        computed_diagnostics = create<Ast::DiagnosticsCollection>();
+        computed_diagnostics = create<DiagnosticsCollection>();
         for (auto d : p->processing_diagnostics) computed_diagnostics->add(d->to_diagnostic(p));
         auto add_all = [&](const auto& resolutions) {
             for (auto [_, resolved] : resolutions)
@@ -25,29 +25,28 @@ ReferenceFileLocation* IncludeProcessor::get_reference_location(FileIncludeReaso
     return loc;
 }
 
-Ast::ObjectLiteralExpression* IncludeProcessor::get_compiler_options_object_literal_syntax(Program* program) {
+ObjectLiteralExpression* IncludeProcessor::get_compiler_options_object_literal_syntax(Program* program) {
     compiler_options_syntax_once.run([&]() {
         auto config_file = program->opts.config->config_file;
-        auto property = TsOptions::for_each_ts_config_prop_array<Ast::PropertyAssignment>(
-            config_file ? config_file->source_file : nullptr, "compilerOptions",
-            Core::identity<Ast::PropertyAssignment*>);
-        if (property && property->initializer && Ast::is_object_literal_expression(property->initializer))
+        auto property = TsOptions::for_each_ts_config_prop_array<PropertyAssignment>(
+            config_file ? config_file->source_file : nullptr, "compilerOptions", Core::identity<PropertyAssignment*>);
+        if (property && property->initializer && is_object_literal_expression(property->initializer))
             compiler_options_syntax = property->initializer->as_object_literal_expression();
     });
     return compiler_options_syntax;
 }
 
-Ast::Diagnostic* IncludeProcessor::get_related_info(FileIncludeReason* r, Program* program) {
+Diagnostic* IncludeProcessor::get_related_info(FileIncludeReason* r, Program* program) {
     if (auto [existing, ok] = include_reason_to_related_info.load(r); ok) return existing;
     auto [related_info, _1] = include_reason_to_related_info.load_or_store(r, r->to_related_info(program));
     return related_info;
 }
 
-Slice<Ast::Diagnostic*> IncludeProcessor::explain_redirect_and_implied_format(
-    Program* program, TsPath::PathKey file_path, Func<Str(TsPath::RootedFilePath)> to_file_name) {
+Slice<Diagnostic*> IncludeProcessor::explain_redirect_and_implied_format(Program* program, PathKey file_path,
+                                                                         Func<Str(RootedFilePath)> to_file_name) {
     if (auto [existing, ok] = redirect_and_file_format.load(file_path); ok) return existing;
-    Ast::HasFileName* file{};
-    Ast::SourceFile* source_file{};
+    HasFileName* file{};
+    SourceFile* source_file{};
     auto redirects_file = program->redirect_files_by_path[file_path];
     if (redirects_file) {
         file = redirects_file;
@@ -56,34 +55,32 @@ Slice<Ast::Diagnostic*> IncludeProcessor::explain_redirect_and_implied_format(
         if (!source_file) return nullptr;
         file = source_file;
     }
-    Slice<Ast::Diagnostic*> result{};
+    Slice<Diagnostic*> result{};
     if (auto source = program->get_source_of_project_reference_if_output_included(file); source != file->file_name())
-        result.push(Ast::new_compiler_diagnostic(Diagnostics::File_is_output_of_project_reference_source_0,
-                                                 Args(to_file_name(source))));
+        result.push(new_compiler_diagnostic(File_is_output_of_project_reference_source_0, Args(to_file_name(source))));
     if (redirects_file) {
         auto target_file = program->get_source_file_by_path(redirects_file->target);
-        result.push(Ast::new_compiler_diagnostic(Diagnostics::File_redirects_to_file_0,
-                                                 Args(to_file_name(target_file->file_name()))));
+        result.push(new_compiler_diagnostic(File_redirects_to_file_0, Args(to_file_name(target_file->file_name()))));
     }
-    if (source_file && Ast::is_external_or_commonjs_module(source_file)) {
+    if (source_file && is_external_or_commonjs_module(source_file)) {
         auto meta_data = program->get_source_file_meta_data(file->path_key());
-        auto explain = [&](Diagnostics::Message* message) {
-            result.push(Ast::new_compiler_diagnostic(
+        auto explain = [&](Message* message) {
+            result.push(new_compiler_diagnostic(
                 message, Args(to_file_name(meta_data.package_json_directory.resolve_file("package.json")))));
         };
         switch (program->get_implied_node_format_for_emit(file)) {
-            case Core::ModuleKindESNext:
+            case ModuleKindESNext:
                 if (meta_data.package_json_type == "module")
-                    explain(Diagnostics::File_is_ECMAScript_module_because_0_has_field_type_with_value_module);
+                    explain(File_is_ECMAScript_module_because_0_has_field_type_with_value_module);
                 break;
-            case Core::ModuleKindCommonJS:
+            case ModuleKindCommonJS:
                 if (meta_data.package_json_type != "")
-                    explain(Diagnostics::File_is_CommonJS_module_because_0_has_field_type_whose_value_is_not_module);
+                    explain(File_is_CommonJS_module_because_0_has_field_type_whose_value_is_not_module);
                 else if (meta_data.package_json_directory != "")
-                    explain(Diagnostics::File_is_CommonJS_module_because_0_does_not_have_field_type);
+                    explain(File_is_CommonJS_module_because_0_does_not_have_field_type);
                 else
-                    result.push(Ast::new_compiler_diagnostic(
-                        Diagnostics::File_is_CommonJS_module_because_package_json_was_not_found, nullptr));
+                    result.push(
+                        new_compiler_diagnostic(File_is_CommonJS_module_because_package_json_was_not_found, nullptr));
                 break;
         }
     }
@@ -91,13 +88,13 @@ Slice<Ast::Diagnostic*> IncludeProcessor::explain_redirect_and_implied_format(
     return result;
 }
 
-void Program::explain_files(Io::Writer* w, TsPath::RootedDirectoryPath current_directory) {
-    auto to_relative_file_name = [&](TsPath::RootedFilePath file_name) -> Str {
-        if (auto [relative_path, ok] = TsPath::relative_path_from_directory(current_directory, file_name); ok)
+void Program::explain_files(Io::Writer* w, RootedDirectoryPath current_directory) {
+    auto to_relative_file_name = [&](RootedFilePath file_name) -> Str {
+        if (auto [relative_path, ok] = relative_path_from_directory(current_directory, file_name); ok)
             return relative_path.as_string();
         return file_name.as_string();
     };
-    auto explain_file = [&](Ast::HasFileName* file) {
+    auto explain_file = [&](HasFileName* file) {
         Fmt::fprintf(w, "%s\n", Args(to_relative_file_name(file->file_name())));
         for (auto reason : include_reasons(file->path_key()))
             Fmt::fprintf(w, "   %s\n", Args(reason->to_diagnostic(this, true, current_directory)->localize()));

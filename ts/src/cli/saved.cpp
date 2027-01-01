@@ -67,8 +67,8 @@ struct FS : Vfs::FS {
     FS(Vfs::FS& of) : of(of) {}
     void open(Str config, Slice<Str> args, bool pretty) {
         static const Str self = FTL_TS_VERSION + Str(" ") + Strconv::format_uint(stamp_of(own_path()), 16);
-        name = Strings::trim_suffix(TsPath::get_base_file_name(config), ".json") + ".ftl.tsbuildinfo";
-        file = TsPath::get_directory_path(config) + Str("/") + name;
+        name = Strings::trim_suffix(get_base_file_name(config), ".json") + ".ftl.tsbuildinfo";
+        file = get_directory_path(config) + Str("/") + name;
         key = Strings::join(slice_of<Str>(self, pretty ? Str("pretty") : Str(), Strings::join(args, "\n")), "\n");
     }
     template <class T> T note(Question q, Str path, T answer, u64 hash) {
@@ -99,43 +99,42 @@ struct FS : Vfs::FS {
     }
     static u64 stamp_of(Str path) {
         struct stat st;
-        if (TsPath::is_network_path(path) || stat(OsFS::z(path), &st)) return 0;
+        if (is_network_path(path) || stat(OsFS::z(path), &st)) return 0;
         timespec now;
         clock_gettime(CLOCK_REALTIME, &now);
         auto ns = [](const timespec& t) { return i64(t.tv_sec) * 1000000000 + t.tv_nsec; };
         if (ns(st.st_ctim) > ns(now) - same_time()) return u64(ns(now)) | 1;
         return hash_all(i64(st.st_size), ns(st.st_mtim), ns(st.st_ctim), u64(st.st_ino), u64(st.st_dev)) & ~u64(1);
     }
-    bool directory_exists(TsPath::RootedDirectoryPath p) override {
+    bool directory_exists(RootedDirectoryPath p) override {
         bool is = of.directory_exists(p);
         return note(IsDirectory, p, is, is);
     }
-    bool file_exists(TsPath::RootedFilePath p) override {
+    bool file_exists(RootedFilePath p) override {
         bool is = of.file_exists(p);
         return note(IsFile, p, is, is);
     }
-    Vfs::Entries get_accessible_entries(TsPath::RootedDirectoryPath p) override {
+    Vfs::Entries get_accessible_entries(RootedDirectoryPath p) override {
         auto entries = of.get_accessible_entries(p);
         note(Listing, p, 0, 0);
         listings.store(p, entries);
         return entries;
     }
-    TsPath::RootedPath realpath(TsPath::RootedPath p) override {
+    RootedPath realpath(RootedPath p) override {
         auto path = of.realpath(p);
         return note(RealPath, p, path, hash_of(Str(path)));
     }
-    Tup2<Str, bool> read_file(TsPath::RootedFilePath p) override {
+    Tup2<Str, bool> read_file(RootedFilePath p) override {
         auto stamp = stamp_of(p);
         return note(Content, p, of.read_file(p), stamp);
     }
+    void expect(RootedFilePath p) override { of.expect(p); }
     u64 ask(Question q, Str path) {
         switch (q) {
-            case IsDirectory: return of.directory_exists(TsPath::RootedDirectoryPath(path));
-            case IsFile:
-            case Output: return of.file_exists(TsPath::RootedFilePath(path));
-            case Listing: return hash_of_listing(path, of.get_accessible_entries(TsPath::RootedDirectoryPath(path)));
-            case RealPath: return hash_of(Str(of.realpath(TsPath::RootedPath(path))));
-            default: return stamp_of(path);
+            case IsDirectory: return of.directory_exists(RootedDirectoryPath(path));
+            case IsFile: case Output: return of.file_exists(RootedFilePath(path));
+            case Listing: return hash_of_listing(path, of.get_accessible_entries(RootedDirectoryPath(path)));
+            case RealPath: return hash_of(Str(of.realpath(RootedPath(path)))); default: return stamp_of(path);
         }
     }
     bool load(Str bytes) {
@@ -170,7 +169,7 @@ struct FS : Vfs::FS {
     }
     bool changed() {
         std::atomic<bool> differs{false};
-        auto wg = Core::new_work_group(0);
+        auto wg = new_work_group(0);
         static constexpr int part = 500;
         auto compare = [&](int from) {
             for (int i = from; i < min(from + part, len(asked)) && !differs; ++i)
@@ -181,7 +180,7 @@ struct FS : Vfs::FS {
         return differs;
     }
     static Xxh3::Uint128 with_declarations(Xxh3::Uint128 key) { return {.hi = key.hi ^ 1, .lo = key.lo}; }
-    static void put(Writer& w, Ast::SourceFile* file, Ast::Diagnostic* error) {
+    static void put(Writer& w, SourceFile* file, Diagnostic* error) {
         auto at = error->file();
         w.text(at && at != file ? Str(at->file_name()) : Str());
         if (at && at != file) w.put(Xxh3::hash_string128(at->text()));
@@ -194,17 +193,17 @@ struct FS : Vfs::FS {
             for (auto e : more) put(w, file, e);
         }
     }
-    static Ast::Diagnostic* get(Reader& r, Ast::SourceFile* file, Compiler::Program* program) {
+    static Diagnostic* get(Reader& r, SourceFile* file, Compiler::Program* program) {
         auto at = file;
         if (Str other = r.text(); other.n) {
             auto hash = r.get<Xxh3::Uint128>();
-            at = program->get_source_file(TsPath::RootedFilePath(other));
+            at = program->get_source_file(RootedFilePath(other));
             if (!at || !(Xxh3::hash_string128(at->text()) == hash)) return nullptr;
         }
-        auto loc = r.get<Core::TextRange>();
-        auto message = create(Diagnostics::Message{.code_ = r.get<i32>(), .category_ = r.get<Diagnostics::Category>()});
+        auto loc = r.get<TextRange>();
+        auto message = create(Message{.code_ = r.get<i32>(), .category_ = r.get<Category>()});
         message->text = r.text();
-        auto error = Ast::new_diagnostic(at, loc, message, nullptr);
+        auto error = new_diagnostic(at, loc, message, nullptr);
         for (auto more : {&error->message_chain_, &error->related_information_})
             for (int n = r.get<int>(); n > 0; --n)
                 if (auto e = get(r, file, program)) more->push(e);
@@ -214,7 +213,7 @@ struct FS : Vfs::FS {
     void skip_known(Compiler::Program* program) {
         others = hash_of(key);
         seen[Content].range([&](Str path, u64 stamp) {
-            if (!program->get_source_file(TsPath::RootedFilePath(path))) others += hash_all(path, stamp);
+            if (!program->get_source_file(RootedFilePath(path))) others += hash_all(path, stamp);
             return true;
         });
         maker =
@@ -233,8 +232,8 @@ struct FS : Vfs::FS {
         mark_known(program);
         if (len(asked) || is_watched) program->find_more_to_check = own([this, program] { return find_more(program); });
     }
-    static bool can_compare(Ast::SourceFile* file) {
-        return !file->is_declaration_file && !file->is_js() && !Ast::is_json_source_file(file) && !file->has_expandos
+    static bool can_compare(SourceFile* file) {
+        return !file->is_declaration_file && !file->is_js() && !is_json_source_file(file) && !file->has_expandos
             && !Compiler::KeyMaker::concerns_all(file);
     }
     void make_keys() {
@@ -295,7 +294,7 @@ struct FS : Vfs::FS {
             }
         }
     }
-    void learn(Compiler::Program* program, Slice<Ast::Diagnostic*> found) {
+    void learn(Compiler::Program* program, Slice<Diagnostic*> found) {
         auto options = program->options();
         output_folders = nullptr;
         for (Str folder : {Str(options->out_dir), Str(options->declaration_dir)})
@@ -345,7 +344,7 @@ struct FS : Vfs::FS {
     }
     void learn_all() {
         if (!maker || !maker->program->types_checked) return;
-        auto is_missing = Core::map<Ast::SourceFile*, bool>(maker->files, [&](Ast::SourceFile* file) {
+        auto is_missing = Core::map<SourceFile*, bool>(maker->files, [&](SourceFile* file) {
             auto [last, ok] = shapes.find(file->file_name());
             return can_compare(file) && (!ok || last.declarations == Xxh3::Uint128{});
         });
@@ -364,7 +363,7 @@ struct FS : Vfs::FS {
     void write_answers(Question q, int part, Writer& w) {
         Slice<Str> paths;
         seen[q].range([&](Str path, u64) {
-            if (int(hash_of(Str(TsPath::get_directory_path(path))) % parts) == part) paths.push(path);
+            if (int(hash_of(Str(get_directory_path(path))) % parts) == part) paths.push(path);
             return true;
         });
         Slices::sort(paths);
@@ -394,7 +393,7 @@ struct FS : Vfs::FS {
         w.text(output);
         int count = 0;
         Writer answers[QuestionCount][parts];
-        auto wg = Core::new_work_group(0);
+        auto wg = new_work_group(0);
         for (int q = 0; q < QuestionCount; ++q) {
             count += seen[q].size();
             for (int part = 0; part < parts; ++part)

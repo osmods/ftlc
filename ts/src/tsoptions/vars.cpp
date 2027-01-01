@@ -4,15 +4,57 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace TsOptions {
-Slice<CommandLineOption*> options(std::initializer_list<CommandLineOption> list) {
+enum OptionFlag { CommandLineOnly, ConfigOnly, KeepFalsy, AtLeastOne };
+constexpr auto IsFile = CommandLineOptionPathKindFile, IsDirectory = CommandLineOptionPathKindDirectory,
+               IsFileOrDirectory = CommandLineOptionPathKindFileOrDirectory,
+               IsFileSpec = CommandLineOptionPathKindFileSpec, IsSourceMap = CommandLineOptionPathKindSourceMapLocation,
+               IsPathPattern = CommandLineOptionPathKindPathPattern, IsConfig = CommandLineOptionPathKindConfigLocator;
+
+struct Option : CommandLineOption {
+    template <usize n> Option(const char (&name)[n]) : Option(Str(name), "boolean") {}
+    template <class... More> Option(Str text, CommandLineOptionKind of_kind, More... more) {
+        int end = Strings::index(text, " -");
+        name = end < 0 ? text : text.to(end), short_name = end < 0 ? Str() : text.from(end + 2), kind = of_kind;
+        (set(more), ...);
+    }
+    void set(CommandLineOptionPathKind of) {
+        path_kind = of, is_file_path = of == IsFile || of == IsDirectory || of == IsFileOrDirectory;
+    }
+    void set(CommandLineOptionNameMap elements) { element_options = elements; }
+    void set(OptionFlag flag) {
+        if (flag == CommandLineOnly) is_command_line_only = true;
+        if (flag == ConfigOnly) is_ts_config_only = true;
+        if (flag == KeepFalsy) list_preserve_falsy_values = true;
+        if (flag == AtLeastOne) min_value = 1;
+    }
+};
+
+CommandLineOption* option(const Option& row) { return create(CommandLineOption(row)); }
+template <class... More> CommandLineOption* option(Str name, CommandLineOptionKind kind, More... more) {
+    return option(Option(name, kind, more...));
+}
+
+Slice<CommandLineOption*> options(std::initializer_list<Option> list) {
     Slice<CommandLineOption*> result{};
-    for (auto& option : list) result.push(create(option));
+    for (auto& row : list) result.push(option(row));
+    return result;
+}
+
+HashMap<Str, CommandLineOption*> elements_of(std::initializer_list<Tup2<Str, Option>> list) {
+    HashMap<Str, CommandLineOption*> result = make_map<Str, CommandLineOption*>(int(list.size()));
+    for (auto& [name, row] : list) result.set(name, option(row));
     return result;
 }
 
 JsonMap* values(std::initializer_list<Tup2<Str, Any>> list) {
     auto result = create<JsonMap>();
     for (auto& [name, value] : list) result->set(name, value);
+    return result;
+}
+
+Collections::Set<Str>* names(std::initializer_list<Str> list) {
+    auto result = create<Collections::Set<Str>>();
+    for (auto name : list) result->add(name);
     return result;
 }
 
@@ -30,446 +72,150 @@ JsonMap* lib_map_of(std::initializer_list<Lib> list) {
 }
 
 Slice<CommandLineOption*> common_options_with_build = options({
-    {.name = "help", .short_name = "h", .kind = command_line_option_type_boolean, .is_command_line_only = true},
-    {.name = "help", .short_name = "?", .kind = command_line_option_type_boolean, .is_command_line_only = true},
-    {.name = "watch", .short_name = "w", .kind = command_line_option_type_boolean, .is_command_line_only = true},
-    {.name = "preserveWatchOutput", .kind = command_line_option_type_boolean},
-    {.name = "listFiles", .kind = command_line_option_type_boolean},
-    {.name = "explainFiles", .kind = command_line_option_type_boolean},
-    {.name = "listEmittedFiles", .kind = command_line_option_type_boolean},
-    {.name = "pretty", .kind = command_line_option_type_boolean},
-    {.name = "traceResolution", .kind = command_line_option_type_boolean},
-    {.name = "diagnostics", .kind = command_line_option_type_boolean},
-    {.name = "extendedDiagnostics", .kind = command_line_option_type_boolean},
-    {.name = "generateCpuProfile",
-     .kind = command_line_option_type_string,
-     .path_kind = CommandLineOptionPathKindFile,
-     .is_file_path = true},
-    {.name = "generateTrace",
-     .kind = command_line_option_type_string,
-     .path_kind = CommandLineOptionPathKindDirectory,
-     .is_file_path = true},
-    {.name = "incremental", .short_name = "i", .kind = command_line_option_type_boolean},
-    {.name = "declaration", .short_name = "d", .kind = command_line_option_type_boolean},
-    {.name = "declarationMap", .kind = command_line_option_type_boolean},
-    {.name = "emitDeclarationOnly", .kind = command_line_option_type_boolean},
-    {.name = "sourceMap", .kind = command_line_option_type_boolean},
-    {.name = "inlineSourceMap", .kind = command_line_option_type_boolean},
-    {.name = "noCheck", .kind = command_line_option_type_boolean},
-    {.name = "deduplicatePackages", .kind = command_line_option_type_boolean},
-    {.name = "noEmit", .kind = command_line_option_type_boolean},
-    {.name = "assumeChangesOnlyAffectDirectDependencies", .kind = command_line_option_type_boolean},
-    {.name = "locale", .kind = command_line_option_type_string, .is_command_line_only = true},
-    {.name = "quiet", .short_name = "q", .kind = command_line_option_type_boolean},
-    {.name = "singleThreaded", .kind = command_line_option_type_boolean},
-    {.name = "pprofDir",
-     .kind = command_line_option_type_string,
-     .path_kind = CommandLineOptionPathKindDirectory,
-     .is_file_path = true},
-    {.name = "checkers", .kind = command_line_option_type_number, .min_value = 1},
-    {.name = "runExternalCode", .kind = command_line_option_type_boolean, .is_command_line_only = true},
+    {"help -h", "boolean", CommandLineOnly}, {"help -?", "boolean", CommandLineOnly},
+    {"watch -w", "boolean", CommandLineOnly}, "preserveWatchOutput", "listFiles", "explainFiles", "listEmittedFiles",
+    "pretty", "traceResolution", "diagnostics", "extendedDiagnostics", {"generateCpuProfile", "string", IsFile},
+    {"generateTrace", "string", IsDirectory}, "incremental -i", "declaration -d", "declarationMap",
+    "emitDeclarationOnly", "sourceMap", "inlineSourceMap", "noCheck", "deduplicatePackages", "noEmit",
+    "assumeChangesOnlyAffectDirectDependencies", {"locale", "string", CommandLineOnly}, "quiet -q", "singleThreaded",
+    {"pprofDir", "string", IsDirectory}, {"checkers", "number", AtLeastOne},
+    {"runExternalCode", "boolean", CommandLineOnly},
 });
 Slice<CommandLineOption*> options_for_compiler = options({
-    {.name = "all", .kind = command_line_option_type_boolean},
-    {.name = "version", .short_name = "v", .kind = command_line_option_type_boolean},
-    {.name = "init", .kind = command_line_option_type_boolean},
-    {.name = "project",
-     .short_name = "p",
-     .kind = command_line_option_type_string,
-     .path_kind = CommandLineOptionPathKindFileOrDirectory,
-     .is_file_path = true},
-    {.name = "showConfig", .kind = command_line_option_type_boolean, .is_command_line_only = true},
-    {.name = "listFilesOnly", .kind = command_line_option_type_boolean, .is_command_line_only = true},
-    {.name = "ignoreConfig", .kind = command_line_option_type_boolean, .is_command_line_only = true},
-    {.name = "target", .short_name = "t", .kind = command_line_option_type_enum},
-    {.name = "module", .short_name = "m", .kind = command_line_option_type_enum},
-    {.name = "lib", .kind = command_line_option_type_list},
-    {.name = "allowJs", .kind = command_line_option_type_boolean},
-    {.name = "checkJs", .kind = command_line_option_type_boolean},
-    {.name = "jsx", .kind = command_line_option_type_enum},
-    {.name = "outFile",
-     .kind = command_line_option_type_string,
-     .path_kind = CommandLineOptionPathKindFile,
-     .is_file_path = true},
-    {.name = "outDir",
-     .kind = command_line_option_type_string,
-     .path_kind = CommandLineOptionPathKindDirectory,
-     .is_file_path = true},
-    {.name = "rootDir",
-     .kind = command_line_option_type_string,
-     .path_kind = CommandLineOptionPathKindDirectory,
-     .is_file_path = true},
-    {.name = "composite", .kind = command_line_option_type_boolean, .is_ts_config_only = true},
-    {.name = "tsBuildInfoFile",
-     .kind = command_line_option_type_string,
-     .path_kind = CommandLineOptionPathKindFile,
-     .is_file_path = true},
-    {.name = "removeComments", .kind = command_line_option_type_boolean},
-    {.name = "importHelpers", .kind = command_line_option_type_boolean},
-    {.name = "downlevelIteration", .kind = command_line_option_type_boolean},
-    {.name = "isolatedModules", .kind = command_line_option_type_boolean},
-    {.name = "verbatimModuleSyntax", .kind = command_line_option_type_boolean},
-    {.name = "isolatedDeclarations", .kind = command_line_option_type_boolean},
-    {.name = "erasableSyntaxOnly", .kind = command_line_option_type_boolean},
-    {.name = "libReplacement", .kind = command_line_option_type_boolean},
-    {.name = "strict", .kind = command_line_option_type_boolean},
-    {.name = "noImplicitAny", .kind = command_line_option_type_boolean},
-    {.name = "strictNullChecks", .kind = command_line_option_type_boolean},
-    {.name = "strictFunctionTypes", .kind = command_line_option_type_boolean},
-    {.name = "strictBindCallApply", .kind = command_line_option_type_boolean},
-    {.name = "strictPropertyInitialization", .kind = command_line_option_type_boolean},
-    {.name = "strictBuiltinIteratorReturn", .kind = command_line_option_type_boolean},
-    {.name = "noImplicitThis", .kind = command_line_option_type_boolean},
-    {.name = "useUnknownInCatchVariables", .kind = command_line_option_type_boolean},
-    {.name = "alwaysStrict", .kind = command_line_option_type_boolean},
-    {.name = "stableTypeOrdering", .kind = command_line_option_type_boolean},
-    {.name = "noUnusedLocals", .kind = command_line_option_type_boolean},
-    {.name = "noUnusedParameters", .kind = command_line_option_type_boolean},
-    {.name = "exactOptionalPropertyTypes", .kind = command_line_option_type_boolean},
-    {.name = "noImplicitReturns", .kind = command_line_option_type_boolean},
-    {.name = "noFallthroughCasesInSwitch", .kind = command_line_option_type_boolean},
-    {.name = "noUncheckedIndexedAccess", .kind = command_line_option_type_boolean},
-    {.name = "noImplicitOverride", .kind = command_line_option_type_boolean},
-    {.name = "noPropertyAccessFromIndexSignature", .kind = command_line_option_type_boolean},
-    {.name = "moduleResolution", .kind = command_line_option_type_enum},
-    {.name = "baseUrl",
-     .kind = command_line_option_type_string,
-     .path_kind = CommandLineOptionPathKindDirectory,
-     .is_file_path = true},
-    {.name = "paths", .kind = command_line_option_type_object, .is_ts_config_only = true},
-    {.name = "rootDirs", .kind = command_line_option_type_list, .is_ts_config_only = true},
-    {.name = "typeRoots", .kind = command_line_option_type_list},
-    {.name = "types", .kind = command_line_option_type_list},
-    {.name = "allowSyntheticDefaultImports", .kind = command_line_option_type_boolean},
-    {.name = "esModuleInterop", .kind = command_line_option_type_boolean},
-    {.name = "preserveSymlinks", .kind = command_line_option_type_boolean},
-    {.name = "allowUmdGlobalAccess", .kind = command_line_option_type_boolean},
-    {.name = "moduleSuffixes", .kind = command_line_option_type_list, .list_preserve_falsy_values = true},
-    {.name = "allowImportingTsExtensions", .kind = command_line_option_type_boolean},
-    {.name = "rewriteRelativeImportExtensions", .kind = command_line_option_type_boolean},
-    {.name = "disableDynamicImportExtensionRewriting", .kind = command_line_option_type_boolean},
-    {.name = "resolvePackageJsonExports", .kind = command_line_option_type_boolean},
-    {.name = "resolvePackageJsonImports", .kind = command_line_option_type_boolean},
-    {.name = "customConditions", .kind = command_line_option_type_list},
-    {.name = "noUncheckedSideEffectImports", .kind = command_line_option_type_boolean},
-    {.name = "sourceRoot",
-     .kind = command_line_option_type_string,
-     .path_kind = CommandLineOptionPathKindSourceMapLocation},
-    {.name = "mapRoot",
-     .kind = command_line_option_type_string,
-     .path_kind = CommandLineOptionPathKindSourceMapLocation},
-    {.name = "inlineSources", .kind = command_line_option_type_boolean},
-    {.name = "experimentalDecorators", .kind = command_line_option_type_boolean},
-    {.name = "emitDecoratorMetadata", .kind = command_line_option_type_boolean},
-    {.name = "jsxFactory", .kind = command_line_option_type_string},
-    {.name = "jsxFragmentFactory", .kind = command_line_option_type_string},
-    {.name = "jsxImportSource", .kind = command_line_option_type_string},
-    {.name = "resolveJsonModule", .kind = command_line_option_type_boolean},
-    {.name = "allowArbitraryExtensions", .kind = command_line_option_type_boolean},
-    {.name = "reactNamespace", .kind = command_line_option_type_string},
-    {.name = "skipDefaultLibCheck", .kind = command_line_option_type_boolean},
-    {.name = "emitBOM", .kind = command_line_option_type_boolean},
-    {.name = "newLine", .kind = command_line_option_type_enum},
-    {.name = "noErrorTruncation", .kind = command_line_option_type_boolean},
-    {.name = "noLib", .kind = command_line_option_type_boolean},
-    {.name = "noResolve", .kind = command_line_option_type_boolean},
-    {.name = "stripInternal", .kind = command_line_option_type_boolean},
-    {.name = "disableSizeLimit", .kind = command_line_option_type_boolean},
-    {.name = "disableSourceOfProjectReferenceRedirect",
-     .kind = command_line_option_type_boolean,
-     .is_ts_config_only = true},
-    {.name = "disableSolutionSearching", .kind = command_line_option_type_boolean, .is_ts_config_only = true},
-    {.name = "disableReferencedProjectLoad", .kind = command_line_option_type_boolean, .is_ts_config_only = true},
-    {.name = "noEmitHelpers", .kind = command_line_option_type_boolean},
-    {.name = "noEmitOnError", .kind = command_line_option_type_boolean},
-    {.name = "preserveConstEnums", .kind = command_line_option_type_boolean},
-    {.name = "declarationDir",
-     .kind = command_line_option_type_string,
-     .path_kind = CommandLineOptionPathKindDirectory,
-     .is_file_path = true},
-    {.name = "skipLibCheck", .kind = command_line_option_type_boolean},
-    {.name = "allowUnusedLabels", .kind = command_line_option_type_boolean},
-    {.name = "allowUnreachableCode", .kind = command_line_option_type_boolean},
-    {.name = "forceConsistentCasingInFileNames", .kind = command_line_option_type_boolean},
-    {.name = "maxNodeModuleJsDepth", .kind = command_line_option_type_number},
-    {.name = "useDefineForClassFields", .kind = command_line_option_type_boolean},
-    {.name = "plugins", .kind = command_line_option_type_list, .is_ts_config_only = true},
-    {.name = "moduleDetection", .kind = command_line_option_type_enum},
-    {.name = "ignoreDeprecations", .kind = command_line_option_type_string},
+    "all", "version -v", "init",
+    {"project -p", "string", IsFileOrDirectory}, {"showConfig", "boolean", CommandLineOnly},
+    {"listFilesOnly", "boolean", CommandLineOnly}, {"ignoreConfig", "boolean", CommandLineOnly}, {"target -t", "enum"},
+    {"module -m", "enum"}, {"lib", "list"}, "allowJs", "checkJs",
+    {"jsx", "enum"}, {"outFile", "string", IsFile}, {"outDir", "string", IsDirectory},
+    {"rootDir", "string", IsDirectory}, {"composite", "boolean", ConfigOnly}, {"tsBuildInfoFile", "string", IsFile},
+    "removeComments", "importHelpers", "downlevelIteration", "isolatedModules", "verbatimModuleSyntax",
+    "isolatedDeclarations", "erasableSyntaxOnly", "libReplacement", "strict", "noImplicitAny", "strictNullChecks",
+    "strictFunctionTypes", "strictBindCallApply", "strictPropertyInitialization", "strictBuiltinIteratorReturn",
+    "noImplicitThis", "useUnknownInCatchVariables", "alwaysStrict", "stableTypeOrdering", "noUnusedLocals",
+    "noUnusedParameters", "exactOptionalPropertyTypes", "noImplicitReturns", "noFallthroughCasesInSwitch",
+    "noUncheckedIndexedAccess", "noImplicitOverride", "noPropertyAccessFromIndexSignature",
+    {"moduleResolution", "enum"}, {"baseUrl", "string", IsDirectory}, {"paths", "object", ConfigOnly},
+    {"rootDirs", "list", ConfigOnly}, {"typeRoots", "list"}, {"types", "list"}, "allowSyntheticDefaultImports",
+    "esModuleInterop", "preserveSymlinks", "allowUmdGlobalAccess", {"moduleSuffixes", "list", KeepFalsy},
+    "allowImportingTsExtensions", "rewriteRelativeImportExtensions", "disableDynamicImportExtensionRewriting",
+    "resolvePackageJsonExports", "resolvePackageJsonImports", {"customConditions", "list"},
+    "noUncheckedSideEffectImports", {"sourceRoot", "string", IsSourceMap}, {"mapRoot", "string", IsSourceMap},
+    "inlineSources", "experimentalDecorators", "emitDecoratorMetadata", {"jsxFactory", "string"},
+    {"jsxFragmentFactory", "string"}, {"jsxImportSource", "string"}, "resolveJsonModule", "allowArbitraryExtensions",
+    {"reactNamespace", "string"}, "skipDefaultLibCheck", "emitBOM", {"newLine", "enum"}, "noErrorTruncation", "noLib",
+    "noResolve", "stripInternal", "disableSizeLimit",
+    {"disableSourceOfProjectReferenceRedirect", "boolean", ConfigOnly},
+    {"disableSolutionSearching", "boolean", ConfigOnly}, {"disableReferencedProjectLoad", "boolean", ConfigOnly},
+    "noEmitHelpers", "noEmitOnError", "preserveConstEnums", {"declarationDir", "string", IsDirectory}, "skipLibCheck",
+    "allowUnusedLabels", "allowUnreachableCode", "forceConsistentCasingInFileNames", {"maxNodeModuleJsDepth", "number"},
+    "useDefineForClassFields", {"plugins", "list", ConfigOnly}, {"moduleDetection", "enum"},
+    {"ignoreDeprecations", "string"},
 });
 Slice<CommandLineOption*> options_declarations =
     Slices::concat(slice_of<Slice<CommandLineOption*>>(common_options_with_build, options_for_compiler));
 Slice<CommandLineOption*> type_acquisition_decls = options({
-    {.name = "enable", .kind = command_line_option_type_boolean},
-    {.name = "include", .kind = command_line_option_type_list},
-    {.name = "exclude", .kind = command_line_option_type_list},
-    {.name = "disableFilenameBasedTypeAcquisition", .kind = command_line_option_type_boolean},
+    "enable", {"include", "list"}, {"exclude", "list"}, "disableFilenameBasedTypeAcquisition",
 });
-HashMap<Str, CommandLineOption*> command_line_option_elements = map_of<Str, CommandLineOption*>(
-    {{"lib", create(CommandLineOption{.name = "lib", .kind = command_line_option_type_enum})},
-     {"rootDirs",
-      create(CommandLineOption{.name = "rootDirs",
-                               .kind = command_line_option_type_string,
-                               .path_kind = CommandLineOptionPathKindDirectory,
-                               .is_file_path = true})},
-     {"typeRoots",
-      create(CommandLineOption{.name = "typeRoots",
-                               .kind = command_line_option_type_string,
-                               .path_kind = CommandLineOptionPathKindDirectory,
-                               .is_file_path = true})},
-     {"types", create(CommandLineOption{.name = "types", .kind = command_line_option_type_string})},
-     {"moduleSuffixes", create(CommandLineOption{.name = "moduleSuffixes", .kind = command_line_option_type_string})},
-     {"customConditions", create(CommandLineOption{.name = "condition", .kind = command_line_option_type_string})},
-     {"plugins", create(CommandLineOption{.name = "plugin", .kind = command_line_option_type_object})},
-     {"references", create(CommandLineOption{.name = "references", .kind = command_line_option_type_object})},
-     {"contentMappers", create(CommandLineOption{.name = "contentMappers", .kind = command_line_option_type_object})},
-     {"files",
-      create(CommandLineOption{
-          .name = "files", .kind = command_line_option_type_string, .path_kind = CommandLineOptionPathKindFileSpec})},
-     {"include",
-      create(CommandLineOption{.name = "include",
-                               .kind = command_line_option_type_string,
-                               .path_kind = CommandLineOptionPathKindPathPattern})},
-     {"exclude",
-      create(CommandLineOption{.name = "exclude",
-                               .kind = command_line_option_type_string,
-                               .path_kind = CommandLineOptionPathKindPathPattern})},
-     {"extends",
-      create(CommandLineOption{.name = "extends",
-                               .kind = command_line_option_type_string,
-                               .path_kind = CommandLineOptionPathKindConfigLocator})},
-     {"libFiles", create(CommandLineOption{.name = "libFiles", .kind = command_line_option_type_string})}});
-CommandLineOption tsc_build_option =
-    CommandLineOption{.name = "build", .short_name = "b", .kind = command_line_option_type_boolean};
-Slice<CommandLineOption*> options_for_build = slice_of<CommandLineOption*>(
-    &tsc_build_option,
-    create(CommandLineOption{.name = "verbose", .short_name = "v", .kind = command_line_option_type_boolean}),
-    create(CommandLineOption{.name = "dry", .short_name = "d", .kind = command_line_option_type_boolean}),
-    create(CommandLineOption{.name = "force", .short_name = "f", .kind = command_line_option_type_boolean}),
-    create(CommandLineOption{.name = "clean", .kind = command_line_option_type_boolean}),
-    create(CommandLineOption{.name = "builders", .kind = command_line_option_type_number, .min_value = 1}),
-    create(CommandLineOption{.name = "stopBuildOnErrors", .kind = command_line_option_type_boolean}));
+HashMap<Str, CommandLineOption*> command_line_option_elements = elements_of({
+    {"lib", {"lib", "enum"}}, {"rootDirs", {"rootDirs", "string", IsDirectory}},
+    {"typeRoots", {"typeRoots", "string", IsDirectory}}, {"types", {"types", "string"}},
+    {"moduleSuffixes", {"moduleSuffixes", "string"}}, {"customConditions", {"condition", "string"}},
+    {"plugins", {"plugin", "object"}}, {"references", {"references", "object"}},
+    {"contentMappers", {"contentMappers", "object"}}, {"files", {"files", "string", IsFileSpec}},
+    {"include", {"include", "string", IsPathPattern}}, {"exclude", {"exclude", "string", IsPathPattern}},
+    {"extends", {"extends", "string", IsConfig}}, {"libFiles", {"libFiles", "string"}},
+});
+CommandLineOption tsc_build_option = Option("build -b");
+Slice<CommandLineOption*> options_for_build =
+    Slices::concat(slice_of<Slice<CommandLineOption*>>(slice_of<CommandLineOption*>(&tsc_build_option),
+                                                       options({
+                                                           "verbose -v", "dry -d", "force -f", "clean",
+                                                           {"builders", "number", AtLeastOne}, "stopBuildOnErrors",
+                                                       })));
 Slice<CommandLineOption*> build_opts =
     Slices::concat(slice_of<Slice<CommandLineOption*>>(common_options_with_build, options_for_build));
 CommandLineOption* type_acquisition_declaration =
-    create(CommandLineOption{.name = "typeAcquisition",
-                             .kind = command_line_option_type_object,
-                             .element_options = command_line_options_to_map(type_acquisition_decls)});
+    option("typeAcquisition", "object", command_line_options_to_map(type_acquisition_decls));
 CommandLineOption* extends_option_declaration =
-    create(CommandLineOption{.name = "extends",
-                             .kind = command_line_option_type_list_or_element,
-                             .element_options = command_line_options_to_map(options({
-                                 {.name = "extends",
-                                  .kind = command_line_option_type_string,
-                                  .path_kind = CommandLineOptionPathKindConfigLocator},
-                             }))});
-CommandLineOption* compile_on_save_command_line_option =
-    create(CommandLineOption{.name = "compileOnSave", .kind = command_line_option_type_boolean});
-JsonMap* lib_map = lib_map_of({"es5",
-                               {"es6", "es2015"},
-                               "es2015",
-                               {"es7", "es2016"},
-                               "es2016",
-                               "es2017",
-                               "es2018",
-                               "es2019",
-                               "es2020",
-                               "es2021",
-                               "es2022",
-                               "es2023",
-                               "es2024",
-                               "es2025",
-                               "es2026",
-                               "esnext",
-                               "dom",
-                               "dom.iterable",
-                               "dom.asynciterable",
-                               "webworker",
-                               "webworker.importscripts",
-                               "webworker.iterable",
-                               "webworker.asynciterable",
-                               "scripthost",
-                               "es2015.core",
-                               "es2015.collection",
-                               "es2015.generator",
-                               "es2015.iterable",
-                               "es2015.promise",
-                               "es2015.proxy",
-                               "es2015.reflect",
-                               "es2015.symbol",
-                               "es2015.symbol.wellknown",
-                               "es2016.array.include",
-                               "es2016.intl",
-                               "es2017.arraybuffer",
-                               "es2017.date",
-                               "es2017.object",
-                               "es2017.sharedmemory",
-                               "es2017.string",
-                               "es2017.intl",
-                               "es2017.typedarrays",
-                               "es2018.asyncgenerator",
-                               "es2018.asynciterable",
-                               "es2018.intl",
-                               "es2018.promise",
-                               "es2018.regexp",
-                               "es2019.array",
-                               "es2019.object",
-                               "es2019.string",
-                               "es2019.symbol",
-                               "es2019.intl",
-                               "es2020.bigint",
-                               "es2020.date",
-                               "es2020.promise",
-                               "es2020.sharedmemory",
-                               "es2020.string",
-                               "es2020.symbol.wellknown",
-                               "es2020.intl",
-                               "es2020.number",
-                               "es2021.promise",
-                               "es2021.string",
-                               "es2021.weakref",
-                               "es2021.intl",
-                               "es2022.array",
-                               "es2022.error",
-                               "es2022.intl",
-                               "es2022.object",
-                               "es2022.string",
-                               "es2022.regexp",
-                               "es2023.array",
-                               "es2023.collection",
-                               "es2023.intl",
-                               "es2024.arraybuffer",
-                               "es2024.collection",
-                               "es2024.object",
-                               "es2024.promise",
-                               "es2024.regexp",
-                               "es2024.sharedmemory",
-                               "es2024.string",
-                               "es2025.collection",
-                               "es2025.float16",
-                               "es2025.intl",
-                               "es2025.iterator",
-                               "es2025.promise",
-                               "es2025.regexp",
-                               "es2026.array",
-                               "es2026.collection",
-                               "es2026.error",
-                               "es2026.iterator",
-                               "es2026.json",
-                               "es2026.math",
-                               "es2026.typedarrays",
-                               {"esnext.asynciterable", "es2018.asynciterable"},
-                               {"esnext.symbol", "es2019.symbol"},
-                               {"esnext.bigint", "es2020.bigint"},
-                               {"esnext.weakref", "es2021.weakref"},
-                               {"esnext.object", "es2024.object"},
-                               {"esnext.regexp", "es2024.regexp"},
-                               {"esnext.string", "es2024.string"},
-                               {"esnext.float16", "es2025.float16"},
-                               {"esnext.array", "es2026.array"},
-                               {"esnext.collection", "es2026.collection"},
-                               {"esnext.error", "es2026.error"},
-                               {"esnext.typedarrays", "es2026.typedarrays"},
-                               "esnext.iterator",
-                               "esnext.promise",
-                               "esnext.date",
-                               "esnext.decorators",
-                               "esnext.disposable",
-                               "esnext.intl",
-                               "esnext.modulesource",
-                               "esnext.sharedmemory",
-                               "esnext.temporal",
-                               "decorators",
-                               "decorators.legacy"});
-JsonMap* module_resolution_option_map = values({{"node16", Core::ModuleResolutionKindNode16},
-                                                {"nodenext", Core::ModuleResolutionKindNodeNext},
-                                                {"bundler", Core::ModuleResolutionKindBundler},
-                                                {"classic", Core::ModuleResolutionKindClassic},
-                                                {"node", Core::ModuleResolutionKindNode10},
-                                                {"node10", Core::ModuleResolutionKindNode10}});
-JsonMap* module_option_map = values({{"commonjs", Core::ModuleKindCommonJS},
-                                     {"amd", Core::ModuleKindAMD},
-                                     {"system", Core::ModuleKindSystem},
-                                     {"umd", Core::ModuleKindUMD},
-                                     {"es6", Core::ModuleKindES2015},
-                                     {"es2015", Core::ModuleKindES2015},
-                                     {"es2020", Core::ModuleKindES2020},
-                                     {"es2022", Core::ModuleKindES2022},
-                                     {"esnext", Core::ModuleKindESNext},
-                                     {"node16", Core::ModuleKindNode16},
-                                     {"node18", Core::ModuleKindNode18},
-                                     {"node20", Core::ModuleKindNode20},
-                                     {"nodenext", Core::ModuleKindNodeNext},
-                                     {"preserve", Core::ModuleKindPreserve}});
-JsonMap* target_option_map = values({{"es5", Core::ScriptTargetES5},
-                                     {"es6", Core::ScriptTargetES2015},
-                                     {"es2015", Core::ScriptTargetES2015},
-                                     {"es2016", Core::ScriptTargetES2016},
-                                     {"es2017", Core::ScriptTargetES2017},
-                                     {"es2018", Core::ScriptTargetES2018},
-                                     {"es2019", Core::ScriptTargetES2019},
-                                     {"es2020", Core::ScriptTargetES2020},
-                                     {"es2021", Core::ScriptTargetES2021},
-                                     {"es2022", Core::ScriptTargetES2022},
-                                     {"es2023", Core::ScriptTargetES2023},
-                                     {"es2024", Core::ScriptTargetES2024},
-                                     {"es2025", Core::ScriptTargetES2025},
-                                     {"es2026", Core::ScriptTargetES2026},
-                                     {"esnext", Core::ScriptTargetESNext}});
-JsonMap* module_detection_option_map = values({{"auto", Core::ModuleDetectionKindAuto},
-                                               {"legacy", Core::ModuleDetectionKindLegacy},
-                                               {"force", Core::ModuleDetectionKindForce}});
-JsonMap* jsx_option_map = values({{"preserve", Core::JsxEmitPreserve},
-                                  {"react-native", Core::JsxEmitReactNative},
-                                  {"react-jsx", Core::JsxEmitReactJSX},
-                                  {"react-jsxdev", Core::JsxEmitReactJSXDev},
-                                  {"react", Core::JsxEmitReact}});
-JsonMap* new_line_option_map = values({{"crlf", Core::NewLineKindCRLF}, {"lf", Core::NewLineKindLF}});
-HashMap<Str, JsonMap*> command_line_option_enum_map =
-    map_of<Str, JsonMap*>({{"lib", lib_map},
-                           {"moduleResolution", module_resolution_option_map},
-                           {"module", module_option_map},
-                           {"target", target_option_map},
-                           {"moduleDetection", module_detection_option_map},
-                           {"jsx", jsx_option_map},
-                           {"newLine", new_line_option_map}});
-HashMap<Str, Collections::Set<Str>*> command_line_option_deprecated = map_of<Str, Collections::Set<Str>*>(
-    {{"moduleResolution", Collections::new_set_from_items<Str>(slice_of<Str>("node", "classic", "node10"))},
-     {"module", Collections::new_set_from_items<Str>(slice_of<Str>("none", "amd", "system", "umd"))},
-     {"target", Collections::new_set_from_items<Str>(slice_of<Str>("es5"))}});
-HashMap<Core::ScriptTarget, Str> target_to_lib_map =
-    map_of<Core::ScriptTarget, Str>({{Core::ScriptTargetESNext, "lib.esnext.full.d.ts"},
-                                     {Core::ScriptTargetES2026, "lib.es2026.full.d.ts"},
-                                     {Core::ScriptTargetES2025, "lib.es2025.full.d.ts"},
-                                     {Core::ScriptTargetES2024, "lib.es2024.full.d.ts"},
-                                     {Core::ScriptTargetES2023, "lib.es2023.full.d.ts"},
-                                     {Core::ScriptTargetES2022, "lib.es2022.full.d.ts"},
-                                     {Core::ScriptTargetES2021, "lib.es2021.full.d.ts"},
-                                     {Core::ScriptTargetES2020, "lib.es2020.full.d.ts"},
-                                     {Core::ScriptTargetES2019, "lib.es2019.full.d.ts"},
-                                     {Core::ScriptTargetES2018, "lib.es2018.full.d.ts"},
-                                     {Core::ScriptTargetES2017, "lib.es2017.full.d.ts"},
-                                     {Core::ScriptTargetES2016, "lib.es2016.full.d.ts"},
-                                     {Core::ScriptTargetES2015, "lib.es6.d.ts"}});
+    option("extends", "listOrElement", command_line_options_to_map(options({{"extends", "string", IsConfig}})));
+CommandLineOption* compile_on_save_command_line_option = option("compileOnSave");
+JsonMap* lib_map = lib_map_of({
+    "es5", {"es6", "es2015"}, "es2015", {"es7", "es2016"}, "es2016", "es2017", "es2018", "es2019", "es2020", "es2021",
+    "es2022", "es2023", "es2024", "es2025", "es2026", "esnext", "dom", "dom.iterable", "dom.asynciterable", "webworker",
+    "webworker.importscripts", "webworker.iterable", "webworker.asynciterable", "scripthost", "es2015.core",
+    "es2015.collection", "es2015.generator", "es2015.iterable", "es2015.promise", "es2015.proxy", "es2015.reflect",
+    "es2015.symbol", "es2015.symbol.wellknown", "es2016.array.include", "es2016.intl", "es2017.arraybuffer",
+    "es2017.date", "es2017.object", "es2017.sharedmemory", "es2017.string", "es2017.intl", "es2017.typedarrays",
+    "es2018.asyncgenerator", "es2018.asynciterable", "es2018.intl", "es2018.promise", "es2018.regexp", "es2019.array",
+    "es2019.object", "es2019.string", "es2019.symbol", "es2019.intl", "es2020.bigint", "es2020.date", "es2020.promise",
+    "es2020.sharedmemory", "es2020.string", "es2020.symbol.wellknown", "es2020.intl", "es2020.number", "es2021.promise",
+    "es2021.string", "es2021.weakref", "es2021.intl", "es2022.array", "es2022.error", "es2022.intl", "es2022.object",
+    "es2022.string", "es2022.regexp", "es2023.array", "es2023.collection", "es2023.intl", "es2024.arraybuffer",
+    "es2024.collection", "es2024.object", "es2024.promise", "es2024.regexp", "es2024.sharedmemory", "es2024.string",
+    "es2025.collection", "es2025.float16", "es2025.intl", "es2025.iterator", "es2025.promise", "es2025.regexp",
+    "es2026.array", "es2026.collection", "es2026.error", "es2026.iterator", "es2026.json", "es2026.math",
+    "es2026.typedarrays", {"esnext.asynciterable", "es2018.asynciterable"}, {"esnext.symbol", "es2019.symbol"},
+    {"esnext.bigint", "es2020.bigint"}, {"esnext.weakref", "es2021.weakref"},
+    {"esnext.object", "es2024.object"}, {"esnext.regexp", "es2024.regexp"},
+    {"esnext.string", "es2024.string"}, {"esnext.float16", "es2025.float16"},
+    {"esnext.array", "es2026.array"}, {"esnext.collection", "es2026.collection"},
+    {"esnext.error", "es2026.error"}, {"esnext.typedarrays", "es2026.typedarrays"}, "esnext.iterator", "esnext.promise",
+    "esnext.date", "esnext.decorators", "esnext.disposable", "esnext.intl", "esnext.modulesource",
+    "esnext.sharedmemory", "esnext.temporal", "decorators", "decorators.legacy"});
+JsonMap* module_resolution_option_map = values({
+    {"node16", ModuleResolutionKindNode16}, {"nodenext", ModuleResolutionKindNodeNext},
+    {"bundler", ModuleResolutionKindBundler}, {"classic", ModuleResolutionKindClassic},
+    {"node", ModuleResolutionKindNode10}, {"node10", ModuleResolutionKindNode10}});
+JsonMap* module_option_map = values({
+    {"commonjs", ModuleKindCommonJS}, {"amd", ModuleKindAMD}, {"system", ModuleKindSystem}, {"umd", ModuleKindUMD},
+    {"es6", ModuleKindES2015}, {"es2015", ModuleKindES2015}, {"es2020", ModuleKindES2020}, {"es2022", ModuleKindES2022},
+    {"esnext", ModuleKindESNext}, {"node16", ModuleKindNode16},
+    {"node18", ModuleKindNode18}, {"node20", ModuleKindNode20}, {"nodenext", ModuleKindNodeNext},
+    {"preserve", ModuleKindPreserve}});
+JsonMap* target_option_map = values({
+    {"es5", ScriptTargetES5}, {"es6", ScriptTargetES2015}, {"es2015", ScriptTargetES2015},
+    {"es2016", ScriptTargetES2016}, {"es2017", ScriptTargetES2017},
+    {"es2018", ScriptTargetES2018}, {"es2019", ScriptTargetES2019},
+    {"es2020", ScriptTargetES2020}, {"es2021", ScriptTargetES2021},
+    {"es2022", ScriptTargetES2022}, {"es2023", ScriptTargetES2023},
+    {"es2024", ScriptTargetES2024}, {"es2025", ScriptTargetES2025}, {"es2026", ScriptTargetES2026},
+    {"esnext", ScriptTargetESNext}});
+JsonMap* module_detection_option_map = values(
+    {{"auto", ModuleDetectionKindAuto}, {"legacy", ModuleDetectionKindLegacy}, {"force", ModuleDetectionKindForce}});
+JsonMap* jsx_option_map = values({
+    {"preserve", JsxEmitPreserve}, {"react-native", JsxEmitReactNative}, {"react-jsx", JsxEmitReactJSX},
+    {"react-jsxdev", JsxEmitReactJSXDev}, {"react", JsxEmitReact}});
+JsonMap* new_line_option_map = values({{"crlf", NewLineKindCRLF}, {"lf", NewLineKindLF}});
+HashMap<Str, JsonMap*> command_line_option_enum_map = map_of<Str, JsonMap*>({
+    {"lib", lib_map}, {"moduleResolution", module_resolution_option_map}, {"module", module_option_map},
+    {"target", target_option_map}, {"moduleDetection", module_detection_option_map}, {"jsx", jsx_option_map},
+    {"newLine", new_line_option_map}});
+HashMap<Str, Collections::Set<Str>*> command_line_option_deprecated =
+    map_of<Str, Collections::Set<Str>*>({{"moduleResolution", names({"node", "classic", "node10"})},
+                                         {"module", names({"none", "amd", "system", "umd"})},
+                                         {"target", names({"es5"})}});
+HashMap<ScriptTarget, Str> target_to_lib_map = map_of<ScriptTarget, Str>({
+    {ScriptTargetESNext, "lib.esnext.full.d.ts"}, {ScriptTargetES2026, "lib.es2026.full.d.ts"},
+    {ScriptTargetES2025, "lib.es2025.full.d.ts"}, {ScriptTargetES2024, "lib.es2024.full.d.ts"},
+    {ScriptTargetES2023, "lib.es2023.full.d.ts"}, {ScriptTargetES2022, "lib.es2022.full.d.ts"},
+    {ScriptTargetES2021, "lib.es2021.full.d.ts"}, {ScriptTargetES2020, "lib.es2020.full.d.ts"},
+    {ScriptTargetES2019, "lib.es2019.full.d.ts"}, {ScriptTargetES2018, "lib.es2018.full.d.ts"},
+    {ScriptTargetES2017, "lib.es2017.full.d.ts"}, {ScriptTargetES2016, "lib.es2016.full.d.ts"},
+    {ScriptTargetES2015, "lib.es6.d.ts"}});
 Slice<Str> libs = Slices::collect(JsonMap::keys(lib_map));
 Collections::Set<Str>* lib_files_set = Collections::new_set_from_items<Str>(
     Core::map<Any, Str>(Slices::collect(JsonMap::values(lib_map)), [](Any s) -> Str { return as<Str>(s); }));
 NameMap* build_name_map = get_name_map_from_list(build_opts);
 CommandLineOptionNameMap command_line_compiler_options_map = command_line_options_to_map(options_declarations);
 CommandLineOption* compiler_options_declaration =
-    create(CommandLineOption{.name = "compilerOptions",
-                             .kind = command_line_option_type_object,
-                             .element_options = command_line_compiler_options_map});
-CommandLineOption* tsconfig_root_options_map = create(
-    CommandLineOption{.name = "undefined",
-                      .kind = command_line_option_type_object,
-                      .element_options = command_line_options_to_map(slice_of<CommandLineOption*>(
-                          compiler_options_declaration, type_acquisition_declaration, extends_option_declaration,
-                          create(CommandLineOption{.name = "references", .kind = command_line_option_type_list}),
-                          create(CommandLineOption{.name = "contentMappers", .kind = command_line_option_type_list}),
-                          create(CommandLineOption{.name = "files", .kind = command_line_option_type_list}),
-                          create(CommandLineOption{.name = "include", .kind = command_line_option_type_list}),
-                          create(CommandLineOption{.name = "exclude", .kind = command_line_option_type_list}),
-                          compile_on_save_command_line_option))});
+    option("compilerOptions", "object", command_line_compiler_options_map);
+CommandLineOption* tsconfig_root_options_map =
+    option("undefined", "object",
+           command_line_options_to_map(Slices::concat(slice_of<Slice<CommandLineOption*>>(
+               slice_of<CommandLineOption*>(compiler_options_declaration, type_acquisition_declaration,
+                                            extends_option_declaration, compile_on_save_command_line_option),
+               options({
+                   {"references", "list"}, {"contentMappers", "list"}, {"files", "list"}, {"include", "list"},
+                   {"exclude", "list"}})))));
 
 }

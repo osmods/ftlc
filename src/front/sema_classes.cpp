@@ -1959,7 +1959,7 @@ bool Parser::base_pack_pattern(Vec<Type*>& bases) {
     }
     if (k < start + 3 || toks_[k - 1].kind != Tok::Ellipsis) return false;
     PatternPacks pp;
-    int n = pattern_packs(start, k - 1, pp, true);
+    int n = pattern_packs(start, k - 1, pp);
     if (n == -1) return false;
     for (auto& [sy, pk] : pp.packs)
         if (n < 0 && pk->params.size() != pp.packs[0].second->params.size())
@@ -4113,6 +4113,7 @@ bool Parser::explicit_spec() {
         fn_->ty = Types::func(void_type, {}, false);
     }
     bool formed = false;
+    Override early(early_, early_ + 1);
     softly([&] {
         next();
         Expr* e = conditional();
@@ -8290,8 +8291,7 @@ Expr* Parser::typeid_dynamic(Expr* v, SrcLoc loc) {
     Type* ti = typeid_object(from, loc)->ty;
     if (!dyn_typeid_) dyn_typeid_ = class_id_func("__ftl_dyn_typeid", ptr(ti));
     bool of_ref = v->kind == ExprKind::Deref && v->a->ty->kind == TypeKind::Ref;
-    bool null_check = v->kind == ExprKind::Deref && !of_ref
-        && !(v->a->kind == ExprKind::Var && v->a->var->ty->kind == TypeKind::Ref);
+    bool null_check = v == pointer_read_;  // a reference is never null
     Expr* p = v->kind == ExprKind::Deref && !of_ref ? v->a : addr_of(v->is_lvalue() ? v : materialize(v));
     if (p->ty->kind == TypeKind::Ref) p = cast(p, ptr(from));
     Var* pv = new_temp(p->ty, loc);

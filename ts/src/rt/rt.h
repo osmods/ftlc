@@ -880,6 +880,7 @@ template <class K, class V> struct FlatMap {
     };
     struct Rep {
         P<Slot> s;
+        P<u8> tags;
         u32 mask = 0;
         int live = 0;
     };
@@ -892,44 +893,45 @@ template <class K, class V> struct FlatMap {
         u64 h = hash_of(k);
         return u32(h ^ h >> 32);
     }
+    static u8 tag(u32 h) { return u8(h >> 25 | 128); }
     static usize bytes(u32 slots) { return block_size(usize(slots) * sizeof(Slot)); }
     Slot* lookup(const K& k) const {
         if (!r || !r->live) return nullptr;
-        for (u32 i = hash32(k);; ++i) {
-            Slot& s = r->s[i & r->mask];
-            if (s.k == k) return &s;
-            if (s.k == Stored<K>()) return nullptr;
+        u32 h = hash32(k), mask = r->mask;
+        for (u32 i = h & mask;; i = (i + 1) & mask) {
+            u8 t = r->tags[i];
+            if (t == tag(h) && r->s[i].k == k) return &r->s[i];
+            if (!t) return nullptr;
         }
     }
-    static Slot* table(u32 slots) {
-        return static_cast<Slot*>(slots == smallest ? alloc(slots * sizeof(Slot)) : alloc_zero(bytes(slots)));
+    Slot* place(u32 h) {
+        u32 i = h & r->mask;
+        while (r->tags[i]) i = (i + 1) & r->mask;
+        r->tags[i] = tag(h);
+        return &r->s[i];
     }
     COLD void grow() {
         u32 old = r->s ? r->mask + 1 : 0, slots = old ? old * 2 : smallest;
         Slot* o = r->s;
-        r->s = table(slots);
+        u8* tags = r->tags;
+        r->s = static_cast<Slot*>(alloc_zero(bytes(slots)));
+        r->tags = static_cast<u8*>(alloc_zero(block_size(slots)));
         r->mask = slots - 1;
         for (u32 i = 0; i < old; ++i)
-            if (!(o[i].k == Stored<K>())) {
-                u32 j = hash32(o[i].k) & r->mask;
-                while (!(r->s[j].k == Stored<K>())) j = (j + 1) & r->mask;
-                r->s[j] = o[i];
-            }
-        if (old > smallest) free_block(o, bytes(old));
+            if (tags[i]) *place(hash32(o[i].k)) = o[i];
+        if (old) free_block(o, bytes(old)), free_block(tags, block_size(old));
     }
     INLINE Stored<V>& ref(const K& k) {
         if (Slot* s = lookup(k)) return s->v;
         return insert(k);
     }
     Stored<V>& insert(const K& k) {
-        EXPECT(!(Stored<K>(k) == Stored<K>()));
         if (UNLIKELY(!r)) r = create<Rep>();
         if (!r->s || u32(r->live + 1) * 5 > (r->mask + 1) * 3) grow();
-        u32 j = hash32(k) & r->mask;
-        while (!(r->s[j].k == Stored<K>())) j = (j + 1) & r->mask;
-        r->s[j].k = k;
+        Slot* s = place(hash32(k));
+        s->k = k;
         ++r->live;
-        return r->s[j].v;
+        return s->v;
     }
     void set(const K& k, const V& v) {
         V t = v;
@@ -950,18 +952,21 @@ template <class K, class V> struct FlatMap {
         u32 i = u32(s - r->s);
         for (u32 j = i;;) {
             j = (j + 1) & r->mask;
-            if (r->s[j].k == Stored<K>()) break;
+            if (!r->tags[j]) break;
             if (((j - hash32(r->s[j].k)) & r->mask) >= ((j - i) & r->mask)) {
                 r->s[i] = r->s[j];
+                r->tags[i] = r->tags[j];
                 i = j;
             }
         }
         r->s[i] = Slot();
+        r->tags[i] = 0;
         --r->live;
     }
     void clear() {
         if (r && r->live) {
-            for (u32 i = 0; i <= r->mask; ++i) r->s[i] = Slot();
+            memset(static_cast<void*>(r->s.get()), 0, usize(r->mask + 1) * sizeof(Slot));
+            memset(r->tags, 0, r->mask + 1);
             r->live = 0;
         }
     }

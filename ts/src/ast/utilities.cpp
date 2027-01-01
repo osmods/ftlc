@@ -16,9 +16,7 @@ FunctionFlags get_function_flags(Node* node) {
     if (!data) return FunctionFlagsInvalid;
     FunctionFlags flags = FunctionFlagsNormal;
     switch (node->kind) {
-        case KindFunctionDeclaration:
-        case KindFunctionExpression:
-        case KindMethodDeclaration:
+        case KindFunctionDeclaration: case KindFunctionExpression: case KindMethodDeclaration:
             if (data->asterisk_token) flags |= FunctionFlagsGenerator;
             [[fallthrough]];
         case KindArrowFunction:
@@ -146,13 +144,10 @@ Node* get_assignment_target(Node* node) {
                 return nullptr;
             case KindPrefixUnaryExpression:
             case KindPostfixUnaryExpression: return is_increment_or_decrement(parent) ? parent : nullptr;
-            case KindForInStatement:
-            case KindForOfStatement:
+            case KindForInStatement: case KindForOfStatement:
                 if (parent->initializer() == node) return parent;
                 return nullptr;
-            case KindParenthesizedExpression:
-            case KindArrayLiteralExpression:
-            case KindSpreadElement:
+            case KindParenthesizedExpression: case KindArrayLiteralExpression: case KindSpreadElement:
             case KindNonNullExpression: node = parent; break;
             case KindSpreadAssignment: node = parent->parent; break;
             case KindShorthandPropertyAssignment:
@@ -209,22 +204,13 @@ bool is_property_name(Node* node) {
 bool is_identifier_name(Node* node) {
     auto parent = node->parent;
     switch (parent->kind) {
-        case KindPropertyDeclaration:
-        case KindPropertySignature:
-        case KindMethodDeclaration:
-        case KindMethodSignature:
-        case KindGetAccessor:
-        case KindSetAccessor:
-        case KindEnumMember:
-        case KindPropertyAssignment:
+        case KindPropertyDeclaration: case KindPropertySignature: case KindMethodDeclaration: case KindMethodSignature:
+        case KindGetAccessor: case KindSetAccessor: case KindEnumMember: case KindPropertyAssignment:
         case KindPropertyAccessExpression: return parent->name() == node;
         case KindQualifiedName: return parent->as_qualified_name()->right == node;
         case KindBindingElement: return parent->property_name() == node;
         case KindImportSpecifier: return parent->property_name() == node;
-        case KindExportSpecifier:
-        case KindJsxAttribute:
-        case KindJsxSelfClosingElement:
-        case KindJsxOpeningElement:
+        case KindExportSpecifier: case KindJsxAttribute: case KindJsxSelfClosingElement: case KindJsxOpeningElement:
         case KindJsxClosingElement: return true;
     }
     return false;
@@ -323,10 +309,7 @@ bool is_comma_sequence(Node* node) {
 
 bool is_iteration_statement(Node* node, bool look_in_labeled_statements) {
     switch (node->kind) {
-        case KindForStatement:
-        case KindForInStatement:
-        case KindForOfStatement:
-        case KindDoStatement:
+        case KindForStatement: case KindForInStatement: case KindForOfStatement: case KindDoStatement:
         case KindWhileStatement: return true;
         case KindLabeledStatement:
             return look_in_labeled_statements && is_iteration_statement(node->statement(), look_in_labeled_statements);
@@ -421,8 +404,7 @@ u64 name_bit(u32 hash) { return u64(1) << (hash * 0x9E3779B1u >> 26); }
 u64 assigned_name(Node* n, bool root) {
     while (n) {
         switch (n->kind) {
-            case KindParenthesizedExpression:
-            case KindNonNullExpression:
+            case KindParenthesizedExpression: case KindNonNullExpression:
             case KindSatisfiesExpression: n = n->expression(); continue;
             case KindVariableDeclaration:
                 if (is_for_in_statement(n->parent->parent)) return ~u64(0);
@@ -446,9 +428,7 @@ u64 names_in(Node* reference) {
     u64 names = 0;
     for (auto n = reference;; n = n->expression()) {
         switch (n->kind) {
-            case KindParenthesizedExpression:
-            case KindNonNullExpression:
-            case KindSatisfiesExpression: continue;
+            case KindParenthesizedExpression: case KindNonNullExpression: case KindSatisfiesExpression: continue;
             case KindPropertyAccessExpression:
                 if (n->name()->kind != KindIdentifier) return ~u64(0);
                 names |= name_bit(n->name()->as_identifier()->text.a->h);
@@ -610,22 +590,14 @@ bool is_node_descendant_of(Node* node, Node* ancestor) {
 
 ModifierFlags modifier_to_flag(Kind token) {
     switch (token) {
-        case KindStaticKeyword: return ModifierFlagsStatic;
-        case KindPublicKeyword: return ModifierFlagsPublic;
-        case KindProtectedKeyword: return ModifierFlagsProtected;
-        case KindPrivateKeyword: return ModifierFlagsPrivate;
-        case KindAbstractKeyword: return ModifierFlagsAbstract;
-        case KindAccessorKeyword: return ModifierFlagsAccessor;
-        case KindExportKeyword: return ModifierFlagsExport;
-        case KindDeclareKeyword: return ModifierFlagsAmbient;
-        case KindConstKeyword: return ModifierFlagsConst;
-        case KindDefaultKeyword: return ModifierFlagsDefault;
-        case KindAsyncKeyword: return ModifierFlagsAsync;
-        case KindReadonlyKeyword: return ModifierFlagsReadonly;
-        case KindOverrideKeyword: return ModifierFlagsOverride;
-        case KindInKeyword: return ModifierFlagsIn;
-        case KindOutKeyword: return ModifierFlagsOut;
-        case KindDecorator: return ModifierFlagsDecorator;
+        case KindStaticKeyword: return ModifierFlagsStatic; case KindPublicKeyword: return ModifierFlagsPublic;
+        case KindProtectedKeyword: return ModifierFlagsProtected; case KindPrivateKeyword: return ModifierFlagsPrivate;
+        case KindAbstractKeyword: return ModifierFlagsAbstract; case KindAccessorKeyword: return ModifierFlagsAccessor;
+        case KindExportKeyword: return ModifierFlagsExport; case KindDeclareKeyword: return ModifierFlagsAmbient;
+        case KindConstKeyword: return ModifierFlagsConst; case KindDefaultKeyword: return ModifierFlagsDefault;
+        case KindAsyncKeyword: return ModifierFlagsAsync; case KindReadonlyKeyword: return ModifierFlagsReadonly;
+        case KindOverrideKeyword: return ModifierFlagsOverride; case KindInKeyword: return ModifierFlagsIn;
+        case KindOutKeyword: return ModifierFlagsOut; case KindDecorator: return ModifierFlagsDecorator;
     }
     return ModifierFlagsNone;
 }
@@ -704,21 +676,10 @@ bool for_each_return_statement(Node* body, Func<bool(Node*)> visitor) {
     auto traverse = [&](this auto& traverse, Node* node) -> bool {
         switch (node->kind) {
             case KindReturnStatement: return visitor(node);
-            case KindCaseBlock:
-            case KindBlock:
-            case KindIfStatement:
-            case KindDoStatement:
-            case KindWhileStatement:
-            case KindForStatement:
-            case KindForInStatement:
-            case KindForOfStatement:
-            case KindWithStatement:
-            case KindSwitchStatement:
-            case KindCaseClause:
-            case KindDefaultClause:
-            case KindLabeledStatement:
-            case KindTryStatement:
-            case KindCatchClause: return node->for_each_child(traverse);
+            case KindCaseBlock: case KindBlock: case KindIfStatement: case KindDoStatement: case KindWhileStatement:
+            case KindForStatement: case KindForInStatement: case KindForOfStatement: case KindWithStatement:
+            case KindSwitchStatement: case KindCaseClause: case KindDefaultClause: case KindLabeledStatement:
+            case KindTryStatement: case KindCatchClause: return node->for_each_child(traverse);
         }
         return false;
     };
@@ -784,7 +745,7 @@ Node* walk_up_binding_elements_and_patterns(Node* binding) {
 }
 
 bool is_source_file_js(SourceFile* file) {
-    return file->script_kind == Core::ScriptKindJS || file->script_kind == Core::ScriptKindJSX;
+    return file->script_kind == ScriptKindJS || file->script_kind == ScriptKindJSX;
 }
 
 bool is_in_js_file(Node* node) { return node && (node->flags & NodeFlagsJavaScriptFile); }
@@ -910,11 +871,9 @@ Node* get_name_of_declaration(Node* declaration) {
 
 Node* get_non_assigned_name_of_declaration(Node* declaration) {
     switch (declaration->kind) {
-        case KindBinaryExpression:
-        case KindCallExpression: {
+        case KindBinaryExpression: case KindCallExpression: {
             switch (get_assignment_declaration_kind(declaration)) {
-                case JSDeclarationKindProperty:
-                case JSDeclarationKindThisProperty:
+                case JSDeclarationKindProperty: case JSDeclarationKindThisProperty:
                 case JSDeclarationKindExportsProperty: {
                     auto left = declaration->as_binary_expression()->left;
                     if (auto name = get_element_or_property_access_name(left); name) return name;
@@ -1050,12 +1009,8 @@ bool is_element_access_entity_name_expression(Node* node, bool allow_js) {
 
 bool is_dotted_name(Node* node) {
     switch (node->kind) {
-        case KindIdentifier:
-        case KindThisKeyword:
-        case KindSuperKeyword:
-        case KindMetaProperty: return true;
-        case KindPropertyAccessExpression:
-        case KindParenthesizedExpression: return is_dotted_name(node->expression());
+        case KindIdentifier: case KindThisKeyword: case KindSuperKeyword: case KindMetaProperty: return true;
+        case KindPropertyAccessExpression: case KindParenthesizedExpression: return is_dotted_name(node->expression());
     }
     return false;
 }
@@ -1086,14 +1041,14 @@ bool is_external_or_commonjs_module(SourceFile* file) {
     return file->external_module_indicator || file->commonjs_module_indicator;
 }
 
-bool is_effective_external_module(SourceFile* node, Core::CompilerOptions* compiler_options) {
+bool is_effective_external_module(SourceFile* node, CompilerOptions* compiler_options) {
     return is_external_module(node)
         || is_commonjs_containing_module_kind(compiler_options->get_emit_module_kind())
         && node->commonjs_module_indicator;
 }
 
-bool is_commonjs_containing_module_kind(Core::ModuleKind kind) {
-    return kind == Core::ModuleKindCommonJS || Core::ModuleKindNode16 <= kind && kind <= Core::ModuleKindNodeNext;
+bool is_commonjs_containing_module_kind(ModuleKind kind) {
+    return kind == ModuleKindCommonJS || ModuleKindNode16 <= kind && kind <= ModuleKindNodeNext;
 }
 
 bool is_global_scope_augmentation(Node* node) {
@@ -1191,22 +1146,11 @@ Node* get_this_container(Node* node, bool include_arrow_functions, bool include_
             case KindArrowFunction:
                 if (include_arrow_functions) return node;
                 break;
-            case KindFunctionDeclaration:
-            case KindFunctionExpression:
-            case KindModuleDeclaration:
-            case KindClassStaticBlockDeclaration:
-            case KindPropertyDeclaration:
-            case KindPropertySignature:
-            case KindMethodDeclaration:
-            case KindMethodSignature:
-            case KindConstructor:
-            case KindGetAccessor:
-            case KindSetAccessor:
-            case KindCallSignature:
-            case KindConstructSignature:
-            case KindIndexSignature:
-            case KindEnumDeclaration:
-            case KindSourceFile: return node;
+            case KindFunctionDeclaration: case KindFunctionExpression: case KindModuleDeclaration:
+            case KindClassStaticBlockDeclaration: case KindPropertyDeclaration: case KindPropertySignature:
+            case KindMethodDeclaration: case KindMethodSignature: case KindConstructor: case KindGetAccessor:
+            case KindSetAccessor: case KindCallSignature: case KindConstructSignature: case KindIndexSignature:
+            case KindEnumDeclaration: case KindSourceFile: return node;
         }
     }
 }
@@ -1241,20 +1185,19 @@ bool is_any_import_syntax(Node* node) {
     return node_kind_is(node, few<Kind>(KindImportDeclaration, KindImportEqualsDeclaration));
 }
 
-bool is_json_source_file(SourceFile* file) { return file->script_kind == Core::ScriptKindJSON; }
+bool is_json_source_file(SourceFile* file) { return file->script_kind == ScriptKindJSON; }
 bool is_in_json_file(Node* node) { return (node->flags & NodeFlagsJsonFile) != NodeFlags(0); }
 
 Node* get_external_module_name(Node* node) {
     switch (node->kind) {
-        case KindImportDeclaration:
-        case KindJSImportDeclaration:
+        case KindImportDeclaration: case KindJSImportDeclaration:
         case KindExportDeclaration: return node->module_specifier();
         case KindImportEqualsDeclaration:
             if (node->as_import_equals_declaration()->module_reference->kind == KindExternalModuleReference)
                 return node->as_import_equals_declaration()->module_reference->expression();
             return nullptr;
         case KindImportType: return get_import_type_node_literal(node);
-        case KindCallExpression: return Core::first_or_nil(node->arguments());
+        case KindCallExpression: return first_or_nil(node->arguments());
         case KindModuleDeclaration:
             if (is_string_literal(node->as_module_declaration()->name())) return node->as_module_declaration()->name();
             return nullptr;
@@ -1268,8 +1211,7 @@ bool has_import_attributes(Node* node) {
 
 Node* get_import_attributes(Node* node) {
     switch (node->kind) {
-        case KindImportDeclaration:
-        case KindJSImportDeclaration: return node->as_import_declaration()->attributes;
+        case KindImportDeclaration: case KindJSImportDeclaration: return node->as_import_declaration()->attributes;
         case KindExportDeclaration: return node->as_export_declaration()->attributes;
         case KindImportType: return node->as_import_type_node()->attributes;
     }
@@ -1288,40 +1230,16 @@ Node* get_import_type_node_literal(Node* node) {
 
 bool is_expression_node(Node* node) {
     switch (node->kind) {
-        case KindSuperKeyword:
-        case KindNullKeyword:
-        case KindTrueKeyword:
-        case KindFalseKeyword:
-        case KindRegularExpressionLiteral:
-        case KindArrayLiteralExpression:
-        case KindObjectLiteralExpression:
-        case KindPropertyAccessExpression:
-        case KindElementAccessExpression:
-        case KindCallExpression:
-        case KindNewExpression:
-        case KindTaggedTemplateExpression:
-        case KindAsExpression:
-        case KindTypeAssertionExpression:
-        case KindSatisfiesExpression:
-        case KindNonNullExpression:
-        case KindParenthesizedExpression:
-        case KindFunctionExpression:
-        case KindClassExpression:
-        case KindArrowFunction:
-        case KindVoidExpression:
-        case KindDeleteExpression:
-        case KindTypeOfExpression:
-        case KindPrefixUnaryExpression:
-        case KindPostfixUnaryExpression:
-        case KindBinaryExpression:
-        case KindConditionalExpression:
-        case KindSpreadElement:
-        case KindTemplateExpression:
-        case KindOmittedExpression:
-        case KindJsxElement:
-        case KindJsxSelfClosingElement:
-        case KindJsxFragment:
-        case KindYieldExpression:
+        case KindSuperKeyword: case KindNullKeyword: case KindTrueKeyword: case KindFalseKeyword:
+        case KindRegularExpressionLiteral: case KindArrayLiteralExpression: case KindObjectLiteralExpression:
+        case KindPropertyAccessExpression: case KindElementAccessExpression: case KindCallExpression:
+        case KindNewExpression: case KindTaggedTemplateExpression: case KindAsExpression:
+        case KindTypeAssertionExpression: case KindSatisfiesExpression: case KindNonNullExpression:
+        case KindParenthesizedExpression: case KindFunctionExpression: case KindClassExpression: case KindArrowFunction:
+        case KindVoidExpression: case KindDeleteExpression: case KindTypeOfExpression: case KindPrefixUnaryExpression:
+        case KindPostfixUnaryExpression: case KindBinaryExpression: case KindConditionalExpression:
+        case KindSpreadElement: case KindTemplateExpression: case KindOmittedExpression: case KindJsxElement:
+        case KindJsxSelfClosingElement: case KindJsxFragment: case KindYieldExpression:
         case KindAwaitExpression: return true;
         case KindMetaProperty: return !is_import_call(node->parent) || node->parent->expression() != node;
         case KindExpressionWithTypeArguments: return !is_heritage_clause(node->parent);
@@ -1337,10 +1255,7 @@ bool is_expression_node(Node* node) {
                 || is_jsdoc_name_reference(node->parent) || is_jsx_tag_name(node))
                 return true;
             [[fallthrough]];
-        case KindNumericLiteral:
-        case KindBigIntLiteral:
-        case KindStringLiteral:
-        case KindNoSubstitutionTemplateLiteral:
+        case KindNumericLiteral: case KindBigIntLiteral: case KindStringLiteral: case KindNoSubstitutionTemplateLiteral:
         case KindThisKeyword: return is_in_expression_context(node);
         default: return false;
     }
@@ -1349,48 +1264,28 @@ bool is_expression_node(Node* node) {
 bool is_in_expression_context(Node* node) {
     auto parent = node->parent;
     switch (parent->kind) {
-        case KindVariableDeclaration:
-        case KindParameter:
-        case KindPropertyDeclaration:
-        case KindPropertySignature:
-        case KindEnumMember:
-        case KindPropertyAssignment:
-        case KindBindingElement: return parent->initializer() == node;
-        case KindExpressionStatement:
-        case KindIfStatement:
-        case KindDoStatement:
-        case KindWhileStatement:
-        case KindReturnStatement:
-        case KindWithStatement:
-        case KindSwitchStatement:
-        case KindCaseClause:
-        case KindDefaultClause:
-        case KindThrowStatement:
-        case KindTypeAssertionExpression:
-        case KindAsExpression:
-        case KindTemplateSpan:
-        case KindComputedPropertyName:
+        case KindVariableDeclaration: case KindParameter: case KindPropertyDeclaration: case KindPropertySignature:
+        case KindEnumMember: case KindPropertyAssignment: case KindBindingElement: return parent->initializer() == node;
+        case KindExpressionStatement: case KindIfStatement: case KindDoStatement: case KindWhileStatement:
+        case KindReturnStatement: case KindWithStatement: case KindSwitchStatement: case KindCaseClause:
+        case KindDefaultClause: case KindThrowStatement: case KindTypeAssertionExpression: case KindAsExpression:
+        case KindTemplateSpan: case KindComputedPropertyName:
         case KindSatisfiesExpression: return parent->expression() == node;
         case KindForStatement: {
             auto s = parent->as_for_statement();
             return s->initializer == node && s->initializer->kind != KindVariableDeclarationList || s->condition == node
                 || s->incrementor == node;
         }
-        case KindForInStatement:
-        case KindForOfStatement: {
+        case KindForInStatement: case KindForOfStatement: {
             auto s = parent->as_for_in_or_of_statement();
             return s->initializer == node && s->initializer->kind != KindVariableDeclarationList
                 || s->expression == node;
         }
-        case KindDecorator:
-        case KindJsxExpression:
-        case KindJsxSpreadAttribute:
-        case KindSpreadAssignment: return true;
+        case KindDecorator: case KindJsxExpression: case KindJsxSpreadAttribute: case KindSpreadAssignment: return true;
         case KindExpressionWithTypeArguments: return parent->expression() == node && !is_part_of_type_node(parent);
         case KindShorthandPropertyAssignment:
             return parent->as_shorthand_property_assignment()->object_assignment_initializer == node;
-        case KindFunctionExpression:
-        case KindClassExpression: return parent->name() != node;
+        case KindFunctionExpression: case KindClassExpression: return parent->name() != node;
         default: return is_expression_node(parent);
     }
 }
@@ -1399,17 +1294,9 @@ bool is_part_of_type_node(Node* node) {
     auto kind = node->kind;
     if (kind >= KindFirstTypeNode && kind <= KindLastTypeNode) return true;
     switch (node->kind) {
-        case KindAnyKeyword:
-        case KindUnknownKeyword:
-        case KindNumberKeyword:
-        case KindBigIntKeyword:
-        case KindStringKeyword:
-        case KindBooleanKeyword:
-        case KindSymbolKeyword:
-        case KindObjectKeyword:
-        case KindUndefinedKeyword:
-        case KindNullKeyword:
-        case KindNeverKeyword: return true;
+        case KindAnyKeyword: case KindUnknownKeyword: case KindNumberKeyword: case KindBigIntKeyword:
+        case KindStringKeyword: case KindBooleanKeyword: case KindSymbolKeyword: case KindObjectKeyword:
+        case KindUndefinedKeyword: case KindNullKeyword: case KindNeverKeyword: return true;
         case KindVoidKeyword: return node->parent->kind != KindVoidExpression;
         case KindExpressionWithTypeArguments: return is_part_of_type_expression_with_type_arguments(node);
         case KindTypeParameter: return node->parent->kind == KindMappedType || node->parent->kind == KindInferType;
@@ -1421,8 +1308,7 @@ bool is_part_of_type_node(Node* node) {
                 return is_part_of_type_node_in_parent(parent);
             return is_part_of_type_node_in_parent(node);
         }
-        case KindQualifiedName:
-        case KindPropertyAccessExpression:
+        case KindQualifiedName: case KindPropertyAccessExpression:
         case KindThisKeyword: return is_part_of_type_node_in_parent(node);
     }
     return false;
@@ -1436,24 +1322,12 @@ bool is_part_of_type_node_in_parent(Node* node) {
     switch (parent->kind) {
         case KindExpressionWithTypeArguments: return is_part_of_type_expression_with_type_arguments(parent);
         case KindTypeParameter: return node == parent->as_type_parameter_declaration()->constraint;
-        case KindVariableDeclaration:
-        case KindParameter:
-        case KindPropertyDeclaration:
-        case KindPropertySignature:
-        case KindFunctionDeclaration:
-        case KindFunctionExpression:
-        case KindArrowFunction:
-        case KindConstructor:
-        case KindMethodDeclaration:
-        case KindMethodSignature:
-        case KindGetAccessor:
-        case KindSetAccessor:
-        case KindCallSignature:
-        case KindConstructSignature:
-        case KindIndexSignature:
+        case KindVariableDeclaration: case KindParameter: case KindPropertyDeclaration: case KindPropertySignature:
+        case KindFunctionDeclaration: case KindFunctionExpression: case KindArrowFunction: case KindConstructor:
+        case KindMethodDeclaration: case KindMethodSignature: case KindGetAccessor: case KindSetAccessor:
+        case KindCallSignature: case KindConstructSignature: case KindIndexSignature:
         case KindTypeAssertionExpression: return node == parent->type();
-        case KindCallExpression:
-        case KindNewExpression:
+        case KindCallExpression: case KindNewExpression:
         case KindTaggedTemplateExpression: return Slices::contains(parent->type_arguments(), node);
     }
     return false;
@@ -1510,8 +1384,7 @@ bool is_question_token(Node* node) { return node && node->kind == KindQuestionTo
 Str entity_name_to_string(Node* name, Func<Str(Node*)> get_text_of_node) {
     switch (name->kind) {
         case KindThisKeyword: return "this";
-        case KindIdentifier:
-        case KindPrivateIdentifier:
+        case KindIdentifier: case KindPrivateIdentifier:
             if (node_is_synthesized(name) || get_text_of_node == nullptr) return name->text();
             return get_text_of_node(name);
         case KindQualifiedName:
@@ -1534,12 +1407,8 @@ Str get_text_of_property_name(Node* name) {
 
 Tup2<Str, bool> try_get_text_of_property_name(Node* name) {
     switch (name->kind) {
-        case KindIdentifier:
-        case KindPrivateIdentifier:
-        case KindStringLiteral:
-        case KindNumericLiteral:
-        case KindBigIntLiteral:
-        case KindNoSubstitutionTemplateLiteral: return {name->text(), true};
+        case KindIdentifier: case KindPrivateIdentifier: case KindStringLiteral: case KindNumericLiteral:
+        case KindBigIntLiteral: case KindNoSubstitutionTemplateLiteral: return {name->text(), true};
         case KindComputedPropertyName:
             if (is_string_or_numeric_literal_like(name->expression())) return {name->expression()->text(), true};
             break;
@@ -1564,21 +1433,10 @@ Node* get_enclosing_block_scope_container(Node* node) {
 
 bool is_block_scope(Node* node, Node* parent_node) {
     switch (node->kind) {
-        case KindSourceFile:
-        case KindCaseBlock:
-        case KindCatchClause:
-        case KindModuleDeclaration:
-        case KindForStatement:
-        case KindForInStatement:
-        case KindForOfStatement:
-        case KindConstructor:
-        case KindMethodDeclaration:
-        case KindGetAccessor:
-        case KindSetAccessor:
-        case KindFunctionDeclaration:
-        case KindFunctionExpression:
-        case KindArrowFunction:
-        case KindPropertyDeclaration:
+        case KindSourceFile: case KindCaseBlock: case KindCatchClause: case KindModuleDeclaration:
+        case KindForStatement: case KindForInStatement: case KindForOfStatement: case KindConstructor:
+        case KindMethodDeclaration: case KindGetAccessor: case KindSetAccessor: case KindFunctionDeclaration:
+        case KindFunctionExpression: case KindArrowFunction: case KindPropertyDeclaration:
         case KindClassStaticBlockDeclaration: return true;
         case KindBlock: return !is_function_like_or_class_static_block_declaration(parent_node);
     }
@@ -1624,15 +1482,12 @@ ModuleInstanceState get_module_instance_state_cached(Node* node, Slice<Node*> an
 ModuleInstanceState get_module_instance_state_worker(Node* node, Slice<Node*> ancestors,
                                                      HashMap<NodeId, ModuleInstanceState> visited) {
     switch (node->kind) {
-        case KindInterfaceDeclaration:
-        case KindTypeAliasDeclaration:
+        case KindInterfaceDeclaration: case KindTypeAliasDeclaration:
         case KindJSTypeAliasDeclaration: return ModuleInstanceStateNonInstantiated;
         case KindEnumDeclaration:
             if (is_enum_const(node)) return ModuleInstanceStateConstEnumOnly;
             break;
-        case KindImportDeclaration:
-        case KindJSImportDeclaration:
-        case KindImportEqualsDeclaration:
+        case KindImportDeclaration: case KindJSImportDeclaration: case KindImportEqualsDeclaration:
             if (!has_syntactic_modifier(node, ModifierFlagsExport)) return ModuleInstanceStateNonInstantiated;
             break;
         case KindExportDeclaration: {
@@ -1714,8 +1569,7 @@ bool is_internal_module_import_equals_declaration(Node* node) {
 
 bool is_const_assertion(Node* node) {
     switch (node->kind) {
-        case KindAsExpression:
-        case KindTypeAssertionExpression: return is_const_type_reference(node->type());
+        case KindAsExpression: case KindTypeAssertionExpression: return is_const_type_reference(node->type());
     }
     return false;
 }
@@ -1754,8 +1608,7 @@ Node* get_first_identifier(Node* node) {
 
 Node* get_namespace_declaration_node(Node* node) {
     switch (node->kind) {
-        case KindImportDeclaration:
-        case KindJSImportDeclaration: {
+        case KindImportDeclaration: case KindJSImportDeclaration: {
             auto import_clause = node->import_clause();
             if (import_clause && import_clause->as_import_clause()->named_bindings
                 && is_namespace_import(import_clause->as_import_clause()->named_bindings))
@@ -1775,45 +1628,42 @@ Node* get_namespace_declaration_node(Node* node) {
 
 bool module_export_name_is_default(Node* node) { return node->text() == internal_symbol_name_default; }
 
-Core::ModuleKind get_implied_node_format_for_file(TsPath::RootedFilePath file_name, Str package_json_type) {
-    Core::ModuleKind implied_node_format = Core::ResolutionModeNone;
-    if (file_name.extension_is_one_of(few<Str>(TsPath::extension_dmts, TsPath::extension_mts, TsPath::extension_mjs))) {
-        implied_node_format = Core::ResolutionModeESM;
+ModuleKind get_implied_node_format_for_file(RootedFilePath file_name, Str package_json_type) {
+    ModuleKind implied_node_format = ResolutionModeNone;
+    if (file_name.extension_is_one_of(few<Str>(extension_dmts, extension_mts, extension_mjs))) {
+        implied_node_format = ResolutionModeESM;
+    } else if (file_name.extension_is_one_of(few<Str>(extension_dcts, extension_cts, extension_cjs))) {
+        implied_node_format = ResolutionModeCommonJS;
     } else if (file_name.extension_is_one_of(
-                   few<Str>(TsPath::extension_dcts, TsPath::extension_cts, TsPath::extension_cjs))) {
-        implied_node_format = Core::ResolutionModeCommonJS;
-    } else if (file_name.extension_is_one_of(few<Str>(TsPath::extension_dts, TsPath::extension_ts,
-                                                      TsPath::extension_tsx, TsPath::extension_js,
-                                                      TsPath::extension_jsx))) {
-        implied_node_format = package_json_type == "module" ? Core::ResolutionModeESM : Core::ResolutionModeCommonJS;
+                   few<Str>(extension_dts, extension_ts, extension_tsx, extension_js, extension_jsx))) {
+        implied_node_format = package_json_type == "module" ? ResolutionModeESM : ResolutionModeCommonJS;
     }
     return implied_node_format;
 }
 
-Core::ModuleKind get_emit_module_format_of_file_worker(TsPath::RootedFilePath file_name, Core::CompilerOptions* options,
-                                                       SourceFileMetaData source_file_meta_data) {
+ModuleKind get_emit_module_format_of_file_worker(RootedFilePath file_name, CompilerOptions* options,
+                                                 SourceFileMetaData source_file_meta_data) {
     auto result =
         get_implied_node_format_for_emit_worker(file_name, options->get_emit_module_kind(), source_file_meta_data);
-    if (result != Core::ModuleKindNone) return result;
+    if (result != ModuleKindNone) return result;
     return options->get_emit_module_kind();
 }
 
-Core::ModuleKind get_implied_node_format_for_emit_worker(TsPath::RootedFilePath file_name,
-                                                         Core::ModuleKind emit_module_kind,
-                                                         SourceFileMetaData source_file_meta_data) {
-    if (Core::ModuleKindNode16 <= emit_module_kind && emit_module_kind <= Core::ModuleKindNodeNext)
+ModuleKind get_implied_node_format_for_emit_worker(RootedFilePath file_name, ModuleKind emit_module_kind,
+                                                   SourceFileMetaData source_file_meta_data) {
+    if (ModuleKindNode16 <= emit_module_kind && emit_module_kind <= ModuleKindNodeNext)
         return source_file_meta_data.implied_node_format;
-    if (source_file_meta_data.implied_node_format == Core::ModuleKindCommonJS
+    if (source_file_meta_data.implied_node_format == ModuleKindCommonJS
         && (source_file_meta_data.package_json_type == "commonjs"
-            || file_name.extension_is_one_of(few<Str>(TsPath::extension_cjs, TsPath::extension_cts)))) {
-        return Core::ModuleKindCommonJS;
+            || file_name.extension_is_one_of(few<Str>(extension_cjs, extension_cts)))) {
+        return ModuleKindCommonJS;
     }
-    if (source_file_meta_data.implied_node_format == Core::ModuleKindESNext
+    if (source_file_meta_data.implied_node_format == ModuleKindESNext
         && (source_file_meta_data.package_json_type == "module"
-            || file_name.extension_is_one_of(few<Str>(TsPath::extension_mjs, TsPath::extension_mts)))) {
-        return Core::ModuleKindESNext;
+            || file_name.extension_is_one_of(few<Str>(extension_mjs, extension_mts)))) {
+        return ModuleKindESNext;
     }
-    return Core::ModuleKindNone;
+    return ModuleKindNone;
 }
 
 Node* get_declaration_container(Node* node) {
@@ -1833,12 +1683,8 @@ bool is_non_local_alias(Symbol* symbol, SymbolFlags excludes) {
 
 bool is_alias_symbol_declaration(Node* node) {
     switch (node->kind) {
-        case KindImportEqualsDeclaration:
-        case KindNamespaceExportDeclaration:
-        case KindNamespaceImport:
-        case KindNamespaceExport:
-        case KindImportSpecifier:
-        case KindExportSpecifier: return true;
+        case KindImportEqualsDeclaration: case KindNamespaceExportDeclaration: case KindNamespaceImport:
+        case KindNamespaceExport: case KindImportSpecifier: case KindExportSpecifier: return true;
         case KindImportClause: return node->as_import_clause()->name() != nullptr;
         case KindExportAssignment: return expression_is_alias(node->expression());
         case KindVariableDeclaration:
@@ -1928,11 +1774,11 @@ bool is_require_call(Node* node, bool require_string_literal_like_argument) {
     return !require_string_literal_like_argument || is_string_literal_like(call->arguments->nodes[0]);
 }
 
-Str get_jsx_implicit_import_base(Core::CompilerOptions* compiler_options, SourceFile* file) {
+Str get_jsx_implicit_import_base(CompilerOptions* compiler_options, SourceFile* file) {
     auto jsx_import_source_pragma = get_pragma_from_source_file(file, "jsximportsource");
     auto jsx_runtime_pragma = get_pragma_from_source_file(file, "jsxruntime");
     if (get_pragma_argument(jsx_runtime_pragma, "factory") == "classic") return "";
-    if (compiler_options->jsx == Core::JsxEmitReactJSX || compiler_options->jsx == Core::JsxEmitReactJSXDev
+    if (compiler_options->jsx == JsxEmitReactJSX || compiler_options->jsx == JsxEmitReactJSXDev
         || compiler_options->jsx_import_source != "" || jsx_import_source_pragma
         || get_pragma_argument(jsx_runtime_pragma, "factory") == "automatic") {
         auto result = get_pragma_argument(jsx_import_source_pragma, "factory");
@@ -1943,9 +1789,9 @@ Str get_jsx_implicit_import_base(Core::CompilerOptions* compiler_options, Source
     return "";
 }
 
-Str get_jsx_runtime_import(Str base, Core::CompilerOptions* options) {
+Str get_jsx_runtime_import(Str base, CompilerOptions* options) {
     if (base == "") return base;
-    return base + "/" + (options->jsx == Core::JsxEmitReactJSXDev ? Str("jsx-dev-runtime") : "jsx-runtime");
+    return base + "/" + (options->jsx == JsxEmitReactJSXDev ? Str("jsx-dev-runtime") : "jsx-runtime");
 }
 
 Pragma* get_pragma_from_source_file(SourceFile* file, Str name) {
@@ -1999,14 +1845,14 @@ bool is_module_exports_access_expression(Node* node) {
     return false;
 }
 
-bool is_check_js_enabled_for_file(SourceFile* source_file, Core::CompilerOptions* compiler_options) {
+bool is_check_js_enabled_for_file(SourceFile* source_file, CompilerOptions* compiler_options) {
     if (source_file->check_js_directive) return source_file->check_js_directive->enabled;
-    return compiler_options->check_js == Core::TSTrue;
+    return compiler_options->check_js == TSTrue;
 }
 
-bool is_plain_js_file(SourceFile* file, Core::Tristate check_js) {
-    return file && (file->script_kind == Core::ScriptKindJS || file->script_kind == Core::ScriptKindJSX)
-        && !file->check_js_directive && check_js == Core::TSUnknown;
+bool is_plain_js_file(SourceFile* file, Tristate check_js) {
+    return file && (file->script_kind == ScriptKindJS || file->script_kind == ScriptKindJSX)
+        && !file->check_js_directive && check_js == TSUnknown;
 }
 
 Node* get_leftmost_access_expression(Node* expr) {
@@ -2018,8 +1864,7 @@ bool is_type_only_import_declaration(Node* node) {
     switch (node->kind) {
         case KindImportSpecifier: return node->is_type_only() || node->parent->parent->is_type_only();
         case KindNamespaceImport: return node->parent->is_type_only();
-        case KindImportClause:
-        case KindImportEqualsDeclaration: return node->is_type_only();
+        case KindImportClause: case KindImportEqualsDeclaration: return node->is_type_only();
     }
     return false;
 }
@@ -2043,9 +1888,7 @@ bool is_type_only_import_or_export_declaration(Node* node) {
 bool is_exclusively_type_only_import_or_export(Node* node) {
     switch (node->kind) {
         case KindExportDeclaration: return node->is_type_only();
-        case KindImportDeclaration:
-        case KindJSImportDeclaration:
-        case KindJSDocImportTag:
+        case KindImportDeclaration: case KindJSImportDeclaration: case KindJSDocImportTag:
             if (auto import_clause = node->import_clause(); import_clause)
                 return import_clause->as_import_clause()->is_type_only();
             break;
@@ -2131,13 +1974,8 @@ bool is_shorthand_property_name_use_site(Node* use_site) {
 
 Str get_property_name_for_property_name_node(Node* name) {
     switch (name->kind) {
-        case KindIdentifier:
-        case KindPrivateIdentifier:
-        case KindStringLiteral:
-        case KindNoSubstitutionTemplateLiteral:
-        case KindNumericLiteral:
-        case KindBigIntLiteral:
-        case KindJsxNamespacedName: return name->text();
+        case KindIdentifier: case KindPrivateIdentifier: case KindStringLiteral: case KindNoSubstitutionTemplateLiteral:
+        case KindNumericLiteral: case KindBigIntLiteral: case KindJsxNamespacedName: return name->text();
         case KindComputedPropertyName: {
             auto name_expression = name->expression();
             if (is_string_or_numeric_literal_like(name_expression)) return name_expression->text();
@@ -2159,8 +1997,7 @@ bool is_part_of_type_only_import_or_export_declaration(Node* node) {
 bool is_emittable_import(Node* node) {
     switch (node->kind) {
         case KindImportDeclaration: return node->import_clause() && !node->import_clause()->is_type_only();
-        case KindExportDeclaration:
-        case KindImportEqualsDeclaration: return !node->is_type_only();
+        case KindExportDeclaration: case KindImportEqualsDeclaration: return !node->is_type_only();
         case KindCallExpression: return is_import_call(node);
     }
     return false;
@@ -2244,15 +2081,10 @@ Node* get_non_augmentation_declaration(Symbol* symbol) {
 
 bool is_type_declaration(Node* node) {
     switch (node->kind) {
-        case KindTypeParameter:
-        case KindClassDeclaration:
-        case KindInterfaceDeclaration:
-        case KindTypeAliasDeclaration:
-        case KindJSTypeAliasDeclaration:
-        case KindEnumDeclaration: return true;
+        case KindTypeParameter: case KindClassDeclaration: case KindInterfaceDeclaration: case KindTypeAliasDeclaration:
+        case KindJSTypeAliasDeclaration: case KindEnumDeclaration: return true;
         case KindImportClause: return node->is_type_only() && node->as_import_clause()->name();
-        case KindImportSpecifier:
-        case KindExportSpecifier: return node->parent->parent->is_type_only();
+        case KindImportSpecifier: case KindExportSpecifier: return node->parent->parent->is_type_only();
         default: return false;
     }
 }
@@ -2267,13 +2099,12 @@ bool is_right_side_of_qualified_name_or_property_access(Node* node) {
     return false;
 }
 
-bool should_transform_import_call(TsPath::RootedFilePath file_name, Core::CompilerOptions* options,
-                                  Core::ModuleKind implied_node_format_for_emit) {
+bool should_transform_import_call(RootedFilePath file_name, CompilerOptions* options,
+                                  ModuleKind implied_node_format_for_emit) {
     auto module_kind = options->get_emit_module_kind();
-    if (Core::ModuleKindNode16 <= module_kind && module_kind <= Core::ModuleKindNodeNext
-        || module_kind == Core::ModuleKindPreserve)
+    if (ModuleKindNode16 <= module_kind && module_kind <= ModuleKindNodeNext || module_kind == ModuleKindPreserve)
         return false;
-    return implied_node_format_for_emit < Core::ModuleKindES2015;
+    return implied_node_format_for_emit < ModuleKindES2015;
 }
 
 bool has_question_token(Node* node) { return is_question_token(node->question_token()); }
@@ -2290,7 +2121,7 @@ int index_of_node(Slice<Node*> nodes, Node* node) {
     return -1;
 }
 
-int compare_node_positions(Node* n1, Node* n2) { return Core::compare_text_ranges(n1->loc, n2->loc); }
+int compare_node_positions(Node* n1, Node* n2) { return compare_text_ranges(n1->loc, n2->loc); }
 
 bool is_unterminated_literal(Node* node) {
     return is_literal_kind(node->kind) && (node->literal_like_data()->token_flags & TokenFlagsUnterminated)
@@ -2301,7 +2132,7 @@ bool is_unterminated_literal(Node* node) {
 bool is_initialized_property(Node* member) { return member->kind == KindPropertyDeclaration && member->initializer(); }
 bool has_decorators(Node* node) { return has_syntactic_modifier(node, ModifierFlagsDecorator); }
 
-HasFileName* new_has_file_name(TsPath::RootedFilePath file_name, TsPath::PathKey path) {
+HasFileName* new_has_file_name(RootedFilePath file_name, PathKey path) {
     return ::build<HasFileNameImpl>([&](HasFileNameImpl& o_) {
         o_.file_name_ = file_name;
         o_.path = path;
@@ -2344,14 +2175,9 @@ Node* get_host_signature_from_jsdoc(Node* node) {
 Node* get_next_jsdoc_comment_location(Node* node) {
     if (auto parent = node->parent; parent) {
         switch (parent->kind) {
-            case KindPropertyAssignment:
-            case KindExportAssignment:
-            case KindPropertyDeclaration:
-            case KindVariableDeclaration:
-            case KindSatisfiesExpression:
-            case KindReturnStatement:
-            case KindVariableStatement:
-            case KindExpressionStatement: return parent;
+            case KindPropertyAssignment: case KindExportAssignment: case KindPropertyDeclaration:
+            case KindVariableDeclaration: case KindSatisfiesExpression: case KindReturnStatement:
+            case KindVariableStatement: case KindExpressionStatement: return parent;
             case KindVariableDeclarationList:
                 if (parent->as_variable_declaration_list()->declarations->nodes[0] == node) return parent;
                 break;
@@ -2366,10 +2192,7 @@ bool is_import_or_import_equals_declaration(Node* node) {
 
 bool is_primitive_literal_value(Node* node, bool include_big_int) {
     switch (node->kind) {
-        case KindTrueKeyword:
-        case KindFalseKeyword:
-        case KindNumericLiteral:
-        case KindStringLiteral:
+        case KindTrueKeyword: case KindFalseKeyword: case KindNumericLiteral: case KindStringLiteral:
         case KindNoSubstitutionTemplateLiteral: return true;
         case KindBigIntLiteral: return include_big_int;
         case KindPrefixUnaryExpression:
@@ -2416,7 +2239,7 @@ bool has_context_sensitive_parameters(Node* node) {
     if (node->type_parameters() == nullptr) {
         if (Core::some(node->parameters(), [&](Node* p) { return p->type() == nullptr; })) return true;
         if (!is_arrow_function(node)) {
-            auto parameter = Core::first_or_nil(node->parameters());
+            auto parameter = first_or_nil(node->parameters());
             if (!parameter || !is_this_parameter(parameter))
                 return (node->flags & NodeFlagsContainsThis) != NodeFlags(0);
         }
@@ -2452,9 +2275,7 @@ bool node_can_be_decorated(bool use_legacy_decorators, Node* node, Node* parent,
                 && (use_legacy_decorators && is_class_declaration(parent)
                     || !use_legacy_decorators && is_class_like(parent) && !has_abstract_modifier(node)
                         && !has_ambient_modifier(node));
-        case KindGetAccessor:
-        case KindSetAccessor:
-        case KindMethodDeclaration:
+        case KindGetAccessor: case KindSetAccessor: case KindMethodDeclaration:
             return parent && node->body()
                 && (use_legacy_decorators && is_class_declaration(parent)
                     || !use_legacy_decorators && is_class_like(parent));
@@ -2508,14 +2329,11 @@ bool node_or_child_is_decorated(bool use_legacy_decorators, Node* node, Node* pa
 
 bool child_is_decorated(bool use_legacy_decorators, Node* node, Node* parent) {
     switch (node->kind) {
-        case KindClassDeclaration:
-        case KindClassExpression:
+        case KindClassDeclaration: case KindClassExpression:
             return Core::some(node->members(), [&](Node* m) {
                 return node_or_child_is_decorated(use_legacy_decorators, m, node, parent);
             });
-        case KindMethodDeclaration:
-        case KindSetAccessor:
-        case KindConstructor:
+        case KindMethodDeclaration: case KindSetAccessor: case KindConstructor:
             return Core::some(node->parameters(),
                               [&](Node* p) { return node_is_decorated(use_legacy_decorators, p, node, parent); });
         default: return false;
@@ -2562,8 +2380,7 @@ Node* get_rest_parameter_element_type(Node* node) {
     if (!node) return node;
     if (node->kind == KindArrayType) return node->as_array_type_node()->element_type;
     if (node->kind == KindTypeReference && node->as_type_reference_node()->NodeWithTypeArgumentsBase::type_arguments)
-        return Core::first_or_nil<Node*>(
-            node->as_type_reference_node()->NodeWithTypeArgumentsBase::type_arguments->nodes);
+        return first_or_nil<Node*>(node->as_type_reference_node()->NodeWithTypeArgumentsBase::type_arguments->nodes);
     return nullptr;
 }
 
@@ -2607,9 +2424,7 @@ bool is_named_evaluation_source(Node* node) {
         case KindPropertyDeclaration: return node->initializer() != nullptr;
         case KindBinaryExpression:
             switch (node->as_binary_expression()->operator_token->kind) {
-                case KindEqualsToken:
-                case KindAmpersandAmpersandEqualsToken:
-                case KindBarBarEqualsToken:
+                case KindEqualsToken: case KindAmpersandAmpersandEqualsToken: case KindBarBarEqualsToken:
                 case KindQuestionQuestionEqualsToken: return is_identifier(node->as_binary_expression()->left);
             }
             break;

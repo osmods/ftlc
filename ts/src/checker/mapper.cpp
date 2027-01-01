@@ -48,8 +48,6 @@ Type* SimpleTypeMapper::map(Type* t) {
     return t;
 }
 
-bool SimpleTypeMapper::maps_this_only() { return is_this_type_parameter(source); }
-
 Type* ArrayTypeMapper::map(Type* t) {
     if (UNLIKELY(sources.n >= 16)) {
         int i = find_long(reinterpret_cast<const Packed*>(sources.p.get()), sources.n, P<Type>(t).v);
@@ -60,26 +58,16 @@ Type* ArrayTypeMapper::map(Type* t) {
     return t;
 }
 
-bool ArrayTypeMapper::maps_this_only() { return len(sources) == 1 && is_this_type_parameter(sources[0]); }
-
 Type* ArrayToSingleTypeMapper::map(Type* t) {
     if (Slices::contains(sources, t)) return target;
     return t;
 }
-
-bool ArrayToSingleTypeMapper::maps_this_only() { return len(sources) == 1 && is_this_type_parameter(sources[0]); }
 
 Type* DeferredTypeMapper::map(Type* t) {
     for (auto [i, s] : enumerate(sources))
         if (t == s) return targets[i]();
     return t;
 }
-
-bool DeferredTypeMapper::maps_this_only() { return len(sources) == 1 && is_this_type_parameter(sources[0]); }
-
-Type* FunctionTypeMapper::map(Type* t) { return fn(t); }
-
-Type* MergedTypeMapper::map(Type* t) { return m2->map(m1->map(t)); }
 
 TypeMapper* new_composite_type_mapper(Checker* c, TypeMapper* m1, TypeMapper* m2) {
     auto m = create<CompositeTypeMapper>();

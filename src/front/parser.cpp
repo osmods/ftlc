@@ -1645,11 +1645,10 @@ bool Parser::fn_view_hides(Func* f) {
     v.push_back({static_cast<u32>(tu_count_), 0});
     return false;
 }
-bool Parser::view_hides(const void* p, bool enums, bool exact) const {
+bool Parser::hidden_in(const UnorderedMap<const void*, Vec<Pair<u32, u32>>>& views, const void* p, bool exact) const {
     if (foreign_pos() || class_inst_depth_ || (fn_ && fn_->inst_depth) || in_runtime() || !cxx()
         || tu_count_ >= parse_setup.unit_reads->size())
         return false;
-    const auto& views = enums ? tu_view_enums_ : tu_view_decls_;
     auto it = views.find(p);
     if (it == views.end()) return false;
     const Vec<u32>& reads = (*parse_setup.unit_reads)[tu_count_];

@@ -15,8 +15,6 @@ struct Message {
     Str localize(Slice<Any> args);
 };
 
-Str format(Str text, Slice<Str> args);
-COLD bool set_locale(Str locale);
 COLD Slice<Str> stringify_args(Slice<Any> args);
 #define M(CODE, CAT, NAME, ...) \
     inline Message NAME##_v{CODE, Category##CAT, __VA_ARGS__}; \

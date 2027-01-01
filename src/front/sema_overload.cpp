@@ -517,6 +517,13 @@ static bool replaces_library(const Type* lib, const Type* own) {
     return lib->base->kind == TypeKind::Void || own->base->kind == TypeKind::Void || kind(lib->base) == kind(own->base);
 }
 
+// A variable of this file (another file of the same command may use the name for something else), in C also a typedef or an enumerator.
+bool Parser::of_two_kinds(const Entry& e) const {
+    if (e.kind == EntryKind::Var)
+        return !tu_main_lines_ || static_cast<const Var*>(e.p)->loc.line >= toks_[tu_start_].line;
+    return !cxx() && !tu_main_lines_ && (e.kind == EntryKind::EnumConst || (e.kind == EntryKind::Type && e.value == 0));
+}
+
 Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& params) {
     note_overload_decl(name);
     if (!in_runtime() && ty && ty->kind == TypeKind::Func) {
@@ -546,6 +553,9 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
     const Entry* e =
         (cxx() && block_fn_decl_ && !in_runtime()) || (nss_.size() > 1 && (depth() == 0 || force_global_))
             ? lookup_in(cur_ns_, name, false) : lookup(name);
+    if (e && !e->rt && !in_runtime() && depth() == 0 && !class_body_depth_ && !cur_class_ && e->depth == 0 && !e->member && e->ns == cur_ns_
+        && of_two_kinds(*e))
+        fatal(loc, "redefinition of '{}' as a different kind of entity: a function", interner().name(name));
     if (e && c_lib_end_ && in_c_lib()) {
         if (none_of(c_lib_entries_, [&](auto& c) { return c.second.p == e->p; })) e = nullptr;
     }

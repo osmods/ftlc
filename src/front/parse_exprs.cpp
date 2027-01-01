@@ -1944,7 +1944,7 @@ Expr* Parser::finish_unary(Tok op, Expr* a, const UnarySyntax& syntax) {
             if (a->kind == ExprKind::Int) return int_lit(wrap_int(~a->ival, t), t, loc);
             return un(ExprKind::BitNot, t, cast(a, t));
         }
-        case Tok::Star: return deref(a, loc);
+        case Tok::Star: return deref(a, loc, true);
         case Tok::Amp: {
             if (a->kind == ExprKind::Int && a->ty->mem_of && unevaluated() && is_function_wrapper(a->ty->mem_of)) return a;
             if (a->kind == ExprKind::Member && a->bit_width && !sfinae_fails())
@@ -2075,6 +2075,18 @@ bool Parser::string_ref_from_value(Type* t, Expr* v) {
 }
 
 Expr* Parser::finish_cast(Type* t, Expr* v, SrcLoc loc) {
+    if (!cxx() && t->is_struct() && t->sd->is_union) {  // GNU C: (union u)v is (union u){.m = v}, m the first member of v's type
+        Expr* r = rvalue(v);
+        for (const Field& f : t->sd->fields)
+            if (f.name && same_type(Types::unqual(f.ty), Types::unqual(r->ty))) {
+                Expr* d = mk(ExprKind::Desig, void_type, loc);
+                d->ival = f.name;
+                d->a = r;
+                Expr* list = mk(ExprKind::InitList, void_type, loc);
+                list->args().push_back(d);
+                return finish_compound_literal(Types::unqual(t), list, {loc, false, false});
+            }
+    }
     if (cxx() && t->kind == TypeKind::Ref && t->rref && v->is_lvalue() && same_type(Types::unqual(t->base), Types::unqual(v->ty))) {
         u8 vcv = (obj_const(v) ? Type::cv_const : 0) | (obj_vol(v) ? Type::cv_volatile : 0);
         return finish_named_cast(vcv & ~(t->pcv | t->base->cv) ? "const_cast" : "static_cast", t, v, loc);
@@ -4428,17 +4440,16 @@ Expr* Parser::primary_full() {
         no_odr_use_fn_ = sv_op;
         Type* t = x->ty;
         while (t->kind == TypeKind::Ref) t = t->base;
-        if (t->is_class() && t->sd->polymorphic && x->is_lvalue()) {
+        // (a class with a virtual base and no virtual function has a class number, but isn't polymorphic)
+        if (t->is_class() && t->sd->virtual_fns && x->is_lvalue()) {
             pos_ = at;
             if (temps_.size() > tmark) temps_.resize(tmark);
             x = expression();
         }
         expect(Tok::RParen);
 
-        if (t->is_class() && t->sd->polymorphic) {
-            if (x->kind == ExprKind::Deref && x->a->ty->kind == TypeKind::Ptr
-                && !(x->a->kind == ExprKind::Var && x->a->var->ty->kind == TypeKind::Ref))
-                ++not_noexcept_;
+        if (t->is_class() && t->sd->virtual_fns) {
+            if (x == pointer_read_) ++not_noexcept_;
             return typeid_dynamic(x, loc);
         }
         not_noexcept_ = nn;

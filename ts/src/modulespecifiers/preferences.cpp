@@ -9,43 +9,41 @@ int count_path_components(Str path) {
     return Strings::count(path.from(initial), "/");
 }
 
-bool should_allow_importing_ts_extension(Core::CompilerOptions* compiler_options,
-                                         TsPath::RootedFilePath from_file_name) {
+bool should_allow_importing_ts_extension(CompilerOptions* compiler_options, RootedFilePath from_file_name) {
     return compiler_options->get_allow_importing_ts_extensions() || from_file_name.is_declaration_file();
 }
 
-bool uses_extensions_on_imports(Ast::SourceFile* file) {
+bool uses_extensions_on_imports(SourceFile* file) {
     for (auto ref : file->imports()) {
         auto text = ref->text();
-        if (TsPath::path_is_relative(text)
-            && !TsPath::file_extension_is_one_of(text, TsPath::extensions_not_supporting_extensionless_resolution))
-            return TsPath::has_ts_file_extension(text) || TsPath::has_js_file_extension(text);
+        if (path_is_relative(text)
+            && !file_extension_is_one_of(text, extensions_not_supporting_extensionless_resolution))
+            return has_ts_file_extension(text) || has_js_file_extension(text);
     }
     return false;
 }
 
-ModuleSpecifierEnding infer_preference(Core::ModuleKind resolution_mode, Ast::SourceFile* source_file,
+ModuleSpecifierEnding infer_preference(ModuleKind resolution_mode, SourceFile* source_file,
                                        bool module_resolution_is_node_next) {
     bool uses_js_extensions = false;
     for (auto specifier : source_file->imports()) {
         auto path = specifier->text();
-        if (!TsPath::path_is_relative(path)) continue;
-        if (module_resolution_is_node_next && resolution_mode == Core::ResolutionModeCommonJS) continue;
-        if (TsPath::file_extension_is_one_of(path, TsPath::extensions_not_supporting_extensionless_resolution))
-            continue;
-        if (TsPath::has_ts_file_extension(path)) return ModuleSpecifierEndingTsExtension;
-        if (TsPath::has_js_file_extension(path)) uses_js_extensions = true;
+        if (!path_is_relative(path)) continue;
+        if (module_resolution_is_node_next && resolution_mode == ResolutionModeCommonJS) continue;
+        if (file_extension_is_one_of(path, extensions_not_supporting_extensionless_resolution)) continue;
+        if (has_ts_file_extension(path)) return ModuleSpecifierEndingTsExtension;
+        if (has_js_file_extension(path)) uses_js_extensions = true;
     }
     return uses_js_extensions ? ModuleSpecifierEndingJsExtension : ModuleSpecifierEndingMinimal;
 }
 
-ModuleSpecifierEnding get_preferred_ending(bool for_esm, Core::CompilerOptions* compiler_options,
-                                           Ast::SourceFile* source_file, Core::ModuleKind resolution_mode) {
+ModuleSpecifierEnding get_preferred_ending(bool for_esm, CompilerOptions* compiler_options, SourceFile* source_file,
+                                           ModuleKind resolution_mode) {
     auto module_resolution = compiler_options->get_module_resolution_kind();
-    auto module_resolution_is_node_next = Core::ModuleResolutionKindNode16 <= module_resolution
-        && module_resolution <= Core::ModuleResolutionKindNodeNext;
+    auto module_resolution_is_node_next =
+        ModuleResolutionKindNode16 <= module_resolution && module_resolution <= ModuleResolutionKindNodeNext;
     auto allows_ts_extension = compiler_options->get_allow_importing_ts_extensions();
-    if (for_esm || resolution_mode == Core::ResolutionModeESM && module_resolution_is_node_next) {
+    if (for_esm || resolution_mode == ResolutionModeESM && module_resolution_is_node_next) {
         if (allows_ts_extension
             && infer_preference(resolution_mode, source_file, module_resolution_is_node_next)
                 != ModuleSpecifierEndingJsExtension)
@@ -57,23 +55,23 @@ ModuleSpecifierEnding get_preferred_ending(bool for_esm, Core::CompilerOptions* 
 }
 
 Slice<ModuleSpecifierEnding> get_allowed_endings_in_preferred_order(bool for_esm, Compiler::Program* host,
-                                                                    Core::CompilerOptions* compiler_options,
-                                                                    Ast::SourceFile* importing_source_file,
-                                                                    Core::ModuleKind syntax_implied_node_format) {
+                                                                    CompilerOptions* compiler_options,
+                                                                    SourceFile* importing_source_file,
+                                                                    ModuleKind syntax_implied_node_format) {
     auto resolution_mode = host->get_default_resolution_mode_for_file(importing_source_file);
     auto preferred_ending = get_preferred_ending(
         for_esm, compiler_options, importing_source_file,
-        syntax_implied_node_format == Core::ResolutionModeNone ? resolution_mode : syntax_implied_node_format);
+        syntax_implied_node_format == ResolutionModeNone ? resolution_mode : syntax_implied_node_format);
     auto module_resolution = compiler_options->get_module_resolution_kind();
-    auto module_resolution_is_node_next = Core::ModuleResolutionKindNode16 <= module_resolution
-        && module_resolution <= Core::ModuleResolutionKindNodeNext;
+    auto module_resolution_is_node_next =
+        ModuleResolutionKindNode16 <= module_resolution && module_resolution <= ModuleResolutionKindNodeNext;
     auto allow_importing_ts_extension =
         should_allow_importing_ts_extension(compiler_options, importing_source_file->file_name());
     constexpr auto js = ModuleSpecifierEndingJsExtension, ts = ModuleSpecifierEndingTsExtension;
     constexpr auto minimal = ModuleSpecifierEndingMinimal, index = ModuleSpecifierEndingIndex;
     auto effective_syntax_mode = syntax_implied_node_format;
-    if (effective_syntax_mode == Core::ResolutionModeNone) effective_syntax_mode = resolution_mode;
-    if (effective_syntax_mode == Core::ResolutionModeESM && module_resolution_is_node_next)
+    if (effective_syntax_mode == ResolutionModeNone) effective_syntax_mode = resolution_mode;
+    if (effective_syntax_mode == ResolutionModeESM && module_resolution_is_node_next)
         return allow_importing_ts_extension ? slice_of<ModuleSpecifierEnding>(ts, js)
                                             : slice_of<ModuleSpecifierEnding>(js);
     if (preferred_ending == ts) return slice_of<ModuleSpecifierEnding>(ts, minimal, js, index);

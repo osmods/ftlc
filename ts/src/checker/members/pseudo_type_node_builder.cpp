@@ -3,9 +3,7 @@
 // Based on Microsoft TypeScript, Copyright (c) Microsoft Corporation, licensed under Apache-2.0.
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
-namespace Checker {
-Ast::Node* NodeBuilderImpl::pseudo_type_to_node_with_checker_fallback(PseudoChecker::PseudoType* t,
-                                                                      Type* checker_type) {
+Node* pseudo_type_to_node_with_checker_fallback(PseudoChecker::PseudoType* t, Type* checker_type) {
     if (t->kind == PseudoChecker::PseudoTypeKindInferred) {
         if (!ctx->suppress_report_inference_fallback) {
             if (auto error_nodes = t->as<PseudoChecker::PseudoTypeInferred>()->error_nodes; len(error_nodes) > 0)
@@ -23,7 +21,7 @@ Ast::Node* NodeBuilderImpl::pseudo_type_to_node_with_checker_fallback(PseudoChec
     return pseudo_type_to_node(t);
 }
 
-Ast::Node* NodeBuilderImpl::pseudo_type_to_node(PseudoChecker::PseudoType* t) {
+Node* pseudo_type_to_node(PseudoChecker::PseudoType* t) {
     Later cleanup_later;
     Debug::assert(t);
     switch (t->kind) {
@@ -34,27 +32,26 @@ Ast::Node* NodeBuilderImpl::pseudo_type_to_node(PseudoChecker::PseudoType* t) {
             auto node = inferred->expression;
             if (auto error_nodes = inferred->error_nodes; len(error_nodes) > 0)
                 for (auto n : error_nodes) ctx->tracker->report_inference_fallback(n);
-            else if (Ast::is_entity_name_expression(node) && Ast::is_declaration(node->parent))
+            else if (is_entity_name_expression(node) && is_declaration(node->parent))
                 ctx->tracker->report_inference_fallback(node->parent);
             else ctx->tracker->report_inference_fallback(node);
             if (inferred->is_signature_return)
                 return serialize_return_type_for_signature(ch->get_signature_from_declaration(node), false);
-            if (Ast::is_return_statement(node->parent)) {
-                auto enclosing = Ast::get_containing_function(node);
-                if (Ast::is_accessor(enclosing))
-                    return serialize_type_for_declaration(enclosing, nullptr, nullptr, false);
+            if (is_return_statement(node->parent)) {
+                auto enclosing = get_containing_function(node);
+                if (is_accessor(enclosing)) return serialize_type_for_declaration(enclosing, nullptr, nullptr, false);
                 return serialize_return_type_for_signature(ch->get_signature_from_declaration(enclosing), false);
             }
-            if (Ast::is_arrow_function(node->parent) && node->parent->as_arrow_function()->Ast::BodyBase::body == node)
+            if (is_arrow_function(node->parent) && node->parent->as_arrow_function()->BodyBase::body == node)
                 return serialize_return_type_for_signature(ch->get_signature_from_declaration(node->parent), false);
-            if (Ast::is_declaration(node->parent))
+            if (is_declaration(node->parent))
                 return serialize_type_for_declaration(node->parent, nullptr, nullptr, false);
             return type_to_type_node(ch->get_type_of_expression(node));
         }
         case PseudoChecker::PseudoTypeKindNoResult: {
             auto node = t->as<PseudoChecker::PseudoTypeNoResult>()->declaration;
             ctx->tracker->report_inference_fallback(node);
-            if (Ast::is_function_like(node) && !Ast::is_accessor(node))
+            if (is_function_like(node) && !is_accessor(node))
                 return serialize_return_type_for_signature(ch->get_signature_from_declaration(node), false);
             return serialize_type_for_declaration(node, nullptr, nullptr, false);
         }
@@ -72,16 +69,16 @@ Ast::Node* NodeBuilderImpl::pseudo_type_to_node(PseudoChecker::PseudoType* t) {
             return pseudo_type_to_node(is_in_const_context ? d->const_type : d->regular_type);
         }
         case PseudoChecker::PseudoTypeKindUnion: {
-            Slice<Ast::Node*> res{};
+            Slice<Node*> res{};
             bool has_elided_type{};
             bool has_undefined{};
             auto members = t->as<PseudoChecker::PseudoTypeUnion>()->types;
-            auto append_type_node = [&](this auto& append_type_node, Ast::Node* node) -> void {
-                if (Ast::is_union_type_node(node)) {
+            auto append_type_node = [&](this auto& append_type_node, Node* node) -> void {
+                if (is_union_type_node(node)) {
                     for (auto node2 : node->as_union_type_node()->types->nodes) append_type_node(node2);
                     return;
                 }
-                if (node->kind == Ast::KindUndefinedKeyword) {
+                if (node->kind == KindUndefinedKeyword) {
                     if (has_undefined) return;
                     has_undefined = true;
                 }
@@ -97,23 +94,21 @@ Ast::Node* NodeBuilderImpl::pseudo_type_to_node(PseudoChecker::PseudoType* t) {
                 append_type_node(pseudo_type_to_node(m));
             }
             if (len(res) == 1) return res[0];
-            if (len(res) == 0) return f->new_token(has_elided_type ? Ast::KindAnyKeyword : Ast::KindNeverKeyword);
-            return f->make<Ast::UnionTypeNode>(f->new_node_list(res));
+            if (len(res) == 0) return f->new_token(has_elided_type ? KindAnyKeyword : KindNeverKeyword);
+            return f->make<UnionTypeNode>(f->new_node_list(res));
         }
         case PseudoChecker::PseudoTypeKindUndefined:
-            return f->new_token(ch->strict_null_checks ? Ast::KindUndefinedKeyword : Ast::KindAnyKeyword);
+            return f->new_token(ch->strict_null_checks ? KindUndefinedKeyword : KindAnyKeyword);
         case PseudoChecker::PseudoTypeKindNull:
-            if (!ch->strict_null_checks) return f->new_token(Ast::KindAnyKeyword);
-            return f->make<Ast::LiteralTypeNode>(f->new_token(Ast::KindNullKeyword));
-        case PseudoChecker::PseudoTypeKindAny: return f->new_token(Ast::KindAnyKeyword);
-        case PseudoChecker::PseudoTypeKindString: return f->new_token(Ast::KindStringKeyword);
-        case PseudoChecker::PseudoTypeKindNumber: return f->new_token(Ast::KindNumberKeyword);
-        case PseudoChecker::PseudoTypeKindBigInt: return f->new_token(Ast::KindBigIntKeyword);
-        case PseudoChecker::PseudoTypeKindBoolean: return f->new_token(Ast::KindBooleanKeyword);
-        case PseudoChecker::PseudoTypeKindFalse:
-            return f->make<Ast::LiteralTypeNode>(f->new_token(Ast::KindFalseKeyword));
-        case PseudoChecker::PseudoTypeKindTrue:
-            return f->make<Ast::LiteralTypeNode>(f->new_token(Ast::KindTrueKeyword));
+            if (!ch->strict_null_checks) return f->new_token(KindAnyKeyword);
+            return f->make<LiteralTypeNode>(f->new_token(KindNullKeyword));
+        case PseudoChecker::PseudoTypeKindAny: return f->new_token(KindAnyKeyword);
+        case PseudoChecker::PseudoTypeKindString: return f->new_token(KindStringKeyword);
+        case PseudoChecker::PseudoTypeKindNumber: return f->new_token(KindNumberKeyword);
+        case PseudoChecker::PseudoTypeKindBigInt: return f->new_token(KindBigIntKeyword);
+        case PseudoChecker::PseudoTypeKindBoolean: return f->new_token(KindBooleanKeyword);
+        case PseudoChecker::PseudoTypeKindFalse: return f->make<LiteralTypeNode>(f->new_token(KindFalseKeyword));
+        case PseudoChecker::PseudoTypeKindTrue: return f->make<LiteralTypeNode>(f->new_token(KindTrueKeyword));
         case PseudoChecker::PseudoTypeKindSingleCallSignature: {
             auto d = t->as<PseudoChecker::PseudoTypeSingleCallSignature>();
             auto signature = ch->get_signature_from_declaration(d->signature);
@@ -123,28 +118,27 @@ Ast::Node* NodeBuilderImpl::pseudo_type_to_node(PseudoChecker::PseudoType* t) {
             cleanup_later.set([=, this]() mutable { cleanup(); });
             auto type_params = pseudo_type_parameters_to_node_list(d->type_parameters);
             auto params = pseudo_parameters_to_node_list(d->parameters);
-            return f->make<Ast::FunctionTypeNode>(type_params, params, pseudo_type_to_node(d->return_type));
+            return f->make<FunctionTypeNode>(type_params, params, pseudo_type_to_node(d->return_type));
         }
         case PseudoChecker::PseudoTypeKindTuple: {
-            Slice<Ast::Node*> res{};
+            Slice<Node*> res{};
             auto elements = t->as<PseudoChecker::PseudoTypeTuple>()->elements;
             for (auto e : elements) res.push(pseudo_type_to_node(e));
-            return f->make<Ast::TypeOperatorNode>(Ast::KindReadonlyKeyword,
-                                                  f->make<Ast::TupleTypeNode>(f->new_node_list(res)));
+            return f->make<TypeOperatorNode>(KindReadonlyKeyword, f->make<TupleTypeNode>(f->new_node_list(res)));
         }
         case PseudoChecker::PseudoTypeKindObjectLiteral: {
             auto elements = t->as<PseudoChecker::PseudoTypeObjectLiteral>()->elements;
-            if (len(elements) == 0) return f->make<Ast::TypeLiteralNode>(f->new_node_list(nullptr));
+            if (len(elements) == 0) return f->make<TypeLiteralNode>(f->new_node_list(nullptr));
             auto is_const = ch->is_const_context(elements[0]->name->parent->parent);
-            auto new_elements = make_slice<Ast::Node*>(0, len(elements));
+            auto new_elements = make_slice<Node*>(0, len(elements));
             Func<void()> restore_object_literal_flags = save_restore_flags();
             ctx->flags |= Nodebuilder::FlagsInObjectTypeLiteral;
             for (auto e : elements) {
-                Ast::ModifierList* modifiers{};
+                ModifierList* modifiers{};
                 if (is_const
                     || e->kind == PseudoChecker::PseudoObjectElementKindPropertyAssignment
                         && e->as<PseudoChecker::PseudoPropertyAssignment>()->readonly)
-                    modifiers = f->new_modifier_list(slice_of<Ast::Node*>(f->new_token(Ast::KindReadonlyKeyword)));
+                    modifiers = f->new_modifier_list(slice_of<Node*>(f->new_token(KindReadonlyKeyword)));
                 Func<void()> cleanup{};
                 if (e->kind != PseudoChecker::PseudoObjectElementKindPropertyAssignment) {
                     auto signature = ch->get_signature_from_declaration(e->signature);
@@ -152,7 +146,7 @@ Ast::Node* NodeBuilderImpl::pseudo_type_to_node(PseudoChecker::PseudoType* t) {
                     cleanup = enter_new_scope(e->signature, expanded_params, signature->type_parameters(),
                                               signature->parameters, signature->mapper);
                 }
-                Ast::Node* new_prop{};
+                Node* new_prop{};
                 switch (e->kind) {
                     case PseudoChecker::PseudoObjectElementKindMethod: {
                         auto d = e->as<PseudoChecker::PseudoObjectMethod>();
@@ -161,36 +155,36 @@ Ast::Node* NodeBuilderImpl::pseudo_type_to_node(PseudoChecker::PseudoType* t) {
                         auto parameter_list = pseudo_parameters_to_node_list(d->parameters);
                         auto result_type = pseudo_type_to_node(d->return_type);
                         if (is_const)
-                            new_prop = f->make<Ast::PropertySignatureDeclaration>(
+                            new_prop = f->make<PropertySignatureDeclaration>(
                                 modifiers, name, nullptr,
-                                f->make<Ast::FunctionTypeNode>(type_params, parameter_list, result_type), nullptr);
+                                f->make<FunctionTypeNode>(type_params, parameter_list, result_type), nullptr);
                         else
-                            new_prop = f->make<Ast::MethodSignatureDeclaration>(modifiers, name, nullptr, type_params,
-                                                                                parameter_list, result_type);
+                            new_prop = f->make<MethodSignatureDeclaration>(modifiers, name, nullptr, type_params,
+                                                                           parameter_list, result_type);
                         break;
                     }
                     case PseudoChecker::PseudoObjectElementKindPropertyAssignment: {
                         auto d = e->as<PseudoChecker::PseudoPropertyAssignment>();
-                        Ast::Node* name = reuse_name(e->name, false);
-                        Ast::Node* type = pseudo_type_to_node(d->type);
-                        new_prop = f->make<Ast::PropertySignatureDeclaration>(modifiers, name, nullptr, type, nullptr);
+                        Node* name = reuse_name(e->name, false);
+                        Node* type = pseudo_type_to_node(d->type);
+                        new_prop = f->make<PropertySignatureDeclaration>(modifiers, name, nullptr, type, nullptr);
                         break;
                     }
                     case PseudoChecker::PseudoObjectElementKindSetAccessor: {
                         auto d = e->as<PseudoChecker::PseudoSetAccessor>();
-                        Ast::Node* name = reuse_name(e->name, false);
-                        Ast::NodeList* parameter_list =
-                            f->new_node_list(slice_of<Ast::Node*>(pseudo_parameter_to_node(d->parameter)));
-                        new_prop = f->make<Ast::SetAccessorDeclaration>(nullptr, name, nullptr, parameter_list, nullptr,
-                                                                        nullptr, nullptr);
+                        Node* name = reuse_name(e->name, false);
+                        NodeList* parameter_list =
+                            f->new_node_list(slice_of<Node*>(pseudo_parameter_to_node(d->parameter)));
+                        new_prop = f->make<SetAccessorDeclaration>(nullptr, name, nullptr, parameter_list, nullptr,
+                                                                   nullptr, nullptr);
                         break;
                     }
                     case PseudoChecker::PseudoObjectElementKindGetAccessor: {
                         auto d = e->as<PseudoChecker::PseudoGetAccessor>();
-                        Ast::Node* name = reuse_name(e->name, false);
-                        Ast::Node* type = pseudo_type_to_node(d->type);
-                        new_prop = f->make<Ast::GetAccessorDeclaration>(nullptr, name, nullptr, nullptr, type, nullptr,
-                                                                        nullptr);
+                        Node* name = reuse_name(e->name, false);
+                        Node* type = pseudo_type_to_node(d->type);
+                        new_prop =
+                            f->make<GetAccessorDeclaration>(nullptr, name, nullptr, nullptr, type, nullptr, nullptr);
                         break;
                     }
                 }
@@ -198,12 +192,11 @@ Ast::Node* NodeBuilderImpl::pseudo_type_to_node(PseudoChecker::PseudoType* t) {
                 if (cleanup != nullptr) cleanup();
             }
             restore_object_literal_flags();
-            return f->make<Ast::TypeLiteralNode>(f->new_node_list(new_elements));
+            return f->make<TypeLiteralNode>(f->new_node_list(new_elements));
         }
-        case PseudoChecker::PseudoTypeKindStringLiteral:
-        case PseudoChecker::PseudoTypeKindNumericLiteral:
+        case PseudoChecker::PseudoTypeKindStringLiteral: case PseudoChecker::PseudoTypeKindNumericLiteral:
         case PseudoChecker::PseudoTypeKindBigIntLiteral: {
-            return f->make<Ast::LiteralTypeNode>(reuse_node(t->as<PseudoChecker::PseudoTypeLiteral>()->node));
+            return f->make<LiteralTypeNode>(reuse_node(t->as<PseudoChecker::PseudoTypeLiteral>()->node));
         }
         default:
             Debug::assert_never(Any(t->kind), Args(Str("Unhandled pseudotype kind in pseudotype node construction")));
@@ -211,29 +204,28 @@ Ast::Node* NodeBuilderImpl::pseudo_type_to_node(PseudoChecker::PseudoType* t) {
     }
 }
 
-Ast::NodeList* NodeBuilderImpl::pseudo_type_parameters_to_node_list(Slice<Ast::TypeParameterDeclaration*> params) {
+NodeList* pseudo_type_parameters_to_node_list(Slice<TypeParameterDeclaration*> params) {
     if (len(params) == 0) return nullptr;
-    return f->new_node_list(Core::map<Ast::TypeParameterDeclaration*, Ast::Node*>(
-        params, [&](Ast::TypeParameterDeclaration* p) { return reuse_node(p->as_node()); }));
+    return f->new_node_list(Core::map<TypeParameterDeclaration*, Node*>(
+        params, [&](TypeParameterDeclaration* p) { return reuse_node(p->as_node()); }));
 }
 
-Ast::NodeList* NodeBuilderImpl::pseudo_parameters_to_node_list(Slice<PseudoChecker::PseudoParameter*> params) {
-    auto res = make_slice<Ast::Node*>(0, len(params));
+NodeList* pseudo_parameters_to_node_list(Slice<PseudoChecker::PseudoParameter*> params) {
+    auto res = make_slice<Node*>(0, len(params));
     for (auto p : params) res.push(pseudo_parameter_to_node(p));
     return f->new_node_list(res);
 }
 
-Ast::Node* NodeBuilderImpl::pseudo_parameter_to_node(PseudoChecker::PseudoParameter* p) {
-    Ast::Node* dot_dot_dot = p->rest ? f->new_token(Ast::KindDotDotDotToken) : nullptr;
-    Ast::Node* question_mark = p->optional ? f->new_token(Ast::KindQuestionToken) : nullptr;
-    Ast::Node* parameter_name = parameter_to_parameter_declaration_name(p->name->parent->symbol(), p->name->parent);
-    Ast::Node* parameter_type = pseudo_type_to_node(p->type);
-    return f->make<Ast::ParameterDeclaration>(nullptr, dot_dot_dot, parameter_name, question_mark, parameter_type,
-                                              nullptr);
+Node* pseudo_parameter_to_node(PseudoChecker::PseudoParameter* p) {
+    Node* dot_dot_dot = p->rest ? f->new_token(KindDotDotDotToken) : nullptr;
+    Node* question_mark = p->optional ? f->new_token(KindQuestionToken) : nullptr;
+    Node* parameter_name = parameter_to_parameter_declaration_name(p->name->parent->symbol(), p->name->parent);
+    Node* parameter_type = pseudo_type_to_node(p->type);
+    return f->make<ParameterDeclaration>(nullptr, dot_dot_dot, parameter_name, question_mark, parameter_type, nullptr);
 }
 
-bool NodeBuilderImpl::pseudo_type_equivalent_to_type(PseudoChecker::PseudoType* t, Type* type,
-                                                     bool is_optional_annotated, bool report_errors) {
+bool pseudo_type_equivalent_to_type(PseudoChecker::PseudoType* t, Type* type, bool is_optional_annotated,
+                                    bool report_errors) {
     if (type && ch->is_error_type(type)) return true;
     auto type_from_pseudo = pseudo_type_to_type(t);
     if (type_from_pseudo == type) return true;
@@ -249,7 +241,7 @@ bool NodeBuilderImpl::pseudo_type_equivalent_to_type(PseudoChecker::PseudoType* 
             || is_identical_union(type))
             return true;
     }
-    auto fail = [&](Ast::Node* node) {
+    auto fail = [&](Node* node) {
         if (report_errors) ctx->tracker->report_inference_fallback(node);
         return false;
     };
@@ -269,15 +261,15 @@ bool NodeBuilderImpl::pseudo_type_equivalent_to_type(PseudoChecker::PseudoType* 
             if (len(pt->elements) != target_decl_count) return false;
             for (auto e : pt->elements) {
                 auto elem_symbol = e->name->parent->symbol();
-                Ast::Symbol* target_prop =
+                Symbol* target_prop =
                     elem_symbol ? ch->get_property_of_type(undefined_stripped, elem_symbol->name()) : nullptr;
                 if (!target_prop) {
-                    target_prop = Core::find(target_props, [&](Ast::Symbol* prop) {
+                    target_prop = Core::find(target_props, [&](Symbol* prop) {
                         return prop->value_declaration() && prop->value_declaration()->name() == e->name;
                     });
                     if (!target_prop) return fail(e->name->parent);
                 }
-                auto target_is_optional = (target_prop->flags() & Ast::SymbolFlagsOptional) != Ast::SymbolFlags(0);
+                auto target_is_optional = (target_prop->flags() & SymbolFlagsOptional) != SymbolFlags(0);
                 if (e->optional != target_is_optional) return fail(e->name->parent);
                 auto prop_type = ch->get_type_of_symbol(target_prop);
                 prop_type = ch->remove_missing_type(prop_type, target_is_optional);
@@ -358,15 +350,14 @@ bool NodeBuilderImpl::pseudo_type_equivalent_to_type(PseudoChecker::PseudoType* 
     }
 }
 
-bool NodeBuilderImpl::pseudo_parameters_equivalent_to_parameters(Slice<PseudoChecker::PseudoParameter*> params,
-                                                                 Signature* target_sig, bool report_errors,
-                                                                 Ast::Node* non_param_error_location) {
-    auto fail = [&](Ast::Node* node) {
+bool pseudo_parameters_equivalent_to_parameters(Slice<PseudoChecker::PseudoParameter*> params, Signature* target_sig,
+                                                bool report_errors, Node* non_param_error_location) {
+    auto fail = [&](Node* node) {
         if (report_errors) ctx->tracker->report_inference_fallback(node);
         return false;
     };
     if (auto this_parameter = target_sig->this_parameter()) {
-        if (len(params) == 0 || !Ast::is_this_identifier(params[0]->name)) return fail(non_param_error_location);
+        if (len(params) == 0 || !is_this_identifier(params[0]->name)) return fail(non_param_error_location);
         if (!pseudo_type_equivalent_to_type(params[0]->type, ch->get_type_of_parameter(this_parameter),
                                             params[0]->optional, false))
             return fail(params[0]->name->parent);
@@ -382,29 +373,16 @@ bool NodeBuilderImpl::pseudo_parameters_equivalent_to_parameters(Slice<PseudoChe
     return true;
 }
 
-bool is_structural_pseudo_type(PseudoChecker::PseudoType* t) {
-    switch (t->kind) {
-        case PseudoChecker::PseudoTypeKindObjectLiteral:
-        case PseudoChecker::PseudoTypeKindTuple:
-        case PseudoChecker::PseudoTypeKindSingleCallSignature: return true;
-        case PseudoChecker::PseudoTypeKindMaybeConstLocation: {
-            auto d = t->as<PseudoChecker::PseudoTypeMaybeConstLocation>();
-            return is_structural_pseudo_type(d->const_type) || is_structural_pseudo_type(d->regular_type);
-        }
-    }
-    return false;
-}
-
-bool NodeBuilderImpl::pseudo_return_type_matches_predicate(PseudoChecker::PseudoType* rt, TypePredicate* predicate) {
+bool pseudo_return_type_matches_predicate(PseudoChecker::PseudoType* rt, TypePredicate* predicate) {
     if (rt->kind != PseudoChecker::PseudoTypeKindDirect) return false;
     auto node = rt->as<PseudoChecker::PseudoTypeDirect>()->type_node;
-    if (!Ast::is_type_predicate_node(node)) return false;
+    if (!is_type_predicate_node(node)) return false;
     auto tp = node->as_type_predicate_node();
     auto is_asserts = tp->asserts_modifier != nullptr;
     auto predicate_is_asserts =
         predicate->kind == TypePredicateKindAssertsThis || predicate->kind == TypePredicateKindAssertsIdentifier;
     if (is_asserts != predicate_is_asserts) return false;
-    auto is_this = Ast::is_this_type_node(tp->parameter_name);
+    auto is_this = is_this_type_node(tp->parameter_name);
     auto predicate_is_this =
         predicate->kind == TypePredicateKindThis || predicate->kind == TypePredicateKindAssertsThis;
     if (is_this != predicate_is_this || !is_this && tp->parameter_name->text() != predicate->parameter_name)
@@ -413,7 +391,7 @@ bool NodeBuilderImpl::pseudo_return_type_matches_predicate(PseudoChecker::Pseudo
     return ch->compare_types_identical(ch->get_type_from_type_node(tp->type), predicate->t) == TernaryTrue;
 }
 
-Type* NodeBuilderImpl::pseudo_type_to_type(PseudoChecker::PseudoType* t) {
+Type* pseudo_type_to_type(PseudoChecker::PseudoType* t) {
     Debug::assert(t);
     switch (t->kind) {
         case PseudoChecker::PseudoTypeKindDirect:
@@ -458,16 +436,12 @@ Type* NodeBuilderImpl::pseudo_type_to_type(PseudoChecker::PseudoType* t) {
         case PseudoChecker::PseudoTypeKindBoolean: return ch->boolean_type;
         case PseudoChecker::PseudoTypeKindFalse: return ch->false_type;
         case PseudoChecker::PseudoTypeKindTrue: return ch->true_type;
-        case PseudoChecker::PseudoTypeKindStringLiteral:
-        case PseudoChecker::PseudoTypeKindNumericLiteral:
+        case PseudoChecker::PseudoTypeKindStringLiteral: case PseudoChecker::PseudoTypeKindNumericLiteral:
         case PseudoChecker::PseudoTypeKindBigIntLiteral: {
             return ch->get_regular_type_of_expression(t->as<PseudoChecker::PseudoTypeLiteral>()->node);
         }
-        case PseudoChecker::PseudoTypeKindObjectLiteral:
-        case PseudoChecker::PseudoTypeKindSingleCallSignature:
+        case PseudoChecker::PseudoTypeKindObjectLiteral: case PseudoChecker::PseudoTypeKindSingleCallSignature:
         case PseudoChecker::PseudoTypeKindTuple: return nullptr;
         default: Debug::fail("Unhandled pseudochecker.PseudoTypeKind in pseudoTypeToType"); return nullptr;
     }
-}
-
 }

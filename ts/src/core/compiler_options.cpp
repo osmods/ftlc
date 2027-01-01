@@ -27,9 +27,7 @@ struct CompilerOptions {
         if (is_any<ModuleResolutionKindUnknown, ModuleResolutionKindClassic, ModuleResolutionKindNode10>(
                 module_resolution)) {
             switch (get_emit_module_kind()) {
-                case ModuleKindNode16:
-                case ModuleKindNode18:
-                case ModuleKindNode20: return ModuleResolutionKindNode16;
+                case ModuleKindNode16: case ModuleKindNode18: case ModuleKindNode20: return ModuleResolutionKindNode16;
                 case ModuleKindNodeNext: return ModuleResolutionKindNodeNext;
                 default: return ModuleResolutionKindBundler;
             }
@@ -52,15 +50,14 @@ struct CompilerOptions {
         return allow_importing_ts_extensions == TSTrue || rewrite_relative_import_extensions == TSTrue;
     }
 
-    bool allow_importing_ts_extensions_from(TsPath::RootedFilePath file_name) {
+    bool allow_importing_ts_extensions_from(RootedFilePath file_name) {
         return get_allow_importing_ts_extensions() || file_name.is_declaration_file();
     }
 
     bool get_resolve_json_module() {
         if (resolve_json_module != TSUnknown) return resolve_json_module == TSTrue;
         switch (get_emit_module_kind()) {
-            case ModuleKindNode20:
-            case ModuleKindNodeNext: return true;
+            case ModuleKindNode20: case ModuleKindNodeNext: return true;
         }
         return get_module_resolution_kind() == ModuleResolutionKindBundler;
     }
@@ -82,10 +79,9 @@ struct CompilerOptions {
         return strict != TSFalse;
     }
 
-    Tup2<Slice<TsPath::RootedDirectoryPath>, bool> get_effective_type_roots(
-        TsPath::RootedDirectoryPath current_directory) {
+    Tup2<Slice<RootedDirectoryPath>, bool> get_effective_type_roots(RootedDirectoryPath current_directory) {
         if (this->type_roots != nullptr) return {this->type_roots, true};
-        TsPath::RootedDirectoryPath base_dir{};
+        RootedDirectoryPath base_dir{};
         if (config_file_path != "") {
             base_dir = config_file_path.directory();
         } else {
@@ -93,8 +89,8 @@ struct CompilerOptions {
             if (base_dir == "")
                 panic(Str("cannot get effective type roots without a config file path or current directory"));
         }
-        auto type_roots = make_slice<TsPath::RootedDirectoryPath>(0, Strings::count(base_dir.as_string(), "/"));
-        base_dir.for_each_ancestor_directory<Any>([&](TsPath::RootedDirectoryPath dir) -> Tup2<Any, bool> {
+        auto type_roots = make_slice<RootedDirectoryPath>(0, Strings::count(base_dir.as_string(), "/"));
+        base_dir.for_each_ancestor_directory<Any>([&](RootedDirectoryPath dir) -> Tup2<Any, bool> {
             type_roots.push(dir.resolve_directory("node_modules/@types"));
             return {nullptr, false};
         });
@@ -120,7 +116,7 @@ struct CompilerOptions {
 
     bool get_are_declaration_maps_enabled() { return declaration_map == TSTrue && get_emit_declarations(); }
 
-    TsPath::RootedDirectoryPath get_paths_base_path(TsPath::RootedDirectoryPath current_directory) {
+    RootedDirectoryPath get_paths_base_path(RootedDirectoryPath current_directory) {
         if (Collections::OrderedMap<Str, Slice<Str>>::size(paths) == 0) return "";
         if (paths_base_path != "") return paths_base_path;
         return current_directory;

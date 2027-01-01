@@ -4,213 +4,195 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace Checker {
-COLD Ast::Diagnostic* new_diagnostic_for_node(Ast::Node* node, Diagnostics::Message* message, Slice<Any> args) {
-    Ast::SourceFile* file{};
-    Core::TextRange loc{};
+COLD Diagnostic* new_diagnostic_for_node(Node* node, Message* message, Slice<Any> args) {
+    SourceFile* file{};
+    TextRange loc{};
     if (node) {
-        file = Ast::get_source_file_of_node(node);
+        file = get_source_file_of_node(node);
         loc = Scanner::get_error_range_for_node(file, node);
     }
-    return Ast::new_diagnostic(file, loc, message, args);
+    return new_diagnostic(file, loc, message, args);
 }
 
-COLD Ast::Diagnostic* new_diagnostic_chain_for_node(Ast::Diagnostic* chain, Ast::Node* node,
-                                                    Diagnostics::Message* message, Slice<Any> args) {
-    if (chain) return Ast::new_diagnostic_chain(chain, message, args);
+COLD Diagnostic* new_diagnostic_chain_for_node(Diagnostic* chain, Node* node, Message* message, Slice<Any> args) {
+    if (chain) return new_diagnostic_chain(chain, message, args);
     return new_diagnostic_for_node(node, message, args);
 }
 
-bool has_override_modifier(Ast::Node* node) { return Ast::has_syntactic_modifier(node, Ast::ModifierFlagsOverride); }
+bool has_override_modifier(Node* node) { return has_syntactic_modifier(node, ModifierFlagsOverride); }
 
-bool has_async_modifier(Ast::Node* node) { return Ast::has_syntactic_modifier(node, Ast::ModifierFlagsAsync); }
+bool has_async_modifier(Node* node) { return has_syntactic_modifier(node, ModifierFlagsAsync); }
 
-Ast::ModifierFlags get_selected_modifier_flags(Ast::Node* node, Ast::ModifierFlags flags) {
-    return node->modifier_flags() & flags;
-}
+ModifierFlags get_selected_modifier_flags(Node* node, ModifierFlags flags) { return node->modifier_flags() & flags; }
 
-bool has_readonly_modifier(Ast::Node* node) { return Ast::has_syntactic_modifier(node, Ast::ModifierFlagsReadonly); }
+bool has_readonly_modifier(Node* node) { return has_syntactic_modifier(node, ModifierFlagsReadonly); }
 
-INLINE bool is_static_private_identifier_property(Ast::Symbol* s) {
+INLINE bool is_static_private_identifier_property(Symbol* s) {
     auto name = s->name();
-    return name[0] == Ast::internal_symbol_name_prefix[0] && name.n > 1 && name[1] == '#'
-        && is_static_private_identifier(s);
+    return name[0] == internal_symbol_name_prefix[0] && name.n > 1 && name[1] == '#' && is_static_private_identifier(s);
 }
 
-bool is_static_private_identifier(Ast::Symbol* s) {
-    return s->value_declaration() && Ast::is_private_identifier_class_element_declaration(s->value_declaration())
+bool is_static_private_identifier(Symbol* s) {
+    return s->value_declaration() && is_private_identifier_class_element_declaration(s->value_declaration())
         && Ast::is_static(s->value_declaration());
 }
 
-AssignmentKind get_assignment_target_kind(Ast::Node* node) {
-    auto target = Ast::get_assignment_target(node);
+AssignmentKind get_assignment_target_kind(Node* node) {
+    auto target = get_assignment_target(node);
     if (!target) return AssignmentKindNone;
     switch (target->kind) {
-        case Ast::KindBinaryExpression: {
+        case KindBinaryExpression: {
             auto binary_operator = target->as_binary_expression()->operator_token->kind;
-            if (binary_operator == Ast::KindEqualsToken
-                || Ast::is_logical_or_coalescing_assignment_operator(binary_operator))
+            if (binary_operator == KindEqualsToken || is_logical_or_coalescing_assignment_operator(binary_operator))
                 return AssignmentKindDefinite;
             return AssignmentKindCompound;
         }
-        case Ast::KindPrefixUnaryExpression:
-        case Ast::KindPostfixUnaryExpression: return AssignmentKindCompound;
-        case Ast::KindForInStatement:
-        case Ast::KindForOfStatement: return AssignmentKindDefinite;
+        case KindPrefixUnaryExpression: case KindPostfixUnaryExpression: return AssignmentKindCompound;
+        case KindForInStatement: case KindForOfStatement: return AssignmentKindDefinite;
     }
     panic(Str("Unhandled case in getAssignmentTargetKind"));
 }
 
-bool is_delete_target(Ast::Node* node) {
-    if (!Ast::is_access_expression(node)) return false;
-    node = Ast::walk_up_parenthesized_expressions(node->parent);
-    return node && node->kind == Ast::KindDeleteExpression;
+bool is_delete_target(Node* node) {
+    if (!is_access_expression(node)) return false;
+    node = walk_up_parenthesized_expressions(node->parent);
+    return node && node->kind == KindDeleteExpression;
 }
 
-bool is_in_compound_like_assignment(Ast::Node* node) {
-    auto target = Ast::get_assignment_target(node);
-    return target && Ast::is_assignment_expression(target, true) && is_compound_like_assignment(target);
+bool is_in_compound_like_assignment(Node* node) {
+    auto target = get_assignment_target(node);
+    return target && is_assignment_expression(target, true) && is_compound_like_assignment(target);
 }
 
-bool is_compound_like_assignment(Ast::Node* assignment) {
-    auto right = Ast::skip_parentheses(assignment->as_binary_expression()->right);
-    return right->kind == Ast::KindBinaryExpression
+bool is_compound_like_assignment(Node* assignment) {
+    auto right = skip_parentheses(assignment->as_binary_expression()->right);
+    return right->kind == KindBinaryExpression
         && is_shift_operator_or_higher(right->as_binary_expression()->operator_token->kind);
 }
 
-bool is_const_type_reference_name(Ast::Node* node) {
-    return node && Ast::is_identifier(node) && node->parent && Ast::is_const_type_reference(node->parent)
-        && node->parent->parent && Ast::is_assertion_expression(node->parent->parent);
+bool is_const_type_reference_name(Node* node) {
+    return node && is_identifier(node) && node->parent && is_const_type_reference(node->parent) && node->parent->parent
+        && is_assertion_expression(node->parent->parent);
 }
 
-bool is_export_assignment_expression_name(Ast::Node* node) {
+bool is_export_assignment_expression_name(Node* node) {
     if (!node) return false;
     auto current = node;
-    while (current->parent && Ast::is_property_access_or_qualified_name(current->parent)) current = current->parent;
-    return current->parent && Ast::is_export_assignment(current->parent) && current->parent->expression() == current;
+    while (current->parent && is_property_access_or_qualified_name(current->parent)) current = current->parent;
+    return current->parent && is_export_assignment(current->parent) && current->parent->expression() == current;
 }
 
-bool is_type_reference_identifier(Ast::Node* node) {
-    while (node->parent->kind == Ast::KindQualifiedName) node = node->parent;
-    return Ast::is_type_reference_node(node->parent);
+bool is_type_reference_identifier(Node* node) {
+    while (node->parent->kind == KindQualifiedName) node = node->parent;
+    return is_type_reference_node(node->parent);
 }
 
-bool is_in_type_query(Ast::Node* node) {
-    return Ast::find_ancestor_or_quit(node,
-                                      [&](Ast::Node* n) -> Ast::FindAncestorResult {
-                                          switch (n->kind) {
-                                              case Ast::KindTypeQuery: return Ast::FindAncestorTrue;
-                                              case Ast::KindIdentifier:
-                                              case Ast::KindQualifiedName: return Ast::FindAncestorFalse;
-                                          }
-                                          return Ast::FindAncestorQuit;
-                                      })
+bool is_in_type_query(Node* node) {
+    return find_ancestor_or_quit(node,
+                                 [&](Node* n) -> FindAncestorResult {
+                                     switch (n->kind) {
+                                         case KindTypeQuery: return FindAncestorTrue;
+                                         case KindIdentifier: case KindQualifiedName: return FindAncestorFalse;
+                                     }
+                                     return FindAncestorQuit;
+                                 })
         != nullptr;
 }
 
-bool can_have_locals(Ast::Node* node) {
-    return is_any<Ast::KindArrowFunction, Ast::KindBlock, Ast::KindCallSignature, Ast::KindCaseBlock,
-                  Ast::KindCatchClause, Ast::KindClassStaticBlockDeclaration, Ast::KindConditionalType,
-                  Ast::KindConstructor, Ast::KindConstructorType, Ast::KindConstructSignature, Ast::KindForStatement,
-                  Ast::KindForInStatement, Ast::KindForOfStatement, Ast::KindFunctionDeclaration,
-                  Ast::KindFunctionExpression, Ast::KindFunctionType, Ast::KindGetAccessor, Ast::KindIndexSignature,
-                  Ast::KindJSDocSignature, Ast::KindMappedType, Ast::KindMethodDeclaration, Ast::KindMethodSignature,
-                  Ast::KindModuleDeclaration, Ast::KindSetAccessor, Ast::KindSourceFile, Ast::KindTypeAliasDeclaration,
-                  Ast::KindJSTypeAliasDeclaration>(node->kind);
+bool can_have_locals(Node* node) {
+    return is_any<KindArrowFunction, KindBlock, KindCallSignature, KindCaseBlock, KindCatchClause,
+                  KindClassStaticBlockDeclaration, KindConditionalType, KindConstructor, KindConstructorType,
+                  KindConstructSignature, KindForStatement, KindForInStatement, KindForOfStatement,
+                  KindFunctionDeclaration, KindFunctionExpression, KindFunctionType, KindGetAccessor,
+                  KindIndexSignature, KindJSDocSignature, KindMappedType, KindMethodDeclaration, KindMethodSignature,
+                  KindModuleDeclaration, KindSetAccessor, KindSourceFile, KindTypeAliasDeclaration,
+                  KindJSTypeAliasDeclaration>(node->kind);
 }
 
-bool is_shorthand_ambient_module_symbol(Ast::Symbol* module_symbol) {
+bool is_shorthand_ambient_module_symbol(Symbol* module_symbol) {
     return is_shorthand_ambient_module(module_symbol->value_declaration());
 }
 
-bool is_shorthand_ambient_module(Ast::Node* node) {
-    return node && node->kind == Ast::KindModuleDeclaration && !node->body();
-}
+bool is_shorthand_ambient_module(Node* node) { return node && node->kind == KindModuleDeclaration && !node->body(); }
 
-Ast::Node* get_alias_declaration_from_name(Ast::Node* node) {
+Node* get_alias_declaration_from_name(Node* node) {
     switch (node->parent->kind) {
-        case Ast::KindImportClause:
-        case Ast::KindImportSpecifier:
-        case Ast::KindNamespaceImport:
-        case Ast::KindExportSpecifier:
-        case Ast::KindExportAssignment:
-        case Ast::KindImportEqualsDeclaration:
-        case Ast::KindNamespaceExport: return node->parent;
-        case Ast::KindQualifiedName: return get_alias_declaration_from_name(node->parent);
+        case KindImportClause: case KindImportSpecifier: case KindNamespaceImport: case KindExportSpecifier:
+        case KindExportAssignment: case KindImportEqualsDeclaration: case KindNamespaceExport: return node->parent;
+        case KindQualifiedName: return get_alias_declaration_from_name(node->parent);
     }
     return nullptr;
 }
 
-Str entity_name_to_string(Ast::Node* name) { return Ast::entity_name_to_string(name, Scanner::get_text_of_node); }
+Str entity_name_to_string(Node* name) { return Ast::entity_name_to_string(name, Scanner::get_text_of_node); }
 
-Ast::Node* get_containing_qualified_name_node(Ast::Node* node) {
-    while (Ast::is_qualified_name(node->parent)) node = node->parent;
+Node* get_containing_qualified_name_node(Node* node) {
+    while (is_qualified_name(node->parent)) node = node->parent;
     return node;
 }
 
-bool is_side_effect_import(Ast::Node* node) {
-    auto ancestor = Ast::find_ancestor(node, Ast::is_import_declaration);
+bool is_side_effect_import(Node* node) {
+    auto ancestor = find_ancestor(node, is_import_declaration);
     return ancestor && !ancestor->import_clause();
 }
 
-Ast::Node* get_external_module_require_argument(Ast::Node* node) {
-    if (Ast::is_variable_declaration_initialized_to_require(node)) return node->initializer()->arguments()[0];
+Node* get_external_module_require_argument(Node* node) {
+    if (is_variable_declaration_initialized_to_require(node)) return node->initializer()->arguments()[0];
     return nullptr;
 }
 
-bool is_top_level_in_external_module_augmentation(Ast::Node* node) {
-    return node && node->parent && Ast::is_module_block(node->parent)
-        && Ast::is_external_module_augmentation(node->parent->parent);
+bool is_top_level_in_external_module_augmentation(Node* node) {
+    return node && node->parent && is_module_block(node->parent)
+        && is_external_module_augmentation(node->parent->parent);
 }
 
-bool is_syntactic_default(Ast::Node* node) {
-    return Ast::is_export_assignment(node) && !node->as_export_assignment()->is_export_equals
-        || Ast::has_syntactic_modifier(node, Ast::ModifierFlagsDefault) || Ast::is_export_specifier(node)
-        || Ast::is_namespace_export(node);
+bool is_syntactic_default(Node* node) {
+    return is_export_assignment(node) && !node->as_export_assignment()->is_export_equals
+        || has_syntactic_modifier(node, ModifierFlagsDefault) || is_export_specifier(node) || is_namespace_export(node);
 }
 
-bool has_export_assignment_symbol(Ast::Symbol* module_symbol) {
-    return module_symbol->exports()->get(Ast::internal_symbol_name_export_equals) != nullptr;
+bool has_export_assignment_symbol(Symbol* module_symbol) {
+    return module_symbol->exports()->get(internal_symbol_name_export_equals) != nullptr;
 }
 
-bool is_type_alias(Ast::Node* node) { return Ast::is_type_or_js_type_alias_declaration(node); }
+bool is_type_alias(Node* node) { return is_type_or_js_type_alias_declaration(node); }
 
-bool has_only_expression_initializer(Ast::Node* node) {
-    return is_any<Ast::KindVariableDeclaration, Ast::KindParameter, Ast::KindBindingElement,
-                  Ast::KindPropertyDeclaration, Ast::KindPropertyAssignment, Ast::KindEnumMember>(node->kind);
+bool has_only_expression_initializer(Node* node) {
+    return is_any<KindVariableDeclaration, KindParameter, KindBindingElement, KindPropertyDeclaration,
+                  KindPropertyAssignment, KindEnumMember>(node->kind);
 }
 
-bool has_dot_dot_dot_token(Ast::Node* node) {
+bool has_dot_dot_dot_token(Node* node) {
     switch (node->kind) {
-        case Ast::KindParameter: return node->as_parameter_declaration()->dot_dot_dot_token != nullptr;
-        case Ast::KindBindingElement: return node->as_binding_element()->dot_dot_dot_token != nullptr;
-        case Ast::KindNamedTupleMember: return node->as_named_tuple_member()->dot_dot_dot_token != nullptr;
-        case Ast::KindJsxExpression: return node->as_jsx_expression()->dot_dot_dot_token != nullptr;
+        case KindParameter: return node->as_parameter_declaration()->dot_dot_dot_token != nullptr;
+        case KindBindingElement: return node->as_binding_element()->dot_dot_dot_token != nullptr;
+        case KindNamedTupleMember: return node->as_named_tuple_member()->dot_dot_dot_token != nullptr;
+        case KindJsxExpression: return node->as_jsx_expression()->dot_dot_dot_token != nullptr;
     }
     return false;
 }
 
 bool is_type_any(Type* t) { return t && (t->flags_ & TypeFlagsAny); }
 
-bool is_exclamation_token(Ast::Node* node) { return node && node->kind == Ast::KindExclamationToken; }
+bool is_exclamation_token(Node* node) { return node && node->kind == KindExclamationToken; }
 
-bool is_optional_declaration(Ast::Node* declaration) { return Ast::has_question_token(declaration); }
+bool is_optional_declaration(Node* declaration) { return has_question_token(declaration); }
 
-bool is_empty_array_literal(Ast::Node* expression) {
-    return Ast::is_array_literal_expression(expression) && len(expression->elements()) == 0;
+bool is_empty_array_literal(Node* expression) {
+    return is_array_literal_expression(expression) && len(expression->elements()) == 0;
 }
 
-bool declaration_belongs_to_private_ambient_member(Ast::Node* declaration) {
-    auto root = Ast::get_root_declaration(declaration);
-    return is_private_within_ambient(root->kind == Ast::KindParameter ? +root->parent : root);
+bool declaration_belongs_to_private_ambient_member(Node* declaration) {
+    auto root = get_root_declaration(declaration);
+    return is_private_within_ambient(root->kind == KindParameter ? +root->parent : root);
 }
 
-bool is_private_within_ambient(Ast::Node* node) {
-    return (Ast::has_syntactic_modifier(node, Ast::ModifierFlagsPrivate)
-            || Ast::is_private_identifier_class_element_declaration(node))
-        && (node->flags & Ast::NodeFlagsAmbient);
+bool is_private_within_ambient(Node* node) {
+    return (has_syntactic_modifier(node, ModifierFlagsPrivate) || is_private_identifier_class_element_declaration(node))
+        && (node->flags & NodeFlagsAmbient);
 }
 
-bool is_type_assertion(Ast::Node* node) { return Ast::is_assertion_expression(Ast::skip_parentheses(node)); }
+bool is_type_assertion(Node* node) { return is_assertion_expression(skip_parentheses(node)); }
 
 int compare_types(Type* t1, Type* t2) {
     if (t1 == t2) return 0;
@@ -233,7 +215,7 @@ int get_sort_order_flags(Type* t) {
     return int(t->flags_);
 }
 
-Ast::Symbol* get_type_name_symbol(Type* t) {
+Symbol* get_type_name_symbol(Type* t) {
     if (t->alias) return t->alias->symbol_;
     if ((t->flags_ & (TypeFlagsTypeParameter | TypeFlagsStringMapping))
         || (t->object_flags_ & (ObjectFlagsClassOrInterface | ObjectFlagsReference))) {
@@ -256,7 +238,7 @@ int compare_tuple_types(TupleType* t1, TupleType* t2) {
     return 0;
 }
 
-int compare_element_labels(Ast::Node* n1, Ast::Node* n2) {
+int compare_element_labels(Node* n1, Node* n2) {
     if (n1 == n2) return 0;
     if (!n1) return -1;
     if (!n2) return 1;
@@ -304,75 +286,74 @@ TypeMapperKind comparable_mapper_kind(TypeMapperKind kind) {
     return TypeMapperKindUnknown;
 }
 
-Ast::ModifierFlags get_declaration_modifier_flags_from_symbol(Ast::Symbol* s) {
+ModifierFlags get_declaration_modifier_flags_from_symbol(Symbol* s) {
     return get_declaration_modifier_flags_from_symbol_ex(s, false);
 }
 
-Ast::ModifierFlags get_declaration_modifier_flags_from_symbol_ex(Ast::Symbol* s, bool is_write) {
-    auto is_plain = (s->check_flags() & Ast::CheckFlagsPlain) && !(s->flags() & Ast::SymbolFlagsVariable);
-    if (is_plain) return Ast::ModifierFlagsNone;
+ModifierFlags get_declaration_modifier_flags_from_symbol_ex(Symbol* s, bool is_write) {
+    auto is_plain = (s->check_flags() & CheckFlagsPlain) && !(s->flags() & SymbolFlagsVariable);
+    if (is_plain) return ModifierFlagsNone;
     if (auto value = s->known_value_declaration();
-        !value || (s->check_flags() & Ast::CheckFlagsSynthetic) || (s->flags() & Ast::SymbolFlagsAccessor))
+        !value || (s->check_flags() & CheckFlagsSynthetic) || (s->flags() & SymbolFlagsAccessor))
         return other_modifier_flags_from_symbol(s, is_write);
     else return modifier_flags_of_member(s, value);
 }
 
-INLINE Ast::ModifierFlags modifier_flags_of_member(Ast::Symbol* s, Ast::Node* declaration) {
-    auto flags = Ast::get_combined_modifier_flags(declaration);
-    if (!flags && (s->flags() & (Ast::SymbolFlagsProperty | Ast::SymbolFlagsAccessor)) == Ast::SymbolFlagsProperty)
-        s->add_check_flags(Ast::CheckFlagsPlain);
-    return s->parent() && (s->parent()->flags() & Ast::SymbolFlagsClass)
-        ? flags
-        : flags & ~Ast::ModifierFlagsAccessibilityModifier;
+INLINE ModifierFlags modifier_flags_of_member(Symbol* s, Node* declaration) {
+    auto flags = get_combined_modifier_flags(declaration);
+    if (!flags && (s->flags() & (SymbolFlagsProperty | SymbolFlagsAccessor)) == SymbolFlagsProperty)
+        s->add_check_flags(CheckFlagsPlain);
+    return s->parent() && (s->parent()->flags() & SymbolFlagsClass) ? flags
+                                                                    : flags & ~ModifierFlagsAccessibilityModifier;
 }
 
-Ast::ModifierFlags other_modifier_flags_from_symbol(Ast::Symbol* s, bool is_write) {
-    if (s->check_flags() & Ast::CheckFlagsSynthetic) {
-        Ast::ModifierFlags access_modifier{};
-        if (!is_write && (s->check_flags() & Ast::CheckFlagsContainsPublic)
-            || is_write && (s->check_flags() & Ast::CheckFlagsContainsWritePublic)) {
-            access_modifier = Ast::ModifierFlagsPublic;
-        } else if (!is_write && (s->check_flags() & Ast::CheckFlagsContainsProtected)
-                   || is_write && (s->check_flags() & Ast::CheckFlagsContainsWriteProtected)) {
-            access_modifier = Ast::ModifierFlagsProtected;
-        } else if (!is_write && (s->check_flags() & Ast::CheckFlagsContainsPrivate)
-                   || is_write && (s->check_flags() & Ast::CheckFlagsContainsWritePrivate)) {
-            access_modifier = Ast::ModifierFlagsPrivate;
+ModifierFlags other_modifier_flags_from_symbol(Symbol* s, bool is_write) {
+    if (s->check_flags() & CheckFlagsSynthetic) {
+        ModifierFlags access_modifier{};
+        if (!is_write && (s->check_flags() & CheckFlagsContainsPublic)
+            || is_write && (s->check_flags() & CheckFlagsContainsWritePublic)) {
+            access_modifier = ModifierFlagsPublic;
+        } else if (!is_write && (s->check_flags() & CheckFlagsContainsProtected)
+                   || is_write && (s->check_flags() & CheckFlagsContainsWriteProtected)) {
+            access_modifier = ModifierFlagsProtected;
+        } else if (!is_write && (s->check_flags() & CheckFlagsContainsPrivate)
+                   || is_write && (s->check_flags() & CheckFlagsContainsWritePrivate)) {
+            access_modifier = ModifierFlagsPrivate;
         }
-        if (s->check_flags() & Ast::CheckFlagsContainsStatic) return access_modifier | Ast::ModifierFlagsStatic;
+        if (s->check_flags() & CheckFlagsContainsStatic) return access_modifier | ModifierFlagsStatic;
         return access_modifier;
     }
     if (auto value = s->known_value_declaration()) {
-        Ast::Node* declaration{};
-        if (is_write && (s->flags() & Ast::SymbolFlagsSetAccessor))
-            declaration = Core::find(s->declarations(), Ast::is_set_accessor_declaration);
-        if (!declaration && (s->flags() & Ast::SymbolFlagsGetAccessor))
-            declaration = Core::find(s->declarations(), Ast::is_get_accessor_declaration);
+        Node* declaration{};
+        if (is_write && (s->flags() & SymbolFlagsSetAccessor))
+            declaration = Core::find(s->declarations(), is_set_accessor_declaration);
+        if (!declaration && (s->flags() & SymbolFlagsGetAccessor))
+            declaration = Core::find(s->declarations(), is_get_accessor_declaration);
         return modifier_flags_of_member(s, declaration ? declaration : value);
     }
-    if (s->flags() & Ast::SymbolFlagsPrototype) return Ast::ModifierFlagsPublic | Ast::ModifierFlagsStatic;
-    return Ast::ModifierFlagsNone;
+    if (s->flags() & SymbolFlagsPrototype) return ModifierFlagsPublic | ModifierFlagsStatic;
+    return ModifierFlagsNone;
 }
 
-bool is_exponentiation_operator(Ast::Kind kind) { return kind == Ast::KindAsteriskAsteriskToken; }
+bool is_exponentiation_operator(Ast::Kind kind) { return kind == KindAsteriskAsteriskToken; }
 
 bool is_multiplicative_operator(Ast::Kind kind) {
-    return kind == Ast::KindAsteriskToken || kind == Ast::KindSlashToken || kind == Ast::KindPercentToken;
+    return kind == KindAsteriskToken || kind == KindSlashToken || kind == KindPercentToken;
 }
 
 bool is_multiplicative_operator_or_higher(Ast::Kind kind) {
     return is_exponentiation_operator(kind) || is_multiplicative_operator(kind);
 }
 
-bool is_additive_operator(Ast::Kind kind) { return kind == Ast::KindPlusToken || kind == Ast::KindMinusToken; }
+bool is_additive_operator(Ast::Kind kind) { return kind == KindPlusToken || kind == KindMinusToken; }
 
 bool is_additive_operator_or_higher(Ast::Kind kind) {
     return is_additive_operator(kind) || is_multiplicative_operator_or_higher(kind);
 }
 
 bool is_shift_operator(Ast::Kind kind) {
-    return kind == Ast::KindLessThanLessThanToken || kind == Ast::KindGreaterThanGreaterThanToken
-        || kind == Ast::KindGreaterThanGreaterThanGreaterThanToken;
+    return kind == KindLessThanLessThanToken || kind == KindGreaterThanGreaterThanToken
+        || kind == KindGreaterThanGreaterThanGreaterThanToken;
 }
 
 bool is_shift_operator_or_higher(Ast::Kind kind) {
@@ -381,9 +362,9 @@ bool is_shift_operator_or_higher(Ast::Kind kind) {
 
 bool is_object_literal_type(Type* t) { return (t->object_flags_ & ObjectFlagsObjectLiteral) != ObjectFlags(0); }
 
-bool is_declaration_readonly(Ast::Node* declaration) {
-    return (Ast::get_combined_modifier_flags(declaration) & Ast::ModifierFlagsReadonly)
-        && !Ast::is_parameter_property_declaration(declaration, declaration->parent);
+bool is_declaration_readonly(Node* declaration) {
+    return (get_combined_modifier_flags(declaration) & ModifierFlagsReadonly)
+        && !is_parameter_property_declaration(declaration, declaration->parent);
 }
 
 template <class T> bool OrderedSet<T>::contains(T value) {
@@ -411,8 +392,8 @@ template <class T> bool OrderedSet<T>::replace(T old_value, T new_value) {
     return true;
 }
 
-Ast::Node* get_containing_function_or_class_static_block(Ast::Node* node) {
-    return Ast::find_ancestor(node->parent, Ast::is_function_like_or_class_static_block_declaration);
+Node* get_containing_function_or_class_static_block(Node* node) {
+    return find_ancestor(node->parent, is_function_like_or_class_static_block_declaration);
 }
 
 bool is_type_usable_as_property_name(Type* t) {
@@ -427,9 +408,9 @@ Str get_property_name_from_type(Type* t) {
     panic(Str("Unhandled case in getPropertyNameFromType"));
 }
 
-bool is_this_property(Ast::Node* node) {
-    return (Ast::is_property_access_expression(node) || Ast::is_element_access_expression(node))
-        && node->expression()->kind == Ast::KindThisKeyword;
+bool is_this_property(Node* node) {
+    return (is_property_access_expression(node) || is_element_access_expression(node))
+        && node->expression()->kind == KindThisKeyword;
 }
 
 bool is_valid_number_string(Str s, bool round_trip_only) {
@@ -443,39 +424,39 @@ bool is_valid_big_int_string(Str s, bool round_trip_only) {
     auto scanner2 = Scanner::new_scanner();
     scanner2->set_skip_trivia(false);
     bool& success = *alloc<bool>(true);
-    scanner2->set_on_error(own([=, &success](Diagnostics::Message* diagnostic, int start, int length,
-                                             Slice<Any> args) mutable { success = false; }));
+    scanner2->set_on_error(
+        own([=, &success](Message* diagnostic, int start, int length, Slice<Any> args) mutable { success = false; }));
     scanner2->set_text(s + "n");
     auto result = scanner2->scan();
-    auto negative = result == Ast::KindMinusToken;
+    auto negative = result == KindMinusToken;
     if (negative) result = scanner2->scan();
     auto flags = scanner2->token_flags();
-    return success && result == Ast::KindBigIntLiteral && scanner2->token_end() == len(s) + 1
-        && !(flags & Ast::TokenFlagsContainsSeparator)
+    return success && result == KindBigIntLiteral && scanner2->token_end() == len(s) + 1
+        && !(flags & TokenFlagsContainsSeparator)
         && (!round_trip_only
             || s
                 == pseudo_big_int_to_string(
                     JsNum::new_pseudo_big_int(JsNum::parse_pseudo_big_int(scanner2->token_value()), negative)));
 }
 
-bool is_valid_es_symbol_declaration(Ast::Node* node) {
-    if (Ast::is_variable_declaration(node)) {
-        return Ast::is_var_const(node) && Ast::is_identifier(node->as_variable_declaration()->name())
+bool is_valid_es_symbol_declaration(Node* node) {
+    if (is_variable_declaration(node)) {
+        return is_var_const(node) && is_identifier(node->as_variable_declaration()->name())
             && is_variable_declaration_in_variable_statement(node);
     }
-    if (Ast::is_property_declaration(node)) return has_readonly_modifier(node) && Ast::has_static_modifier(node);
-    return Ast::is_property_signature_declaration(node) && has_readonly_modifier(node);
+    if (is_property_declaration(node)) return has_readonly_modifier(node) && has_static_modifier(node);
+    return is_property_signature_declaration(node) && has_readonly_modifier(node);
 }
 
-bool is_variable_declaration_in_variable_statement(Ast::Node* node) {
-    return Ast::is_variable_declaration_list(node->parent) && Ast::is_variable_statement(node->parent->parent);
+bool is_variable_declaration_in_variable_statement(Node* node) {
+    return is_variable_declaration_list(node->parent) && is_variable_statement(node->parent->parent);
 }
 
-bool is_known_symbol(Ast::Symbol* symbol) { return is_late_bound_name(symbol->name()); }
+bool is_known_symbol(Symbol* symbol) { return is_late_bound_name(symbol->name()); }
 
-bool is_private_identifier_symbol(Ast::Symbol* symbol) {
+bool is_private_identifier_symbol(Symbol* symbol) {
     if (!symbol) return false;
-    return Strings::has_prefix(symbol->name(), Ast::internal_symbol_name_prefix + "#");
+    return Strings::has_prefix(symbol->name(), internal_symbol_name_prefix + "#");
 }
 
 bool is_late_bound_name(Str name) { return len(name) >= 2 && name[0] == 0xfe && name[1] == '@'; }
@@ -484,135 +465,120 @@ bool is_object_or_array_literal_type(Type* t) {
     return (t->object_flags_ & (ObjectFlagsObjectLiteral | ObjectFlagsArrayLiteral)) != ObjectFlags(0);
 }
 
-Ast::Node* get_containing_class_excluding_class_decorators(Ast::Node* node) {
-    auto decorator = Ast::find_ancestor_or_quit(node->parent, [&](Ast::Node* n) -> Ast::FindAncestorResult {
-        if (Ast::is_class_like(n)) return Ast::FindAncestorQuit;
-        if (Ast::is_decorator(n)) return Ast::FindAncestorTrue;
-        return Ast::FindAncestorFalse;
+Node* get_containing_class_excluding_class_decorators(Node* node) {
+    auto decorator = find_ancestor_or_quit(node->parent, [&](Node* n) -> FindAncestorResult {
+        if (is_class_like(n)) return FindAncestorQuit;
+        if (Ast::is_decorator(n)) return FindAncestorTrue;
+        return FindAncestorFalse;
     });
-    if (decorator && Ast::is_class_like(decorator->parent)) return Ast::get_containing_class(decorator->parent);
-    if (decorator) return Ast::get_containing_class(decorator);
-    return Ast::get_containing_class(node);
+    if (decorator && is_class_like(decorator->parent)) return get_containing_class(decorator->parent);
+    if (decorator) return get_containing_class(decorator);
+    return get_containing_class(node);
 }
 
 bool is_this_type_parameter(Type* t) {
     return (t->flags_ & TypeFlagsTypeParameter) && t->as_type_parameter()->is_this_type;
 }
 
-bool is_class_instance_property(Ast::Node* node) {
-    if (Ast::is_in_js_file(node) && Ast::is_expando_property_declaration(node)) {
+bool is_class_instance_property(Node* node) {
+    if (is_in_js_file(node) && is_expando_property_declaration(node)) {
         auto left = node->as_binary_expression()->left;
-        return (!Ast::is_bindable_static_access_expression(left, false)
-                || !Ast::is_prototype_access(left->expression()))
-            && !Ast::is_bindable_static_name_expression(left, true);
+        return (!is_bindable_static_access_expression(left, false) || !is_prototype_access(left->expression()))
+            && !is_bindable_static_name_expression(left, true);
     }
-    return node->parent && Ast::is_class_like(node->parent) && Ast::is_property_declaration(node)
-        && !Ast::has_accessor_modifier(node);
+    return node->parent && is_class_like(node->parent) && is_property_declaration(node) && !has_accessor_modifier(node);
 }
 
-bool is_this_initialized_object_binding_expression(Ast::Node* node) {
-    return node && (Ast::is_shorthand_property_assignment(node) || Ast::is_property_assignment(node))
-        && Ast::is_binary_expression(node->parent->parent)
-        && node->parent->parent->as_binary_expression()->operator_token->kind == Ast::KindEqualsToken
-        && node->parent->parent->as_binary_expression()->right->kind == Ast::KindThisKeyword;
+bool is_this_initialized_object_binding_expression(Node* node) {
+    return node && (is_shorthand_property_assignment(node) || is_property_assignment(node))
+        && is_binary_expression(node->parent->parent)
+        && node->parent->parent->as_binary_expression()->operator_token->kind == KindEqualsToken
+        && node->parent->parent->as_binary_expression()->right->kind == KindThisKeyword;
 }
 
-bool is_this_initialized_declaration(Ast::Node* node) {
-    return node && Ast::is_variable_declaration(node) && node->initializer()
-        && node->initializer()->kind == Ast::KindThisKeyword;
+bool is_this_initialized_declaration(Node* node) {
+    return node && is_variable_declaration(node) && node->initializer() && node->initializer()->kind == KindThisKeyword;
 }
 
-bool is_in_ambient_or_type_node(Ast::Node* node) {
-    return (node->flags & Ast::NodeFlagsAmbient) || Ast::find_ancestor(node, [&](Ast::Node* n) {
-               return Ast::is_interface_declaration(n) || Ast::is_type_or_js_type_alias_declaration(n)
-                   || Ast::is_type_literal_node(n);
+bool is_in_ambient_or_type_node(Node* node) {
+    return (node->flags & NodeFlagsAmbient) || find_ancestor(node, [&](Node* n) {
+               return is_interface_declaration(n) || is_type_or_js_type_alias_declaration(n) || is_type_literal_node(n);
            });
 }
 
-bool is_literal_expression_of_object(Ast::Node* node) {
-    return is_any<Ast::KindObjectLiteralExpression, Ast::KindArrayLiteralExpression, Ast::KindRegularExpressionLiteral,
-                  Ast::KindFunctionExpression, Ast::KindClassExpression>(node->kind);
+bool is_literal_expression_of_object(Node* node) {
+    return is_any<KindObjectLiteralExpression, KindArrayLiteralExpression, KindRegularExpressionLiteral,
+                  KindFunctionExpression, KindClassExpression>(node->kind);
 }
 
-bool is_non_null_access(Ast::Node* node) {
-    return Ast::is_access_expression(node) && Ast::is_non_null_expression(node->expression());
-}
+bool is_non_null_access(Node* node) { return is_access_expression(node) && is_non_null_expression(node->expression()); }
 
-Ast::Node* get_binding_element_property_name(Ast::Node* node) { return node->property_name_or_name(); }
+Node* get_binding_element_property_name(Node* node) { return node->property_name_or_name(); }
 
-bool is_call_chain(Ast::Node* node) {
-    return Ast::is_call_expression(node) && (node->flags & Ast::NodeFlagsOptionalChain);
-}
+bool is_call_chain(Node* node) { return Ast::is_call_expression(node) && (node->flags & NodeFlagsOptionalChain); }
 
-bool is_super_call(Ast::Node* n) {
-    return Ast::is_call_expression(n) && n->expression()->kind == Ast::KindSuperKeyword;
-}
+bool is_super_call(Node* n) { return Ast::is_call_expression(n) && n->expression()->kind == KindSuperKeyword; }
 
-Slice<Ast::Node*> get_members_of_declaration(Ast::Node* node) {
+Slice<Node*> get_members_of_declaration(Node* node) {
     switch (node->kind) {
-        case Ast::KindInterfaceDeclaration:
-        case Ast::KindClassDeclaration:
-        case Ast::KindClassExpression:
-        case Ast::KindTypeLiteral: return node->members();
-        case Ast::KindObjectLiteralExpression: return node->properties();
+        case KindInterfaceDeclaration: case KindClassDeclaration: case KindClassExpression:
+        case KindTypeLiteral: return node->members();
+        case KindObjectLiteralExpression: return node->properties();
     }
     return nullptr;
 }
 
-bool is_in_right_side_of_import_or_export_assignment(Ast::Node* node) {
-    while (node->parent->kind == Ast::KindQualifiedName) node = node->parent;
-    return node->parent->kind == Ast::KindImportEqualsDeclaration
+bool is_in_right_side_of_import_or_export_assignment(Node* node) {
+    while (node->parent->kind == KindQualifiedName) node = node->parent;
+    return node->parent->kind == KindImportEqualsDeclaration
         && node->parent->as_import_equals_declaration()->module_reference == node
-        || node->parent->kind == Ast::KindExportAssignment && node->parent->expression() == node;
+        || node->parent->kind == KindExportAssignment && node->parent->expression() == node;
 }
 
-bool is_jsx_intrinsic_tag_name(Ast::Node* tag_name) {
-    return Ast::is_identifier(tag_name) && Scanner::is_intrinsic_jsx_name(tag_name->text())
-        || Ast::is_jsx_namespaced_name(tag_name);
+bool is_jsx_intrinsic_tag_name(Node* tag_name) {
+    return is_identifier(tag_name) && Scanner::is_intrinsic_jsx_name(tag_name->text())
+        || is_jsx_namespaced_name(tag_name);
 }
 
-Ast::Node* get_containing_object_literal(Ast::Node* f) {
-    if ((f->kind == Ast::KindMethodDeclaration || f->kind == Ast::KindGetAccessor || f->kind == Ast::KindSetAccessor)
-        && f->parent->kind == Ast::KindObjectLiteralExpression) {
+Node* get_containing_object_literal(Node* f) {
+    if ((f->kind == KindMethodDeclaration || f->kind == KindGetAccessor || f->kind == KindSetAccessor)
+        && f->parent->kind == KindObjectLiteralExpression) {
         return f->parent;
-    } else if (f->kind == Ast::KindFunctionExpression && f->parent->kind == Ast::KindPropertyAssignment) {
+    } else if (f->kind == KindFunctionExpression && f->parent->kind == KindPropertyAssignment) {
         return f->parent->parent;
     }
     return nullptr;
 }
 
-Ast::Node* is_import_type_qualifier_part(Ast::Node* node) {
+Node* is_import_type_qualifier_part(Node* node) {
     auto parent = node->parent;
-    while (Ast::is_qualified_name(parent)) {
+    while (is_qualified_name(parent)) {
         node = parent;
         parent = parent->parent;
     }
-    if (parent && parent->kind == Ast::KindImportType && parent->as_import_type_node()->qualifier == node)
-        return parent;
+    if (parent && parent->kind == KindImportType && parent->as_import_type_node()->qualifier == node) return parent;
     return nullptr;
 }
 
-bool is_in_name_of_expression_with_type_arguments_or_heritage_type_reference(Ast::Node* node) {
-    while (node->parent->kind == Ast::KindPropertyAccessExpression || node->parent->kind == Ast::KindQualifiedName)
+bool is_in_name_of_expression_with_type_arguments_or_heritage_type_reference(Node* node) {
+    while (node->parent->kind == KindPropertyAccessExpression || node->parent->kind == KindQualifiedName)
         node = node->parent;
-    return node->parent->kind == Ast::KindExpressionWithTypeArguments
-        || Ast::is_name_of_heritage_clause_type_reference(node);
+    return node->parent->kind == KindExpressionWithTypeArguments || is_name_of_heritage_clause_type_reference(node);
 }
 
-bool expression_result_is_unused(Ast::Node* node) {
+bool expression_result_is_unused(Node* node) {
     while (true) {
         auto parent = node->parent;
-        if (Ast::is_parenthesized_expression(parent)) {
+        if (is_parenthesized_expression(parent)) {
             node = parent;
             continue;
         }
-        if (Ast::is_expression_statement(parent) || Ast::is_void_expression(parent)
-            || Ast::is_for_statement(parent)
+        if (is_expression_statement(parent) || is_void_expression(parent)
+            || is_for_statement(parent)
                 && (parent->initializer() == node || parent->as_for_statement()->incrementor == node)) {
             return true;
         }
-        if (Ast::is_binary_expression(parent)
-            && parent->as_binary_expression()->operator_token->kind == Ast::KindCommaToken) {
+        if (is_binary_expression(parent) && parent->as_binary_expression()->operator_token->kind == KindCommaToken) {
             if (node == parent->as_binary_expression()->left) return true;
             node = parent;
             continue;
@@ -623,52 +589,43 @@ bool expression_result_is_unused(Ast::Node* node) {
 
 Str pseudo_big_int_to_string(JsNum::PseudoBigInt value) { return value.string(); }
 
-Ast::Node* get_super_container(Ast::Node* node, bool stop_on_functions) {
+Node* get_super_container(Node* node, bool stop_on_functions) {
     while (true) {
         node = node->parent;
         if (!node) return nullptr;
         switch (node->kind) {
-            case Ast::KindComputedPropertyName: node = node->parent; break;
-            case Ast::KindFunctionDeclaration:
-            case Ast::KindFunctionExpression:
-            case Ast::KindArrowFunction:
+            case KindComputedPropertyName: node = node->parent; break;
+            case KindFunctionDeclaration: case KindFunctionExpression: case KindArrowFunction:
                 if (!stop_on_functions) continue;
                 [[fallthrough]];
-            case Ast::KindPropertyDeclaration:
-            case Ast::KindPropertySignature:
-            case Ast::KindMethodDeclaration:
-            case Ast::KindMethodSignature:
-            case Ast::KindConstructor:
-            case Ast::KindGetAccessor:
-            case Ast::KindSetAccessor:
-            case Ast::KindClassStaticBlockDeclaration: return node;
-            case Ast::KindDecorator:
-                if (Ast::is_parameter_declaration(node->parent) && Ast::is_class_element(node->parent->parent))
+            case KindPropertyDeclaration: case KindPropertySignature: case KindMethodDeclaration:
+            case KindMethodSignature: case KindConstructor: case KindGetAccessor: case KindSetAccessor:
+            case KindClassStaticBlockDeclaration: return node;
+            case KindDecorator:
+                if (is_parameter_declaration(node->parent) && is_class_element(node->parent->parent))
                     node = node->parent->parent;
-                else if (Ast::is_class_element(node->parent)) node = node->parent;
+                else if (is_class_element(node->parent)) node = node->parent;
                 break;
         }
     }
 }
 
-bool for_each_yield_expression(Ast::Node* body, Func<bool(Ast::Node*)> visitor) {
-    auto traverse = [&](this auto& traverse, Ast::Node* node) -> bool {
+bool for_each_yield_expression(Node* body, Func<bool(Node*)> visitor) {
+    auto traverse = [&](this auto& traverse, Node* node) -> bool {
         switch (node->kind) {
-            case Ast::KindYieldExpression: {
+            case KindYieldExpression: {
                 if (visitor(node)) return true;
                 auto operand = node->expression();
                 if (!operand) return false;
                 return traverse(operand);
             }
-            case Ast::KindEnumDeclaration:
-            case Ast::KindInterfaceDeclaration:
-            case Ast::KindModuleDeclaration:
-            case Ast::KindTypeAliasDeclaration: break;
+            case KindEnumDeclaration: case KindInterfaceDeclaration: case KindModuleDeclaration:
+            case KindTypeAliasDeclaration: break;
             default:
-                if (Ast::is_function_like(node)) {
-                    if (node->name() && Ast::is_computed_property_name(node->name()))
+                if (is_function_like(node)) {
+                    if (node->name() && is_computed_property_name(node->name()))
                         return traverse(node->name()->expression());
-                } else if (!Ast::is_part_of_type_node(node)) {
+                } else if (!is_part_of_type_node(node)) {
                     return node->for_each_child(traverse);
                 }
                 break;
@@ -678,17 +635,17 @@ bool for_each_yield_expression(Ast::Node* body, Func<bool(Ast::Node*)> visitor) 
     return traverse(body);
 }
 
-Ast::Node* get_enclosing_container(Ast::Node* node) {
-    return Ast::find_ancestor(node->parent, [&](Ast::Node* n) {
+Node* get_enclosing_container(Node* node) {
+    return find_ancestor(node->parent, [&](Node* n) {
         return (Binder::get_container_flags(n) & Binder::ContainerFlagsIsContainer) != Binder::ContainerFlags(0);
     });
 }
 
-Slice<Ast::Node*> get_declarations_of_kind(Ast::Symbol* symbol, Ast::Kind kind) {
-    return Core::filter(symbol->declarations(), [&](Ast::Node* d) { return d->kind == kind; });
+Slice<Node*> get_declarations_of_kind(Symbol* symbol, Ast::Kind kind) {
+    return Core::filter(symbol->declarations(), [&](Node* d) { return d->kind == kind; });
 }
 
-bool has_type(Ast::Node* node) { return node->type() != nullptr; }
+bool has_type(Node* node) { return node->type() != nullptr; }
 
 int get_non_rest_parameter_count(Signature* sig) {
     return len(sig->parameters) - (signature_has_rest_parameter(sig) ? 1 : 0);
@@ -705,133 +662,128 @@ template <class T, class F1> Tup2<int, int> min_and_max(Slice<T> slice, const F1
     return {smallest, largest};
 }
 
-Core::TextRange range_of_type_parameters(Ast::SourceFile* source_file, Ast::NodeList* type_parameters) {
-    return Core::new_text_range(
+TextRange range_of_type_parameters(SourceFile* source_file, NodeList* type_parameters) {
+    return new_text_range(
         type_parameters->pos() - 1,
         min<int>(len(source_file->text()), Scanner::skip_trivia(source_file->text(), type_parameters->end()) + 1));
 }
 
-Str try_get_property_access_or_identifier_to_string(Ast::Node* expr) {
-    if (Ast::is_property_access_expression(expr)) {
+Str try_get_property_access_or_identifier_to_string(Node* expr) {
+    if (is_property_access_expression(expr)) {
         auto base_str = try_get_property_access_or_identifier_to_string(expr->expression());
         if (base_str != "") return base_str + "." + entity_name_to_string(expr->name());
-    } else if (Ast::is_element_access_expression(expr)) {
+    } else if (is_element_access_expression(expr)) {
         auto base_str = try_get_property_access_or_identifier_to_string(expr->expression());
-        if (base_str != "" && Ast::is_property_name(expr->as_element_access_expression()->argument_expression))
+        if (base_str != "" && is_property_name(expr->as_element_access_expression()->argument_expression))
             return base_str + "."
-                + Ast::get_property_name_for_property_name_node(
-                       expr->as_element_access_expression()->argument_expression);
-    } else if (Ast::is_identifier(expr)) {
+                + get_property_name_for_property_name_node(expr->as_element_access_expression()->argument_expression);
+    } else if (is_identifier(expr)) {
         return expr->text();
-    } else if (Ast::is_jsx_namespaced_name(expr)) {
+    } else if (is_jsx_namespaced_name(expr)) {
         return entity_name_to_string(expr);
     }
     return "";
 }
 
-bool all_declarations_in_same_source_file(Ast::Symbol* symbol) {
+bool all_declarations_in_same_source_file(Symbol* symbol) {
     auto declarations = symbol->declarations();
-    return len(declarations) < 2 || Core::every(declarations, [&](Ast::Node* d) {
-               return Ast::get_source_file_of_node(d) == Ast::get_source_file_of_node(declarations[0]);
+    return len(declarations) < 2 || every(declarations, [&](Node* d) {
+               return get_source_file_of_node(d) == get_source_file_of_node(declarations[0]);
            });
 }
 
-Ast::Node* get_any_import_syntax(Ast::Node* node) {
+Node* get_any_import_syntax(Node* node) {
     switch (node->kind) {
-        case Ast::KindImportEqualsDeclaration: return node;
-        case Ast::KindImportClause: return node->parent;
-        case Ast::KindNamespaceImport: return node->parent->parent;
-        case Ast::KindImportSpecifier: return node->parent->parent->parent;
-        default: return nullptr;
+        case KindImportEqualsDeclaration: return node; case KindImportClause: return node->parent;
+        case KindNamespaceImport: return node->parent->parent;
+        case KindImportSpecifier: return node->parent->parent->parent; default: return nullptr;
     }
 }
 
 bool is_reserved_member_name(Str name) { return len(name) >= 2 && name[0] == 0xfe && name[1] != '@' && name[1] != '#'; }
 
-bool is_external_module_symbol(Ast::Symbol* module_symbol) { return module_symbol->is_external_module(); }
+bool is_external_module_symbol(Symbol* module_symbol) { return module_symbol->is_external_module(); }
 
 Str value_to_string(Any value) {
     if (is<Str>(value)) return Str("\"") + Printer::escape_string(as<Str>(value), '"') + "\"";
     return Evaluator::any_to_string(value) + (is<JsNum::PseudoBigInt>(value) ? Str("n") : "");
 }
 
-bool node_starts_new_lexical_environment(Ast::Node* node) {
-    return is_any<Ast::KindConstructor, Ast::KindFunctionExpression, Ast::KindFunctionDeclaration,
-                  Ast::KindArrowFunction, Ast::KindMethodDeclaration, Ast::KindGetAccessor, Ast::KindSetAccessor,
-                  Ast::KindModuleDeclaration, Ast::KindSourceFile>(node->kind);
+bool node_starts_new_lexical_environment(Node* node) {
+    return is_any<KindConstructor, KindFunctionExpression, KindFunctionDeclaration, KindArrowFunction,
+                  KindMethodDeclaration, KindGetAccessor, KindSetAccessor, KindModuleDeclaration, KindSourceFile>(
+        node->kind);
 }
 
-DiagnosticDetails create_module_not_found_chain(Compiler::Program* program, Ast::SourceFile* file, Str module_reference,
-                                                Core::ModuleKind mode, Str package_name) {
+DiagnosticDetails create_module_not_found_chain(Compiler::Program* program, SourceFile* file, Str module_reference,
+                                                ModuleKind mode, Str package_name) {
     auto resolved_module = program->get_resolved_module(file, module_reference, mode);
     if (resolved_module && resolved_module->alternate_result != "") {
         if (resolved_module->alternate_result.contains_lowercase_directory_sequence("/node_modules/@types/"))
             package_name = Str("@types/") + Module::mangle_scoped_package_name(package_name);
         return DiagnosticDetails{
-            .message = Diagnostics::
+            .message =
                 There_are_types_at_0_but_this_result_could_not_be_resolved_when_respecting_package_json_exports_The_1_library_may_need_to_update_its_package_json_or_typings,
             .args = slice_of<Any>(Any(resolved_module->alternate_result), Any(package_name))};
     }
     auto packages_map = program->get_packages_map();
     if (packages_map.has(Module::get_types_package_name(package_name))) {
         return DiagnosticDetails{
-            .message = Diagnostics::
+            .message =
                 If_the_0_package_actually_exposes_this_module_consider_sending_a_pull_request_to_amend_https_Colon_Slash_Slashgithub_com_SlashDefinitelyTyped_SlashDefinitelyTyped_Slashtree_Slashmaster_Slashtypes_Slash_1,
             .args = slice_of<Any>(Any(package_name), Any(Module::mangle_scoped_package_name(package_name)))};
     }
     if (packages_map[package_name]) {
         return DiagnosticDetails{
-            .message = Diagnostics::
+            .message =
                 If_the_0_package_actually_exposes_this_module_try_adding_a_new_declaration_d_ts_file_containing_declare_module_1,
             .args = slice_of<Any>(Any(package_name), Any(module_reference))};
     }
     return DiagnosticDetails{
-        .message = Diagnostics::
+        .message =
             Try_npm_i_save_dev_types_Slash_1_if_it_exists_or_add_a_new_declaration_d_ts_file_containing_declare_module_0,
         .args = slice_of<Any>(Any(module_reference), Any(Module::mangle_scoped_package_name(package_name)))};
 }
 
-DiagnosticDetails create_mode_mismatch_details(Compiler::Program* program, Ast::SourceFile* file) {
+DiagnosticDetails create_mode_mismatch_details(Compiler::Program* program, SourceFile* file) {
     auto ext = file->file_name().extension();
-    auto target_ext = ext == TsPath::extension_ts ? TsPath::extension_mts
-                                                  : (ext == TsPath::extension_js ? TsPath::extension_mjs : "");
+    auto target_ext = ext == extension_ts ? extension_mts : (ext == extension_js ? extension_mjs : "");
     auto meta = program->get_source_file_meta_data(file->path_key());
     auto package_json_type = meta.package_json_type;
     auto package_json_directory = meta.package_json_directory;
     if (package_json_directory != "" && package_json_type == "") {
         if (target_ext != "") {
             return DiagnosticDetails{
-                .message = Diagnostics::
+                .message =
                     To_convert_this_file_to_an_ECMAScript_module_change_its_file_extension_to_0_or_add_the_field_type_Colon_module_to_1,
                 .args = slice_of<Any>(Any(target_ext),
                                       Any(package_json_directory.resolve_file("package.json").as_string()))};
         }
         return DiagnosticDetails{
-            .message = Diagnostics::To_convert_this_file_to_an_ECMAScript_module_add_the_field_type_Colon_module_to_0,
+            .message = To_convert_this_file_to_an_ECMAScript_module_add_the_field_type_Colon_module_to_0,
             .args = slice_of<Any>(Any(package_json_directory.resolve_file("package.json").as_string()))};
     }
     if (target_ext != "") {
         return DiagnosticDetails{
-            .message = Diagnostics::
+            .message =
                 To_convert_this_file_to_an_ECMAScript_module_change_its_file_extension_to_0_or_create_a_local_package_json_file_with_type_Colon_module,
             .args = slice_of<Any>(Any(target_ext))};
     }
     return DiagnosticDetails{
-        .message = Diagnostics::
-            To_convert_this_file_to_an_ECMAScript_module_create_a_local_package_json_file_with_type_Colon_module,
+        .message = To_convert_this_file_to_an_ECMAScript_module_create_a_local_package_json_file_with_type_Colon_module,
         .args = nullptr};
 }
 
-Ast::Node* walk_up_outer_expressions(Ast::Node* node) {
+Node* walk_up_outer_expressions(Node* node) {
     auto parent = node->parent;
-    while (parent && Ast::is_outer_expression(parent, Ast::OEKAll)) parent = parent->parent;
+    while (parent && is_outer_expression(parent, OEKAll)) parent = parent->parent;
     return parent;
 }
 
-Ast::Node* get_set_accessor_value_parameter(Ast::Node* accessor) {
+Node* get_set_accessor_value_parameter(Node* accessor) {
     auto parameters = accessor->parameters();
     if (len(parameters) == 0) return nullptr;
-    return parameters[len(parameters) == 2 && Ast::is_this_parameter(parameters[0]) ? 1 : 0];
+    return parameters[len(parameters) == 2 && is_this_parameter(parameters[0]) ? 1 : 0];
 }
 
 COLD Str quoted_and_comma_separated(Slice<Str> items) {

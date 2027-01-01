@@ -558,13 +558,14 @@ struct SoftState {
     Func* default_arg_fn_ = nullptr;
     Type* init_class_ = nullptr;
     usize temps_floor_ = 0;
-    u32 cond_body_depth_ = 0, cond_decl_depth_ = 0;
+    u32 cond_body_depth_ = 0, cond_decl_depth_ = 0, cond_init_depth_ = 0;
     int conv_ctor_depth_ = 0;
     bool in_pattern_ = false;
     bool sfinae_ = false, sfinae_fail_ = false;
     bool spec_pending_ = false;
     bool no_exc_check_ = false;
     bool trait_in_context_ = false;
+    u32 early_ = 0;  // what is built now, the program may never ask for: in noexcept(...) or explicit(...), after a failed substitution, or for the library, which completes classes earlier than it has to
 };
 static_assert(std::is_trivially_copyable_v<ParseState> && std::is_trivially_copyable_v<SoftState>);
 
@@ -1536,7 +1537,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         Vec<Pair<usize, u32>> fpacks;
         Vec<Pair<usize, u32>> whole;
     };
-    int pattern_packs(usize from, usize to, PatternPacks& p, bool whole = false);
+    int pattern_packs(usize from, usize to, PatternPacks& p);
     void bind_pattern_elem(const PatternPacks& p, usize i);
     struct ParamExtent {
         usize ell = 0, end = 0, scan_end = 0;
@@ -1598,10 +1599,12 @@ class Parser : TokenCursor, ParseState, SoftState {
     void collapse_pack_at(TemplateDef* td, Vec<TArg>& given, usize k);
     Type* unexpanded_pack_at(usize j);
     void deduce_spec_rest(TemplateDef* td, Vec<TArg>& given, Type* fty);
+    bool deduce_declared(const TemplateDef* td, Type* fty, Deduction& d);
     bool spec_sig_matches(TemplateDef* td, const Vec<TArg>& args, Type* fty);
     Type* nttp_param_type(TemplateDef* td, const Vec<TArg>& given, usize i, bool declared = false);
     bool nttp_type_names_earlier_param(const TemplateDef* td, usize i) const;
     TemplateDef* alias_ctad_target(TemplateDef* td, Type** pattern);
+    Type* alias_ctad_type(TemplateDef* td);
     Type* instantiate_partial(TemplateDef* td, const Vec<TArg>& args, const String& key, Type* t = nullptr);
     bool lib_instance_waits(const TemplateDef* td, const Vec<TArg>& args) const;
     usize defining_base(const TemplateDef* td) const;
@@ -1609,6 +1612,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     void partial_body(TemplateDef* td, TemplateDef* ps, const Vec<TArg>& out, const Vec<TArg>& args, Type* t);
     template <class F>
     void build_instance(TemplateDef* td, const Vec<TArg>& args, const String& key, Type* st, F build) {
+        Override early(early_, early_ + (sfinae_fail_ || td->runtime));
         if (soft_depth == 0) return build();
         Type before = *st;
         jmp_buf here, *saved = soft_jmp;
@@ -1620,8 +1624,16 @@ class Parser : TokenCursor, ParseState, SoftState {
         }
         soft_jmp = saved;
         unbuild_instance(td, args, key, st, before);
+        if (!td->runtime) instance_failed(nullptr, st);
         longjmp(*soft_jmp, 1);
     }
+    // An error in a function's body or a class is not a failed substitution: the program is wrong ([temp.deduct.general]).
+    Func* failed_body_ = nullptr;
+    Type* failed_class_ = nullptr;
+    void instance_failed(Func* f, Type* t) {
+        if (!early_ && !in_pattern_ && !in_runtime() && !failed_body_ && !failed_class_) failed_body_ = f, failed_class_ = t;
+    }
+    [[gnu::noinline]] void report_failed_instance();
     void unbuild_instance(TemplateDef* td, const Vec<TArg>& args, const String& key, Type* st, const Type& before);
     usize defining_index(const Type* t, int depth = 0) const;
     void complete_lazy(const Type* t) {
@@ -3176,6 +3188,20 @@ class Parser : TokenCursor, ParseState, SoftState {
     [[gnu::noinline]] void tu_local(u32 sym, void* p, SrcLoc loc) {
         (in_group_header(loc) ? group_local_ : tu_local_).push_back({sym, p});
     }
+    // A type declared in the file itself and then in a header too is the header's: the next files that include it find its name.
+    void also_in_header(u32 sym, const void* p, SrcLoc loc) {
+        if (!tu_main_lines_ || !cxx() || in_runtime() || depth() != 0 || main_line(loc.line) == 1) return;
+        const bool group = in_group_header(loc);
+        auto give = [&](auto& own, auto& shared, auto is) {
+            for (usize i = own.size(); i-- > 0;)
+                if (is(own[i])) {
+                    if (group) shared.push_back(own[i]);
+                    own.erase(own.begin() + i);
+                }
+        };
+        give(tu_local_, group_local_, [&](const auto& l) { return l.first == sym && l.second == p; });
+        give(tu_tags_, group_tags_, [&](const auto& l) { return l.second == p; });
+    }
     enum class UnitEdit : u8 { Entry, Var, Chain, Deleted, Guide, NsLibFunc, NsUsedAt, NsUsed };
     struct UnitUndo {
         UnitEdit kind;
@@ -3338,10 +3364,15 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool view_filter_ = parse_setup.unit_reads != nullptr;
     UnorderedMap<const void*, Vec<Pair<u32, u32>>> tu_view_decls_;
     UnorderedMap<const void*, Vec<Pair<u32, u32>>> tu_view_enums_;
+    UnorderedMap<const void*, Vec<Pair<u32, u32>>> tu_enum_defs_;  // where the enumerators of a named enumeration are
     u32 read_of_line(u32 line) const;
     bool reads_have(const Vec<u32>& reads, u32 read) const;
     bool unseen_exact(const void* p) const;
-    bool view_hides(const void* p, bool enums = false, bool exact = false) const;
+    bool view_hides(const void* p, bool enums = false, bool exact = false) const {
+        return hidden_in(enums ? tu_view_enums_ : tu_view_decls_, p, exact);
+    }
+    bool hidden_in(const UnorderedMap<const void*, Vec<Pair<u32, u32>>>& views, const void* p, bool exact) const;
+    bool enum_only_declared(const Type* t) const { return view_filter_ && t && t->is_enum && hidden_in(tu_enum_defs_, t, false); }
     bool fn_hidden(Func* f) { return f->view_kept && fn_view_hides(f); }
     bool template_hidden(TemplateDef* td) const {
         if (!view_filter_ || !tu_main_lines_ || program_end_ || td->runtime || td->owner || td->is_class || td->pos >= tu_start_
@@ -3982,7 +4013,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     int member_names_type(usize from, usize colon, u32 m);
     bool base_names_type(Type* cls, u32 name);
     bool list_is_parameter_decls(usize k);
-    bool first_arg_is_member_value(usize k);
+    bool an_arg_is_member_value(usize k);
     bool later_arg_is_value(usize k) const;
     bool later_arg_is_cast(usize k);
     void using_declaration();
@@ -4221,6 +4252,11 @@ class Parser : TokenCursor, ParseState, SoftState {
             check_declared_slow(sym, e, loc);
     }
     void check_declared_slow(u32 sym, const Entry* e, SrcLoc loc);
+    void template_named(const TemplateDef* td, usize name_at) {
+        if (name_at < first_pass_end_ && td && !td->runtime && !td->owner && td->ttp_index < 0 && cxx()) [[unlikely]]
+            check_template_declared(td, name_at);
+    }
+    void check_template_declared(const TemplateDef* td, usize name_at);
     SrcLoc callee_loc_{};
     Expr* ns_fn_ref_ = nullptr;
     usize ret_at_ = SIZE_MAX;
@@ -4790,7 +4826,8 @@ class Parser : TokenCursor, ParseState, SoftState {
         }
         return best;
     }
-    Expr* deref(Expr* e, SrcLoc loc);
+    Expr* deref(Expr* e, SrcLoc loc, bool written = false);
+    Expr* pointer_read_ = nullptr;  // the last that a built-in * or [] of the program made
     Expr* pointee_obj(Type* t, Expr* p);
     Expr* index(Expr* base, Expr* idx, SrcLoc loc);
     Expr* member(Expr* base, const Field& f) { return member(base, f, f.offset); }
@@ -6216,6 +6253,9 @@ class Parser : TokenCursor, ParseState, SoftState {
     Var* add_local(u32 name, Type* ty, SrcLoc loc);
     Stmt* block();
     bool starts_decl();
+    bool declarators_ahead(usize i);
+    void check_named(u32 name) const;
+    bool of_two_kinds(const Entry& e) const;
     Stmt* statement();
     Stmt* statement_scoped();
     [[gnu::noinline]] void c_block_edge(bool enter);
@@ -6246,7 +6286,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     Stmt* range_for_over(Stmt* s, DeclSpec& ds, Type* decl_ty, u32 name, SrcLoc loc, Expr* range);
     Stmt* range_for_body(Stmt* s, DeclSpec& ds, Type* decl_ty, u32 name, Expr* el, bool elem_const, SrcLoc loc);
     Stmt* scoped_statement();
-    Stmt* cond_body();
+    Stmt* cond_body(u32 init_depth = 0);
     Stmt* body_block();
 #define FTL_SOFT_FAIL_STATE(X) X(bool, qualified_call_) X(u8, conv_ref_) X(Type*, conv_alias_) X(Type*, qual_obj_) X(QualSelf, qual_self_)
     struct SoftMark {
@@ -6278,6 +6318,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         m.prev = soft_jmp, soft_jmp = &m.jmp;
         ++soft_depth;
         sfinae_ = true;
+        early_ += sfinae_fail_;
         sfinae_fail_ = false;
         temps_floor_ = temps_.size();
     }
@@ -6318,6 +6359,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         if (!ok) { FTL_SOFT_FAIL_STATE(X) }
 #undef X
         undo_renames(m.n_renamed);
+        if (failed_body_ || failed_class_) [[unlikely]] report_failed_instance();
         return ok;
     }
     void redeclared_in_body(u32 sym, SrcLoc loc);
