@@ -27,6 +27,9 @@ struct Lane {
     u8 scalar = 4;
     bool fp = false;
     bool partial = false;
+#if FTLC_CUDA
+    u8 right = 0;
+#endif
     bool live = false;
     u8 demand = 0;
     i32 a = -1, b = -1, c = -1;
@@ -98,7 +101,12 @@ class LanesVectorizer : public LoopDriver<LanesVectorizer> {
                 narrow |= ty_size(i->mem) < 4, stores |= i->op == Op::Store, mem = true, widths |= ty_size(i->mem);
                 continue;
             }
+#if FTLC_CUDA
+            if (i->op == Op::Phi ? i->ty != Ty::I32 && i->ty != Ty::I64 && i->ty != Ty::F64
+                                 : !is_pure(i->op) && i != b->terminator()) return 0;
+#else
             if (i->op == Op::Phi ? i->ty != Ty::I32 && i->ty != Ty::I64 : !is_pure(i->op) && i != b->terminator()) return 0;
+#endif
             if (is_vec_ty(i->ty)) return 0;
             products |= i->op == Op::Mul;
         }
@@ -400,8 +408,15 @@ class LanesVectorizer : public LoopDriver<LanesVectorizer> {
                 i32 x = is_const(b, 0) || is_const(b, -1) ? a : is_const(a, 0) || is_const(a, 1) ? b : -1;
                 bool positive = x == a;
                 if (x >= 0 && is_neg(positive ? e : t, x) && (positive ? t : e) == x && fits_s(x, 32)) {
+#if FTLC_CUDA
+                    const int bits = at(positive ? e : t).scalar;
+                    bool wraps = bits == 4 && at(x).lo == INT32_MIN;
+                    const i64 high = wraps ? INT32_MAX : max(-at(x).lo, at(x).hi);
+                    return ranged(LaneOp::Abs, bits, x, -1, wraps ? INT32_MIN : 0, high);
+#else
                     bool wraps = scalar == 4 && at(x).lo == INT32_MIN;
                     return ranged(LaneOp::Abs, scalar, x, -1, wraps ? INT32_MIN : 0, wraps ? INT32_MAX : max(-at(x).lo, at(x).hi));
+#endif
                 }
                 for (int w = max(1, min_w_); w <= 2; ++w) {
                     if (!fits_u(a, 8 * w) || !fits_u(b, 8 * w)) continue;
@@ -513,7 +528,12 @@ class LanesVectorizer : public LoopDriver<LanesVectorizer> {
         if (x.op == LaneOp::Mul && x.lo >= 0 && is_const(x.b) && at(x.b).imm > 0 && at(x.a).lo >= 0)
             if (u64 d = divisor_of(u64(at(x.b).imm), k, u64(at(x.a).hi)))
                 if (i32 q = quotient(scalar, x.a, d); q >= 0) return q;
+#if FTLC_CUDA
+        const bool widened = x.scalar < scalar && x.lo < 0;
+        if (x.op == LaneOp::Mul && scalar == 8 && !widened && k >= 32 && min_w_ <= 4) {
+#else
         if (x.op == LaneOp::Mul && scalar == 8 && k >= 32 && min_w_ <= 4) {
+#endif
             bool u = fits_u(x.a, 32) && fits_u(x.b, 32), s = fits_s(x.a, 32) && fits_s(x.b, 32);
             if ((u && op == LaneOp::Shr) || (s && (op == LaneOp::Sar || x.lo >= 0))) {
                 i64 top = u && !s ? i64((u128(u64(at(x.a).hi)) * u64(at(x.b).hi)) >> 32) : x.hi >> 32;
@@ -523,7 +543,11 @@ class LanesVectorizer : public LoopDriver<LanesVectorizer> {
         }
         if (min_w_ <= 2 && x.op == LaneOp::Mul && k >= 16) {
             bool s = fits_s(x.a, 16) && fits_s(x.b, 16), u = fits_u(x.a, 16) && fits_u(x.b, 16);
+#if FTLC_CUDA
+            if (u && op == LaneOp::Shr && !s && !widened) {
+#else
             if (u && op == LaneOp::Shr && !s) {
+#endif
                 i64 top = i64((u64(at(x.a).hi) * u64(at(x.b).hi)) >> 16);
                 i32 h = ranged(LaneOp::MulHiU, scalar, x.a, x.b, 0, top);
                 return shift(op, scalar, h, k - 16);
@@ -655,17 +679,37 @@ class LanesVectorizer : public LoopDriver<LanesVectorizer> {
             if ((at(s).op != LaneOp::Shr && at(s).op != LaneOp::Sar)) continue;
             down = masked(at(s).a, &m1), k = at(s).imm;
             if (k != 1 && k != 2 && k != 4) continue;
+#if FTLC_CUDA
+            const bool sign = at(s).op == LaneOp::Sar;
+            low_mask = m0 & (sign ? u64((scalar == 4 ? i64(i32(m1)) : i64(m1)) >> k) & all : m1 >> k);
+#else
             low_mask = m0 & (m1 >> k);
+#endif
             i32 t = masked(q, &m0);
             if (at(t).op != LaneOp::Shl || at(t).imm != k) continue;
             up = masked(at(t).a, &m2);
             const u64 want = (k == 1 ? 0x5555555555555555 : k == 2 ? 0x3333333333333333 : 0x0F0F0F0F0F0F0F0F) & all;
             if (up != down) continue;
+#if FTLC_CUDA
+            auto widened = [&](i32 n) { return at(n).scalar < scalar && (at(n).lo < 0 || at(up).lo < 0); };
+            if (widened(s) || widened(t)) continue;
+#endif
             const u64 value = at(up).lo >= 0 ? u64(at(up).hi) : all;
             const u64 seen = value ? ~u64{0} >> std::countl_zero(value) : 0;
+#if FTLC_CUDA
+            if ((low_mask ^ want) & (sign ? all : seen >> k) || ((m2 & (m0 >> k)) ^ want) & seen) continue;
+#else
             if ((low_mask ^ want) & (seen >> k) || ((m2 & (m0 >> k)) ^ want) & seen) continue;
+#endif
             i64 steps = k, from = up;
+#if FTLC_CUDA
+            if (const Lane& l = at(up); l.op == LaneOp::Or && l.imm && !(l.imm & 7 & k) && !widened(up)) {
+                steps |= l.imm & 7;
+                from = l.imm >> 8;
+            }
+#else
             if (const Lane& l = at(up); l.op == LaneOp::Or && l.imm && !(l.imm & 7 & k)) steps |= l.imm & 7, from = l.imm >> 8;
+#endif
             if (steps == 7) {
                 int bits = (unsigned_bits(at(i32(from)).lo, at(i32(from)).hi) + 7) & ~7;
                 bool whole = bits >= 8 * scalar;
@@ -780,7 +824,14 @@ class LanesVectorizer : public LoopDriver<LanesVectorizer> {
                 return absolute(select(scalar, m, o[1], o[2]));
             }
             case Op::Bswap: return min_w_ <= scalar ? ranged(LaneOp::Bswap, scalar, o[0], -1, type_lo(scalar), type_hi(scalar)) : -1;
+#if FTLC_CUDA
+            case Op::Popcnt:
+                if (min_w_ > scalar && at(o[0]).lo < 0) return -1;
+                return ranged(LaneOp::Popcnt, scalar, o[0], -1, 0,
+                              min(8 * scalar, unsigned_bits(at(o[0]).lo, at(o[0]).hi)));
+#else
             case Op::Popcnt: return ranged(LaneOp::Popcnt, scalar, o[0], -1, 0, min(8 * scalar, unsigned_bits(at(o[0]).lo, at(o[0]).hi)));
+#endif
             case Op::Clz:
             case Op::Ctz:
                 if (min_w_ > scalar || (scalar != 4 && !has_lzcnt())) return -1;
@@ -937,6 +988,9 @@ class LanesVectorizer : public LoopDriver<LanesVectorizer> {
         }
         return min(s, u);
     }
+#if FTLC_CUDA
+    static int whole_lane(int bits) { return 8 * max(2, bytes_of_bits(bits)); }
+#endif
     void demand(i32 n) {
         const Lane l = at(n);
         if (l.fp && l.op != LaneOp::Gather) {
@@ -956,13 +1010,30 @@ class LanesVectorizer : public LoopDriver<LanesVectorizer> {
                 int bits = is_const(l.b) && at(l.b).imm >= 0 ? min(m, unsigned_bits(0, at(l.b).imm)) : m;
                 return need(l.a, bits), need(l.b, m);
             }
+#if FTLC_CUDA
+            case LaneOp::Or:
+#else
             case LaneOp::Add: case LaneOp::Sub: case LaneOp::Mul: case LaneOp::Or:
+#endif
             case LaneOp::Xor: return need(l.a, m), need(l.b, m);
+#if FTLC_CUDA
+            case LaneOp::Add: case LaneOp::Sub: case LaneOp::Mul: {
+                int bits = value_bits(n) <= whole_lane(m) ? whole_lane(m) : m;
+                return need(l.a, bits), need(l.b, bits);
+            }
+#endif
             case LaneOp::Select: return need(l.a, m), need(l.b, m), need(l.c, 1);
             case LaneOp::Shl: return need(l.a, max(1, m - i32(l.imm)));
             case LaneOp::Shr: case LaneOp::Sar: return need(l.a, shift_bits(l, m));
+#if FTLC_CUDA
+            case LaneOp::Eq: case LaneOp::GtU: case LaneOp::LeU: {
+                int bits = min(all, whole_lane(i32(l.imm)));
+                return need(l.a, bits), need(l.b, bits);
+            }
+#else
             case LaneOp::Eq: case LaneOp::GtU:
             case LaneOp::LeU: return need(l.a, min(all, i32(l.imm))), need(l.b, min(all, i32(l.imm)));
+#endif
             case LaneOp::Quot: case LaneOp::Popcnt: case LaneOp::Member: return need(l.a, min(all, value_bits(l.a)));
             case LaneOp::FCmp: case LaneOp::FToInt: case LaneOp::ToBits: return need(l.a, 64), need(l.b, 64);
             default: return need(l.a, all), need(l.b, all), need(l.c, all);
@@ -974,9 +1045,82 @@ class LanesVectorizer : public LoopDriver<LanesVectorizer> {
         int full = l.op == LaneOp::Sar ? signed_bits(x.lo, x.hi) : min(all, unsigned_bits(x.lo, x.hi));
         return min(full, m + k);
     }
+#if FTLC_CUDA
+    int right_at(i32 n, int w) const {
+        const Lane& l = lanes_[usize(n)];
+        const int bits = 8 * w, own = 8 * l.w;
+        if (l.op == LaneOp::Uniform) return bits;
+        if (l.fp) return l.right ? bits : 0;
+        if (w <= l.w) return min(bits, int(l.right));
+        if (l.op == LaneOp::Alias && lanes_[usize(l.a)].op != LaneOp::Uniform && lanes_[usize(l.a)].w == w)
+            return right_at(l.a, w) >= i32(l.imm < 0 ? -l.imm : l.imm) ? bits : 0;
+        return l.right == own && (l.lo < 0 ? fits_s(n, own) : fits_u(n, own)) ? bits : min(own, int(l.right));
+    }
+    int right_bits(i32 n) const {
+        const Lane& l = lanes_[usize(n)];
+        const int w = l.w, all = 8 * w, k = i32(l.imm);
+        auto whole_at = [&](i32 o, int bytes) { return o < 0 || right_at(o, bytes) == 8 * bytes; };
+        auto whole = [&](i32 o) { return whole_at(o, w); };
+        auto low = [&](i32 o) { return right_at(o, w); };
+        switch (l.op) {
+            case LaneOp::Uniform: case LaneOp::Load: return all;
+            case LaneOp::Lookup: return whole_at(l.a, 1) ? all : 0;
+            case LaneOp::Gather: case LaneOp::IntToF: return whole_at(l.a, 4) ? all : 0;
+            case LaneOp::FNarrow: return whole_at(l.a, 8) ? all : 0;
+            case LaneOp::Alias: return low(l.a) >= min(all, k < 0 ? -k : k) ? all : low(l.a);
+            case LaneOp::And:
+                if (is_const(l.b) && lanes_[usize(l.b)].imm >= 0
+                    && low(l.a) >= min(all, unsigned_bits(0, lanes_[usize(l.b)].imm)))
+                    return all;
+                [[fallthrough]];
+            case LaneOp::Add: case LaneOp::Sub: case LaneOp::Mul: case LaneOp::Or: case LaneOp::Xor:
+                return min(low(l.a), low(l.b));
+            case LaneOp::Shl: return min(all, low(l.a) + k);
+            case LaneOp::Shr:
+                return whole(l.a) && (fits_u(l.a, all) || (w == l.scalar && l.lo >= 0)) ? all : max(0, low(l.a) - k);
+            case LaneOp::Sar: return whole(l.a) && fits_s(l.a, all) ? all : max(0, low(l.a) - k);
+            case LaneOp::Bitrev: return low(l.a) & ~7;
+            case LaneOp::Select: return whole(l.c) ? min(low(l.a), low(l.b)) : 0;
+            case LaneOp::FToInt: return !lanes_[usize(l.a)].right ? 0 : l.scalar == 8 ? all - 1 : all;
+            case LaneOp::Member: return whole(l.a) ? all : 0;
+            case LaneOp::Eq: case LaneOp::Gt: case LaneOp::GtU: case LaneOp::Le: case LaneOp::LeU: case LaneOp::FCmp:
+            case LaneOp::MinS: case LaneOp::MaxS: case LaneOp::MinU: case LaneOp::MaxU: case LaneOp::Abs:
+            case LaneOp::AbsDiff: case LaneOp::Avg: case LaneOp::SQuot: case LaneOp::Quot:
+            case LaneOp::AddSat: case LaneOp::SubSat: case LaneOp::AddSatU: case LaneOp::SubSatU:
+            case LaneOp::MulHi: case LaneOp::MulHiU: case LaneOp::MulHiRound: case LaneOp::MulHiRoundSat:
+            case LaneOp::MulHi32: case LaneOp::MulHi32U: case LaneOp::Popcnt: case LaneOp::Clz: case LaneOp::Ctz:
+            case LaneOp::Bswap: case LaneOp::ShlV: case LaneOp::ShrV: case LaneOp::SarV: case LaneOp::RotlV:
+            case LaneOp::FAdd: case LaneOp::FSub: case LaneOp::FMul: case LaneOp::FDiv: case LaneOp::FMin:
+            case LaneOp::FMax: case LaneOp::FSqrt: case LaneOp::FAbs: case LaneOp::FNeg: case LaneOp::FRound:
+            case LaneOp::FSelect: case LaneOp::FExtend: case LaneOp::WordToF: case LaneOp::LongToF:
+            case LaneOp::ULongToF: case LaneOp::ToBits: case LaneOp::FromBits:
+                return whole(l.a) && whole(l.b) && whole(l.c) ? all : 0;
+            default: return 0;
+        }
+    }
+    bool results_right() const {
+        for (auto [k, x] : stores_)
+            if (const int size = i32(acc_[k].size()); right_at(x, size) != 8 * size) return false;
+        for (const LaneReduction& r : reds_)
+            for (i32 n : r.terms) {
+                const int scalar = i32(ty_size(r.phi->ty)), pairs = r.op == LaneOp::Add ? paired_product(scalar, n) : 0;
+                const Lane& l = lanes_[usize(n)];
+                const bool right = pairs ? right_at(l.a, pairs) == 8 * pairs && right_at(l.b, pairs) == 8 * pairs
+                                         : right_at(n, scalar) == 8 * scalar;
+                if (!right) return false;
+            }
+        return true;
+    }
+#endif
     bool choose_width(i32 n) {
         if (!pick_width(n)) return false;
+#if FTLC_CUDA
+        Lane& l = at(n);
+        l.right = u8(right_bits(n));
+        if (!l.fp && l.right < 8 * l.w) l.partial = true;
+#else
         const Lane& l = at(n);
+#endif
         if (l.fp || l.op == LaneOp::Uniform) return true;
         bool wraps = l.op == LaneOp::Add || l.op == LaneOp::Sub || l.op == LaneOp::Mul || l.op == LaneOp::Shl
             || l.op == LaneOp::Shr || l.op == LaneOp::Abs || l.op == LaneOp::Bitrev;
@@ -1073,11 +1217,28 @@ class LanesVectorizer : public LoopDriver<LanesVectorizer> {
 
     bool take_reduction(Inst* phi) {
         Inst* upd = phi->ops[c_.back_idx];
+#if FTLC_CUDA
+        if (upd->block != c_.body || upd->ty != phi->ty) return false;
+#else
         if ((phi->ty != Ty::I32 && phi->ty != Ty::I64) || upd->block != c_.body || upd->ty != phi->ty) return false;
+#endif
         LaneReduction r{phi, upd, LaneOp::Add, {}};
         const int scalar = i32(ty_size(phi->ty));
         if (uses_in(c_.body, phi) != (upd->op == Op::Select ? 2u : 1u) || uses_.outside(f_, phi)) return false;
         if (min_w_ > scalar) return false;
+#if FTLC_CUDA
+        if (phi->ty == Ty::F64) {
+            if (groups_.empty() || !stores_.empty()) return false;
+            const bool rounded = upd->op == Op::FRound32;
+            const Inst* add = rounded ? upd->ops[0] : upd;
+            if (add->op != Op::FAdd || min_w_ != (rounded ? 4 : 8)) return false;
+            if ((add->ops[0] == phi) == (add->ops[1] == phi)) return false;
+            const i32 term = value(add->ops[add->ops[0] == phi]);
+            if (term < 0 || !at(term).fp || at(term).w != min_w_) return false;
+            reds_.push_back({phi, upd, LaneOp::FAdd, {term}});
+            return true;
+        }
+#endif
         if (upd->op == Op::Add) {
             Vec<Inst*> work{upd};
             bool met = false;
@@ -1118,7 +1279,12 @@ class LanesVectorizer : public LoopDriver<LanesVectorizer> {
                 narrow |= ty_size(i->mem) < 4, stores |= i->op == Op::Store, widths |= ty_size(i->mem);
                 continue;
             }
+#if FTLC_CUDA
+            if (i->op == Op::Phi ? i->ty != Ty::I32 && i->ty != Ty::I64 && i->ty != Ty::F64
+                                 : !is_pure(i->op) && i != b->terminator()) return false;
+#else
             if (i->op == Op::Phi ? i->ty != Ty::I32 && i->ty != Ty::I64 : !is_pure(i->op) && i != b->terminator()) return false;
+#endif
             if (is_vec_ty(i->ty)) return false;
         }
         const bool products = !stores && any_of(b->insts, [](const Inst* i) { return i->op == Op::Mul; });
@@ -1182,18 +1348,33 @@ class LanesVectorizer : public LoopDriver<LanesVectorizer> {
         refused_ = "a value whose lanes are narrower than the memory";
         for (i32 n = 0; n < i32(lanes_.size()); ++n)
             if (at(n).live && !choose_width(n)) return false;
+#if FTLC_CUDA
+        refused_ = "a value whose bits are not all known to be right in its lanes";
+        if (!results_right()) return false;
+#endif
         refused_ = "its cost";
         int ops = i32(acc_.size()), scalar = i32(b->insts.size());
         for (i32 n = 0; n < i32(lanes_.size()); ++n)
             if (at(n).live) ops += cost(n);
         ops_ = ops;
         if (ops > scalar * (32 / min_w_) / 2) return false;
+#if !FTLC_CUDA
         if (gathers_) {
+#endif
+#if FTLC_CUDA
+        int work = 0;
+        for (const Lane& l : lanes_)
+            work += l.live && l.op != LaneOp::Uniform && l.op != LaneOp::Load && l.op != LaneOp::Gather && l.op != LaneOp::Alias;
+        if (work < 4 * gathers_) return false;
+        if (min_w_ == 8 && work < 3 * i32(reds_.size()) && any_of(reds_, [](const LaneReduction& r) { return r.op == LaneOp::FAdd; }))
+            return false;
+#else
             int work = 0;
             for (const Lane& l : lanes_)
                 work += l.live && l.op != LaneOp::Uniform && l.op != LaneOp::Load && l.op != LaneOp::Gather && l.op != LaneOp::Alias;
             if (work < 4 * gathers_) return refused_ = "its cost", false;
         }
+#endif
         interleaved_ = true;
         for (const LaneAccess& x : acc_) interleaved_ &= x.size() == min_w_;
         for (const Lane& l : lanes_)
@@ -2548,6 +2729,52 @@ class LanesVectorizer : public LoopDriver<LanesVectorizer> {
         finish_overlapped(q, jq, apart);
     }
 
+#if FTLC_CUDA
+    bool can_pack_sums(const Vec<Inst*>& initial) const {
+        if (min_w_ != 4 || reds_.size() < 3 || reds_.size() > 4) return false;
+        for (usize k = 0; k < reds_.size(); ++k)
+            if (reds_[k].op != LaneOp::FAdd || initial[k]->op != Op::FConst || std::bit_cast<u64>(initial[k]->fimm))
+                return false;
+        return true;
+    }
+
+    Vec<Inst*> packed_sums(IRBuilder& vb, IRBuilder& mb) {
+        Inst* zero = ib_.before_terminator(g_).make(Op::Splat, Ty::V128, {ib_.entry_const(Ty::I32, 0)});
+        zero->mem = Ty::I32;
+        Inst* acc = vb.make(Op::Phi, Ty::V128, {zero});
+        acc->mem = Ty::F32;
+        Inst* fields[4];
+        for (usize k = 0; k < reds_.size(); ++k) fields[k] = get(reds_[k].terms[0], 4)[0];
+        if (reds_.size() == 3) fields[3] = fields[2];
+        Inst* rows[4];
+        for (int j = 0; j < 2; ++j) {
+            Inst* a = vop(LaneShuffler::unpack_op(4, j != 0), {fields[0], fields[1]});
+            Inst* b = vop(LaneShuffler::unpack_op(4, j != 0), {fields[2], fields[3]});
+            rows[2 * j] = vop(LaneShuffler::unpack_op(8, false), {a, b});
+            rows[2 * j + 1] = vop(LaneShuffler::unpack_op(8, true), {a, b});
+        }
+        Inst* sum = acc;
+        for (bool high : {false, true})
+            for (Inst* row : rows) {
+                sum = vb.make(Op::FAdd, Ty::V128, {sum, half(row, high)});
+                sum->mem = Ty::F32;
+            }
+        add_operand(acc, sum);
+        Vec<Inst*> sums;
+        for (usize k = 0; k < reds_.size(); ++k) {
+            Inst* x = sum;
+            if (k) {
+                x = mb.make(Op::VOp, Ty::V128, {sum, sum});
+                x->imm = x86_vop_shufps(int(k));
+            }
+            Inst* lane = mb.make(Op::VToInt, Ty::F32, {x});
+            lane->imm = i64(VToIntKind::LowF32);
+            sums.push_back(mb.make(Op::FExt, Ty::F64, {lane}));
+        }
+        return sums;
+    }
+
+#endif
     void transform(const CountedLoop& c) {
         latch_ = c.body;
         emit_loop(c);
@@ -2615,17 +2842,46 @@ class LanesVectorizer : public LoopDriver<LanesVectorizer> {
             IRBuilder(f_, p).end(nullptr, v);
             jv_ = ib_.at_end(v).make(Op::Phi, Ty::I64);
             v->preds = {p, v};
+#if !FTLC_CUDA
             for (LaneReduction& r : reds_) {
                 Ty lane = r.phi->ty;
                 r.acc = ib_.at_end(v).make(Op::Phi, Ty::V256);
                 r.acc->mem = lane;
                 set_operands(r.acc, {splat(ib_.entry_const(lane, r.op == LaneOp::And ? -1 : 0), lane)});
             }
+#endif
             Vec<Inst*> sums;
+#if FTLC_CUDA
+            if (can_pack_sums(initial)) sums = packed_sums(vb, mb);
+            else {
+                for (LaneReduction& r : reds_) {
+                    Ty lane = r.phi->ty;
+                    if (r.op == LaneOp::FAdd) {
+                        r.acc = ib_.at_end(v).make(Op::Phi, lane, {r.phi->ops[c.pre_idx]});
+                        continue;
+                    }
+                    r.acc = ib_.at_end(v).make(Op::Phi, Ty::V256);
+                    r.acc->mem = lane;
+                    set_operands(r.acc, {splat(ib_.entry_const(lane, r.op == LaneOp::And ? -1 : 0), lane)});
+                }
+                for (usize k = 0; k < reds_.size(); ++k) {
+                    LaneReduction& r = reds_[k];
+                    if (r.op == LaneOp::FAdd) {
+                        Inst* sum = ordered_sum(vb, r.acc, get(r.terms[0], min_w_)[0], min_w_ == 4);
+                        add_operand(r.acc, sum);
+                        sums.push_back(sum);
+                    } else {
+                        Inst* x = reduced(r, r.acc);
+                        add_operand(r.acc, x);
+                        sums.push_back(folded(m, r, x, initial[k]));
+                    }
+                }
+#else
             for (usize k = 0; k < reds_.size(); ++k) {
                 Inst* x = reduced(reds_[k], reds_[k].acc);
                 add_operand(reds_[k].acc, x);
                 sums.push_back(folded(m, reds_[k], x, initial[k]));
+#endif
             }
             emit_stores();
             least->imm = max<i64>(needed_, vf_);

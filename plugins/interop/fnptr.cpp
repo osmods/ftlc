@@ -541,7 +541,7 @@ bool PluginParser::ftlx_formats() {
 // Before the dispatchers are built: the entry of every function whose address is taken.
 bool PluginParser::ftlx_prepare() {
     bool assigned = ftlx_assigned();
-    if (!Plugin::fn_addresses) return assigned;
+    if (!Ftlx::fn_addresses) return assigned;
     bool changed = ftlx_formats() | assigned;
     for (usize k = 0; k < func_by_id_.size(); ++k) {
         Func* f = func_by_id_[k];

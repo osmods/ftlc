@@ -430,6 +430,9 @@ class ByteGather {
             bool ok = true;
             for (int k = 0; k < 32 && ok; ++k) {
                 int p = k & 15, e = p / w;
+#if FTLC_CUDA
+                ok = any_of(o.part, [&](const Part& q) { return q.sel.b[k] != LaneShuffler::absent; });
+#endif
                 for (int j = 0; j < 4; ++j) {
                     int s = o.part[j].sel.b[k];
                     if (s == LaneShuffler::absent) continue;

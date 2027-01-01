@@ -2071,6 +2071,9 @@ void report_unused_functions(const Program& prog, const UnorderedSet<const Func*
         if (f->is_virtual || f->is_ctor || f->defaulted || f->dispatch_of() || f->inst_depth || reached.contains(f))
             continue;
         if (f->referenced && (!f->sole_user || f->sole_user == sole_user_many)) continue;
+#if FTLC_CUDA
+        if (Cuda::on() && Cuda::needed_elsewhere(f)) continue;
+#endif
         bool tmpl_member = false;
         for (const Type* c = f->cls; c && c->is_struct() && c->sd && !tmpl_member; c = c->sd->outer)
             tmpl_member = c->sd->tmpl != nullptr;

@@ -41,7 +41,7 @@ static void ftlx_undefined(Module& mod, const Program& prog) {
 }
 
 static void ftlx_data(Module& mod, Program& prog) {
-    if (!Plugin::fn_addresses) return;
+    if (!Ftlx::fn_addresses) return;
     ftlx_undefined(mod, prog);
     Vec<Func*>& roots = prog.roots;
     const Ftlx::ProgramExt& x = ext(prog);
@@ -65,7 +65,7 @@ static void ftlx_data(Module& mod, Program& prog) {
 // These functions are entered from outside: listed as called by the asm of main (or of the exit function), they stay
 // reachable and keep their arguments. The alignment keeps two of them from sharing one address.
 static void ftlx_entries(Module& mod, const Program& prog, const std::function<Function*(const Func*)>& irf_of) {
-    if (!Plugin::fn_addresses) return;
+    if (!Ftlx::fn_addresses) return;
     const Vec<Func*>& fns = ext(prog).fns;
     ext(mod).fns.assign(fns.size(), nullptr);
     Vec<AsmFix> fixes;

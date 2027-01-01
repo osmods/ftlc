@@ -14,7 +14,7 @@ bool ftlx_option(Options& o, int, char** argv, int& i) {
 // The flags the program is compiled with, those of its .o files too. -fdlopen (FTLC's own way to the system's libraries: glibc's loader starts
 // the program, function pointers stay numbers) isn't mixed with ours.
 void ftlx_flags(const LinkFlags& l) {
-    Ftl::Plugin::fn_addresses = l.fn_addresses;
+    Ftl::Ftlx::fn_addresses = l.fn_addresses;
     if (l.fn_addresses && !Ftl::Ftlx::supported) Ftl::fatal("-freal-function-pointers is supported on x86-64 Linux only");
     if (l.glibc_bridge && l.fn_addresses) Ftl::fatal("-fdlopen can't be used with -freal-function-pointers");
 }
