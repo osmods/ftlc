@@ -115,7 +115,13 @@ inline void canon(StringView path, StringView result) {
 inline void dir(const String& path) {
     if (on()) add(Dir, path, dir_value(path.c_str()));
 }
+#if FTLC_CUDA
+inline std::atomic<bool> other_inputs = false;
+#endif
 inline void uncacheable(const char* why) {
+#if FTLC_CUDA
+    other_inputs = true;
+#endif
     if (Recorder* r = recorder) {
         std::lock_guard<std::mutex> g(r->mu);
         if (!r->uncacheable) r->uncacheable = why;

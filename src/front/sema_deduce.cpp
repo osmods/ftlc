@@ -371,7 +371,11 @@ struct Deduction {
                 }
             }
         }
+#if FTLC_CUDA
+        if (p->tmpl->ttp_index >= 0 && (a->is_string() || ps.is_function_wrapper(a))) {
+#else
         if (p->tmpl->ttp_index >= 0 && a->is_string()) {
+#endif
             Vec<Type*> as;
             TemplateDef* t = nullptr;
             return ps.builtin_ttp_view(a, &t, as) && view(t, as);
@@ -455,7 +459,11 @@ struct Deduction {
 
     bool template_id(Type* p, Type* a) {
         if (usize i = usize(p->tmpl->ttp_index); p->tmpl->ttp_index >= 0 && i < out.size() && bound[i]
+#if FTLC_CUDA
+            && out[i].tt() && out[i].tt()->is_alias
+#else
             && out[i].tt() && out[i].tt()->is_alias && !ps.alias_of_template(out[i].tt())
+#endif
             && std::ranges::all_of(p->params, [](Type* q) { return q && q->kind != TypeKind::Void; })) {
             Vec<TArg> as;
             for (Type* q : p->params) as.push_back(TArg{q});
@@ -781,12 +789,20 @@ static bool tparams_given(const Type* t, u64 n) {
             return (!is_value_param(t->count) || given_bit(n, value_param_index(t->count))) && tparams_given(t->base, n);
         case TypeKind::Ptr:
         case TypeKind::Ref: return tparams_given(t->base, n) && (!t->mem_of || tparams_given(t->mem_of, n));
+#if FTLC_CUDA
+        case TypeKind::Struct:
+            if (t->mem_of && !tparams_given(t->mem_of, n)) return false;
+            return !(t->is_vector() || t->sd) || !t->base || tparams_given(t->base, n);
+#endif
         case TypeKind::Func:
             for (const Type* p : t->params)
                 if (!tparams_given(p, n)) return false;
             return tparams_given(t->base, n);
+#if FTLC_CUDA
+#else
         case TypeKind::Struct:
             return (!t->mem_of || tparams_given(t->mem_of, n)) && tparams_given(t->base, n);
+#endif
         default: return !t->mem_of || (tparams_given(t->mem_of, n) && tparams_given(t->base, n));
     }
 }

@@ -122,7 +122,7 @@ jobs:
           mkdir -p dist
           while read -r sum name; do
             name=${name#\*}
-            case $name in *.tar.gz) continue ;; ftlc-*) ;; *) continue ;; esac  # (the source's, the tools': their own steps)
+            case $name in *.tar.gz) continue ;; ftlc-cuda-*) continue ;; ftlc-*) ;; *) continue ;; esac  # (the source's, the tools' and FTLC CUDA's: their own steps)
             target=${name#ftlc-} target=${target%.exe} target=${target%.wasm}
             if [ "$target" = x64-linux ]; then cp build/stage2 "dist/$name"; continue; fi
             arch=${target%%-*} os=${target#*-} gen=build/gen/$target
@@ -169,6 +169,38 @@ jobs:
               *) cp "build/bare-$target" "../dist/$name" ;;
             esac
           done < ../checksums.txt
+      # FTLC with CUDA (x86-64 Linux only): the same src/ compiled with -DFTLC_CUDA=1 (docs/build.md), with this
+      # release's stage 2 as the first compiler and generated sources of its own (build/gen/cuda): the CUDA runtime
+      # built at two addresses (the words that differ are what its loader relocates), the runtime memo trained on
+      # the CUDA programs too; its stage 2 is ftlc-cuda-x64-linux, stage 3 the same bytes.
+      - name: FTLC CUDA
+        run: |
+          gen=build/gen/cuda cuda="-DFTLC_CUDA=1 -include src/cuda/core_includes.h"
+          rm -rf "$gen" build/rtmemo-cuda && mkdir -p "$gen" build/rtmemo-cuda
+          export FTLC_NOCACHE=1
+          build/stage2 -std=c++23 -O3 $cuda src/tools/mkembed.cpp -o build/mkembed-cuda
+          build/mkembed-cuda src "$gen"
+          build/stage2 -std=c++23 -O3 $cuda -Isrc -I"$gen" src/tools/mkimage.cpp -o build/mkimage-cuda
+          build/mkimage-cuda "$gen/libimage.bin" "$gen/libimage_embed.cpp"
+          build/stage2 $FLAGS $cuda -Isrc -I"$gen" src/unity.cpp -static -o build/cuda-stage1
+          for at in 0x10000000 0x20000000; do
+            build/cuda-stage1 -std=c++23 -O3 -Isrc/cuda/rt/include -I"$gen" --cuda-image=$at src/cuda/rt/image.cpp -o "build/cuda-$at"
+          done
+          build/mkembed-cuda --cuda build/cuda-0x10000000 build/cuda-0x20000000 "$gen"
+          build/cuda-stage1 $FLAGS $cuda -DFTLC_CUDA_PREBUILT -Isrc -I"$gen" src/unity.cpp -static -o build/cuda-stage1c
+          n=0
+          for f in src/tools/train/*.c src/tools/train/*.cpp src/cuda/train/*.cu; do
+            for o in -O0 -O3; do
+              n=$((n + 1)) && mkdir -p "build/rtmemo-cuda/$n"
+              (cd build/rtmemo-cuda && FTLC_RTMEMO_RECORD="$PWD/$n" ../cuda-stage1c $o "../../$f" -o /dev/null)
+            done
+          done
+          build/mkembed-cuda --rtmemo build/rtmemo-cuda "$gen"
+          memo="-DFTLC_CUDA_PREBUILT -DFTLC_RTMEMO_IMAGE=$(sha256sum "$gen/rtmemo.inc" | cut -c1-64)"
+          build/cuda-stage1 $FLAGS $cuda $memo -Isrc -I"$gen" src/unity.cpp -static -o build/cuda-stage2
+          build/cuda-stage2 $FLAGS $cuda $memo -Isrc -I"$gen" src/unity.cpp -static -o build/cuda-stage3
+          cmp build/cuda-stage2 build/cuda-stage3
+          cp build/cuda-stage2 dist/ftlc-cuda-x64-linux
       # dist/ holds exactly the files checksums.txt names, each non-empty and with its SHA-256.
       - name: Checksums
         run: |

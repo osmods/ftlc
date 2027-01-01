@@ -42,7 +42,7 @@ void ftlx_link_inputs(Options& o) {
     for (const String& f : ftlx_args.files) ftlx_read_library(f);
     ftlx_find_libraries(o);
     d.export_all = ftlx_args.export_all && (o.link.fn_addresses || d.active());
-    if (d.active()) o.link.fn_addresses = Ftl::Plugin::dynamic_image = true, Ftl::Plugin::image_headers = Ftl::Backend::ftlx_headers;
+    if (d.active()) o.link.fn_addresses = Ftl::Ftlx::dynamic_image = true, Ftl::Plugin::whole.image_headers = Ftl::Backend::ftlx_headers;
     if (d.shared) o.link.pie = true;
     if (d.shared && !o.output_set) o.output = "a.out";
 }
@@ -50,10 +50,10 @@ void ftlx_link_inputs(Options& o) {
 // The flags the program is compiled with, those of its .o files too. -fdlopen (FTLC's own way to the system's libraries: glibc's loader starts
 // the program, function pointers stay numbers) isn't mixed with ours.
 void ftlx_flags(const LinkFlags& l) {
-    Ftl::Plugin::fn_addresses = l.fn_addresses;
+    Ftl::Ftlx::fn_addresses = l.fn_addresses;
     if (l.fn_addresses && !Ftl::Ftlx::supported) Ftl::fatal("-freal-function-pointers is supported on x86-64 Linux only");
     if (!l.glibc_bridge) return;
-    if (Ftl::Plugin::dynamic_image)
+    if (Ftl::Ftlx::dynamic_image)
         Ftl::fatal("-fdlopen can't be used with -shared and shared libraries (a program linked with a shared library has dlopen without it)");
     if (l.fn_addresses) Ftl::fatal("-fdlopen can't be used with -freal-function-pointers");
 }

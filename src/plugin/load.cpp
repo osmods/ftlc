@@ -158,6 +158,9 @@ struct LoadFile {
 };
 
 bool load_file_exists(const String& p) {
+#if FTLC_CUDA
+    Track::other_inputs = true;
+#endif
     Track::probe(p);
     struct stat st;
     return ::stat(p.c_str(), &st) == 0 || (errno != ENOENT && errno != ENOTDIR);
@@ -256,6 +259,9 @@ void glob_files(const String& dir, const Vec<String>& comps, usize ci, Vec<Strin
         return;
     }
     String opened = dir.empty() ? String(".") : dir;
+#if FTLC_CUDA
+    Track::other_inputs = true;
+#endif
     Track::dir(opened);
     DIR* d = ::opendir(opened.c_str());
     if (!d) return;

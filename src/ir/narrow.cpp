@@ -90,7 +90,11 @@ class Narrower {
     Function& f_;
     Vec<u8> in_, bits_leaf_;
     Vec<Vec<Inst*>> uses_;
+#if FTLC_CUDA
+    Vec<Inst*> ext_, alias_, pending_;
+#else
     Vec<Inst*> ext_, alias_;
+#endif
     UnorderedMap<u64, Inst*> consts_;
     Block* entry_ = nullptr;
     usize near_ = 0;

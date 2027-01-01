@@ -27,6 +27,10 @@ inline bool gnu_std = false;  // -stdlib=libstdc++: g++'s C++ library in place o
 inline bool gnu = false;     // -fabi=gnu: the same in the form of g++ and clang
 constexpr bool supported = target_is_x64 && target_os_linux;
 
+// How the program is compiled. ftlx_topics (interop.cpp) turns on what FTLC asks the plugin for it.
+inline bool fn_addresses = false;   // a pointer to a function is its address
+inline bool dynamic_image = false;  // what is written is linked with other files when it is loaded
+
 enum : u8 { ClsNone, ClsInteger, ClsSse, ClsSseUp, ClsX87, ClsMemory };
 
 // The program may assign stdin, stdout or stderr.

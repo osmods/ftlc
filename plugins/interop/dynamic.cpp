@@ -337,7 +337,7 @@ bool PluginParser::ftlx_statics() {
 }
 
 bool PluginParser::ftlx_dynamic() {
-    if (!Plugin::dynamic_image || prog_.roots.empty()) return false;
+    if (!Ftlx::dynamic_image || prog_.roots.empty()) return false;
     Ftlx::ProgramExt& x = ext();
     bool changed = !ext().dynamic_started_;
     if (!ext().dynamic_started_) {
@@ -495,7 +495,7 @@ Expr* PluginParser::ftlx_call_outside(Func* f, Vec<Expr*>& args, SrcLoc loc) {
 bool PluginParser::ftlx_outside(const Func* f) {
     if (ftlx_system_variadic(f)) return true;
     if (f->ty->variadic && f->c_runtime && !f->user_def && !f->cls && !in_runtime() && !Ftlx::dyn.libs.empty() && ftlx_replaced(interner().name(f->name))) return true;
-    return Plugin::dynamic_image && f->ty->variadic && !f->runtime && !f->body && !f->lazy && (Ftlx::tables || !f->cls);
+    return Ftlx::dynamic_image && f->ty->variadic && !f->runtime && !f->body && !f->lazy && (Ftlx::tables || !f->cls);
 }
 
 }

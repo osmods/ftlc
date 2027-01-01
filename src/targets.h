@@ -13,6 +13,11 @@
 #if !defined(FTL_OS_LINUX) && !defined(FTL_OS_WASI) && !defined(FTL_OS_MACOS) && !defined(FTL_OS_WINDOWS)
 #define FTL_OS_LINUX 1
 #endif
+#if !defined(FTLC_CUDA)
+#define FTLC_CUDA 0
+#elif FTLC_CUDA && !(defined(FTL_ARCH_X64) && defined(FTL_OS_LINUX))
+#error "FTLC_CUDA needs x86-64 Linux"
+#endif
 
 namespace Ftl {
 
@@ -189,12 +194,27 @@ inline constexpr i64 target_wchar_max = arch_info.wchar_signed ? 2147483647LL : 
 inline String target_name() { return String(arch_info.name) + "-" + String(os_info.name); }
 
 inline u32 shift_count(i64 n, u32 bits) { return u32(n) & (bits <= 32 ? 31 : bits <= 64 ? 63 : 127); }
+#if FTLC_CUDA
+inline bool fp_to_int_saturates = false;
+inline i64 fp_to_int_saturated(f64 x, bool wide, bool is_unsigned) {
+    if (x != x) return wide ? INT64_MIN : 0;
+    if (is_unsigned) return x >= (wide ? 0x1p64 : 0x1p32) ? (wide ? -1 : 0xffffffffll) : x > 0 ? static_cast<i64>(static_cast<u64>(x)) : 0;
+    if (x > (wide ? -0x1p63 : -0x1p31 - 1) && x < (wide ? 0x1p63 : 0x1p31)) return static_cast<i64>(x);
+    return x < 0 ? (wide ? INT64_MIN : INT32_MIN) : (wide ? INT64_MAX : INT32_MAX);
+}
+#endif
 inline i64 fp_to_int_insn(f64 x, bool wide) {
+#if FTLC_CUDA
+    if (fp_to_int_saturates) [[unlikely]] return fp_to_int_saturated(x, wide, false);
+#endif
     f64 lim = wide ? 0x1p63 : 0x1p31;
     i64 min = wide ? INT64_MIN : INT32_MIN;
     return (wide ? x >= -lim : x > -lim - 1) && x < lim ? i64(x) : min;
 }
 inline i64 fp_to_int(f64 x, u32 size, bool is_unsigned) {
+#if FTLC_CUDA
+    if (fp_to_int_saturates && is_unsigned) [[unlikely]] return fp_to_int_saturated(x, size == 8, true);
+#endif
     if (size < 4 || (size == 4 && !is_unsigned)) return fp_to_int_insn(x, false);
     i64 i = fp_to_int_insn(x, true), hi = size == 8 && is_unsigned ? fp_to_int_insn(x - 0x1p63, true) : 0;
     return target_fp_to_unsigned_negative_zero && is_unsigned && x < 0 ? 0 : i | (hi & (i >> 63));

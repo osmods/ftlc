@@ -41,9 +41,8 @@ void Parser::init_exceptions() {
 static u32 exc_header_size(const Type* t) { return t->align > 16 ? t->align : 16; }
 
 Expr* Parser::exc_alloc(Var* p, Type* t, SrcLoc loc) {
-#ifdef FTLC_PLUGINS
-    if (Expr* e = Plugin::class_tables ? Plugin::hooks->exc_alloc(*this, p, t, loc) : nullptr) return e;
-#endif
+    if (Plugin::exceptions.on)
+        if (Expr* e = Plugin::exceptions.alloc(*this, p, t, loc)) return e;
     u32 hs = exc_header_size(t);
     i64 n = (t->size ? t->size : 1) + hs;
     Expr* raw = hs == 16 ? rt_call(HookId::rt_exc_alloc, {int_lit(n, long_type)}, loc)
@@ -61,20 +60,20 @@ Expr* Parser::exc_count(Var* o, i64 by, SrcLoc loc) {
 }
 
 Expr* Parser::throw_handled(SrcLoc loc) {
-    FTLC_HOOK(if (Plugin::other_std) return Plugin::hooks->exc_rethrow(*this, loc);)
+    if (Plugin::library_exceptions.on) return Plugin::library_exceptions.rethrow(*this, loc);
     Expr* a = comma(assign(var_ref(exc_obj_, loc), var_ref(exc_hobj_, loc)), assign(var_ref(exc_type_, loc), var_ref(exc_htype_, loc)));
     return comma(a, exc_pin(var_ref(exc_obj_, loc), loc));
 }
 
 Expr* Parser::exc_pin(Expr* obj, SrcLoc loc) {
-    FTLC_HOOK(if (Plugin::other_std) return Plugin::hooks->exc_count(*this, obj, true, loc);)
+    if (Plugin::library_exceptions.on) return Plugin::library_exceptions.hold(*this, obj, loc);
     Var* o = new_temp(long_type, loc);
     Expr* c = when(bin(ExprKind::Ne, int_type, var_ref(o, loc), int_lit(0, long_type)), exc_count(o, 1, loc), loc);
     return comma(assign(var_ref(o, loc), cast(obj, long_type)), c);
 }
 
 Expr* Parser::exc_unref(Expr* obj, Expr* ty, SrcLoc loc) {
-    FTLC_HOOK(if (Plugin::other_std) return Plugin::hooks->exc_count(*this, obj, false, loc);)
+    if (Plugin::library_exceptions.on) return Plugin::library_exceptions.release(*this, obj, loc);
     Var* o = new_temp(long_type, loc);
     Expr* last = bin(ExprKind::LogOr, int_type, bin(ExprKind::Eq, int_type, exc_count(o, 0, loc), int_lit(0, long_type)),
                      bin(ExprKind::Eq, int_type, exc_count(o, -1, loc), int_lit(0, long_type)));
@@ -195,11 +194,12 @@ Expr* Parser::throw_expr(SrcLoc loc) {
         seq = comma(seq, el ? el : t->is_class() ? copy_into(obj, e, loc, true) : copy_owning(obj, e, loc, true));
         seq = comma(seq, assign(var_ref(exc_obj_, loc), cast(var_ref(p, loc), ptr(void_type))));
         thrown = exc_type_id(t);
-        FTLC_HOOK(if (Plugin::other_std) seq = comma(seq, Plugin::hooks->exc_thrown(*this, p, t, loc));)
-        seq = comma(seq, assign(var_ref(exc_type_, loc), int_lit(FTLC_HOOK(Plugin::exc_number)(FTLC_HOOK(*this,) thrown), int_type, loc)));
+        if (Plugin::library_exceptions.on) seq = comma(seq, Plugin::library_exceptions.thrown(*this, p, t, loc));
+        seq = comma(seq, assign(var_ref(exc_type_, loc), int_lit(exc_number(thrown), int_type, loc)));
     }
-    FTLC_HOOK(if (Plugin::other_std && !thrown) seq = Plugin::hooks->exc_rethrow(*this, loc);)
-    if (!thrown FTLC_HOOK(&& !Plugin::other_std)) {
+    if (!thrown && Plugin::library_exceptions.on) {
+        seq = throw_handled(loc);
+    } else if (!thrown) {
         Expr* none = bin(ExprKind::Eq, int_type, cast(var_ref(exc_hobj_, loc), long_type), int_lit(0, long_type));
         Expr* term = comma(assign(var_ref(exc_obj_, loc), cast(int_lit(0, long_type), ptr(void_type))),
                            assign(var_ref(exc_active_, loc), int_lit(1, int_type, loc)));
@@ -219,7 +219,14 @@ Stmt* Parser::try_stmt(SrcLoc loc, Vec<Stmt*>* prefix, bool rethrow, const TryPa
     Stmt* t = mk_stmt(StmtKind::Try, loc);
     t->expr = rethrow ? int_lit(0, int_type) : exc_cleanup();
     usize saved = exc_boundary_;
+#if FTLC_CUDA
+    if (!rethrow) {
+        exc_boundary_ = live_.size();
+        open_tries_.push_back({live_.size(), temps_.size(), saved});
+    }
+#else
     if (!rethrow) exc_boundary_ = live_.size();
+#endif
     Func* outer_try = try_fn_;
     u32 outer_try_depth = try_depth_;
     try_fn_ = fn_;
@@ -238,6 +245,9 @@ Stmt* Parser::try_stmt(SrcLoc loc, Vec<Stmt*>* prefix, bool rethrow, const TryPa
             dtor_members_in_try_ = true;
         }
     }
+#if FTLC_CUDA
+    if (!rethrow) open_tries_.pop_back();
+#endif
     try_fn_ = outer_try;
     try_depth_ = outer_try_depth;
     Var* cap_level = new_temp(int_type, loc);
@@ -276,7 +286,7 @@ Stmt* Parser::try_stmt(SrcLoc loc, Vec<Stmt*>* prefix, bool rethrow, const TryPa
                                       cast(var_ref(from[k], hl), long_type)));
             ri = comma(ri, assign(var_ref(exc_hobj_, hl), var_ref(exc_obj_, hl)));
             ri = comma(ri, assign(var_ref(exc_htype_, hl), var_ref(exc_type_, hl)));
-            FTLC_HOOK(if (Plugin::other_std) ri = comma(ri, cast(Plugin::hooks->exc_begin_catch(*this, hl), void_type));)
+            if (Plugin::library_exceptions.on) ri = comma(ri, cast(Plugin::library_exceptions.begin_catch(*this, hl), void_type));
             rec_init = expr_stmt(ri, hl);
             live_.push_back({rec, depth(), false, true});
         }
@@ -326,7 +336,7 @@ Stmt* Parser::try_stmt(SrcLoc loc, Vec<Stmt*>* prefix, bool rethrow, const TryPa
                     auto code = [&] { return bin(ExprKind::Sub, long_type, int_lit(-1, long_type, hl), var_ref(k, hl)); };
                     Expr* via = deref(cast(bin(ExprKind::Add, long_type, var_ref(pv, hl), cast(cast(code(), uint_type), long_type)),
                                            ptr(long_type)), hl);
-                    FTLC_HOOK(if (Plugin::itanium) via = Plugin::hooks->caught_base(*this, pv, k, hl);)
+                    if (Plugin::abi.on) via = Plugin::abi.caught_base(*this, pv, k, hl);
                     via = bin(ExprKind::Add, long_type, via, bin(ExprKind::Shr, long_type, code(), int_lit(32, int_type, hl)));
                     Expr* adj = mk(ExprKind::Cond, long_type, hl);
                     adj->a = bin(ExprKind::Ne, int_type, var_ref(pv, hl), int_lit(0, long_type, hl));
@@ -342,7 +352,7 @@ Stmt* Parser::try_stmt(SrcLoc loc, Vec<Stmt*>* prefix, bool rethrow, const TryPa
                                 int_lit(1, long_type, hl))),
                         ptr(base)
                     );
-                FTLC_HOOK(if (Plugin::other_std) objp = Plugin::hooks->exc_caught(*this, base, hl);)
+                if (Plugin::library_exceptions.on) objp = Plugin::library_exceptions.caught(*this, base, hl);
                 Stmt* d = mk_stmt(StmtKind::Decl, hl);
                 if (!by_ref && base->is_class()) {
                     Var* v = add_local(name, base, hl);
@@ -371,7 +381,7 @@ Stmt* Parser::try_stmt(SrcLoc loc, Vec<Stmt*>* prefix, bool rethrow, const TryPa
                     if (base->is_owning()) register_live(v);
                     if (base->mem_of && !base->is_ptr()) {
                         Expr* c = bin(ExprKind::Eq, int_type, var_ref(exc_type_, hl),
-                                      int_lit(FTLC_HOOK(Plugin::exc_number)(FTLC_HOOK(*this,) exc_type_id(nullptr_type)), int_type, hl));
+                                      int_lit(exc_number(exc_type_id(nullptr_type)), int_type, hl));
                         d->expr = comma(d->expr, when(c, assign(var_ref(v, hl), int_lit(0, nullptr_type, hl)), hl));
                     }
                 }
@@ -428,9 +438,7 @@ Expr* Parser::throw_to_terminate(Expr* e, SrcLoc loc) {
 }
 
 void Parser::exc_current_body() {
-#ifdef FTLC_PLUGINS
-    if (Plugin::class_tables) return Plugin::hooks->exc_current(*this);
-#endif
+    if (Plugin::exceptions.on) return Plugin::exceptions.current(*this);
     if (const Entry* te = std_entry(interner().intern("__ftl_exc_type_info")); te && te->kind == EntryKind::Func)
         if (Func* f = static_cast<Func*>(te->p); f->referenced && !f->body) {
             Func* saved = fn_;
@@ -614,8 +622,8 @@ void Parser::finish_exceptions() {
         Var* rec = exc_end_->params[0];
         Expr* obj = index(var_ref(rec, loc), int_lit(0, long_type), loc);
         Expr* ty = index(var_ref(rec, loc), int_lit(1, long_type), loc);
-        b->list().push_back(expr_stmt(FTLC_HOOK(Plugin::other_std ? Plugin::hooks->exc_end_catch(*this, loc) :)
-                                          exc_unref(obj, ty, loc), loc));
+        Expr* done = Plugin::library_exceptions.on ? Plugin::library_exceptions.end_catch(*this, loc) : exc_unref(obj, ty, loc);
+        b->list().push_back(expr_stmt(done, loc));
         {
             Stmt* s = mk_stmt(StmtKind::If, loc);
             s->expr = bin(ExprKind::Eq, int_type, var_ref(exc_active_, loc), int_lit(0, int_type));
@@ -659,7 +667,7 @@ void Parser::finish_exceptions() {
         );
         exc_free_->body = fb;
     }
-    FTLC_HOOK(if (Plugin::class_tables) Plugin::hooks->exc_finish(*this);)
+    if (Plugin::exceptions.on) Plugin::exceptions.finish(*this);
     Vec<u8> catchable(exc_types_.size() + 1, 1);
     Vec<Expr*> rewritten;
     ThrowFilter tf;
@@ -686,7 +694,7 @@ void Parser::finish_exceptions() {
         if (!t.empty()) tries.push_back({i, std::move(t)});
     };
     for (Func* f : prog_.funcs)
-        if (f->body && !f->may_throw FTLC_HOOK(&& (!Plugin::class_tables || Plugin::hooks->may_raise(*this, f)))) {
+        if (f->body && !f->may_throw && exc_may_raise(f)) {
             graph.push_back({f, {}});
             collect(u32(graph.size() - 1), tf);
         }
