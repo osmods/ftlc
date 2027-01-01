@@ -377,6 +377,7 @@ struct PluginParser : Parser {
     void gnu_raise(MachineCode& c, const char* at);
     bool gnu_frame_table();
     static void rename_std(LexResult& lx, usize from);
+    static void add_coroutines(LexResult& lx, usize from);
     isize other_std_ns() const;
     Type* other_std_type(StringView name, const char* header, SrcLoc loc);
     int std_ordering_kind(const Type* t) const;

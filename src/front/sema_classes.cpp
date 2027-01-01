@@ -2793,13 +2793,11 @@ Type* Parser::class_body(Type* st, u32 name) {
         off = 8;
     }
     if (Plugin::abi.on)
-        for (VBase& v : sd->vbases) v.offset = UINT32_MAX;  // (no place yet)
-    const bool first_base = Plugin::abi.on && base_poly && poly_base;  // (g++ places this base before the others)
-    if (first_base) {
-        std::rotate(bases.begin(), bases.begin() + poly_base, bases.begin() + poly_base + 1);
-        std::rotate(flags.begin(), flags.begin() + poly_base, flags.begin() + poly_base + 1);
-    }
-    for (usize i = 0; i < bases.size(); ++i) {
+        for (VBase& v : sd->vbases) v.offset = UINT32_MAX;  // (Plugin::abi.place_virtual_bases places it)
+    // (the Itanium ABI puts the first polymorphic base at offset 0, wherever it is written)
+    const usize first = Plugin::abi.on && base_poly ? poly_base : 0;
+    for (usize n = 0; n < bases.size(); ++n) {
+        const usize i = n == 0 ? first : n <= first ? n - 1 : n;
         Type* b = bases[i];
         const BaseFlags& f = flags[i];
         u32 ba = sd->pragma_pack ? min<u32>(sd->pragma_pack, b->align) : b->align;
@@ -2826,11 +2824,7 @@ Type* Parser::class_body(Type* st, u32 name) {
         if (cxx() && provisional_.contains(b->sd))
             laid_out_with_[b->sd].push_back(st);
     }
-    if (first_base) {  // (back where it was written)
-        std::rotate(bases.begin(), bases.begin() + 1, bases.begin() + poly_base + 1);
-        std::rotate(flags.begin(), flags.begin() + 1, flags.begin() + poly_base + 1);
-        std::rotate(sd->bases.begin(), sd->bases.begin() + 1, sd->bases.begin() + poly_base + 1);
-    }
+    if (first) std::rotate(sd->bases.begin(), sd->bases.begin() + 1, sd->bases.begin() + first + 1);  // (as they are written)
     for (auto& [sym, a] : sd->bindings)
         if (a.ty && may_name_nested_type(sym) && sym < table_.size() && !table_[sym].empty() && table_[sym].back().p == a.ty)
             for (const BaseSpec& b : sd->bases) {
@@ -2869,7 +2863,7 @@ Type* Parser::class_body(Type* st, u32 name) {
         for (const BaseSpec& b : sd->bases) bases.push_back(b.ty);
 #else
     for (VBase& v : sd->vbases) {
-        if (Plugin::abi.on) break;  // (the class table has their places)
+        if (Plugin::abi.on) break;  // (an object has no pointers to its virtual bases: the class table says where they are)
         off = layout_round(off, target_ptr_size);
         v.ptr_offset = off;
         off = layout_add(off, target_ptr_size);
@@ -3646,7 +3640,7 @@ Type* Parser::class_body(Type* st, u32 name) {
 #if FTLC_CUDA
         decl_types_lazy_ = !in_runtime();
 #else
-        // (Plugin::library: named before its explicit specialization)
+        // (the headers of another library name some classes before they specialize them)
         decl_types_lazy_ = (sd->tmpl || in_inst || (Plugin::library.on && cxx())) && !in_runtime();
 #endif
         if (pre_ty) ds.ty = pre_ty, pre_ty = nullptr;
@@ -5517,7 +5511,7 @@ void Parser::finish_class(Type* st) {
             for (usize i = 0; i < sd->vtable.size(); ++i)
                 if (overrides(m, sd->vtable[i])) {
                     check_override(m, sd->vtable[i]);
-                    // (another slot for its own result)
+                    // (the plugin gives m a slot of its own, so the one it overrides stays as it is)
                     if (Plugin::abi.on && Plugin::abi.new_slot(*this, m, sd->vtable[i])) {
                         m->is_virtual = true;
                         continue;
@@ -7941,9 +7935,7 @@ Expr* Parser::copy_into(Expr* dst, Expr* src, SrcLoc loc, bool construct, InitKi
         Type* pt = part_obj->ty->elem();
         if (!trivial_copy(pt)) {
             for (auto& [d, dsub] : done) {
-                usize n = live_.size();
-                track_constructed(seq, d, d->ty, loc);
-                if (dsub && live_.size() > n) live_.back().sub = true;
+                track_constructed(seq, d, d->ty, loc, dsub);
             }
             done.clear();
         }
@@ -9028,7 +9020,7 @@ void Parser::out_of_class_body(Type* cls, u32 name, Type* fty, Vec<Var*>& params
             }
         }
     if (is(Tok::Assign) && peek(1).kind == Tok::KwDefault) {
-        if (Plugin::shared.on) target->def_loc = peek().loc();  // (this file has the definition, others call it)
+        if (Plugin::shared.on) target->def_loc = peek().loc();  // (the function is defined in this file, where others find it)
         pos_ += 2;
         expect(Tok::Semi);
         cls->sd->no_implicit_eq |= interner().name(target->method) == "operator<=>" && cls->sd->default_cmp < 2;

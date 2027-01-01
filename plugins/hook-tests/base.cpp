@@ -3,12 +3,22 @@
 //= driver.options
 //= cxx_year 2023
 //= 1 6
-//: --stop=driver.flags
+//: --hook=driver.flags
 //= driver.flags
-//: --stop=source.tokens
+//= 1 6
+//: --hook=source.tokens
 //= source.tokens true
-//: --cache=on --hook=driver.key
+//= 1 6
+//: HOOK_KEY=1 --cache=on --hook=driver.key --hook=whole.link
 //= driver.key
+//= whole.link
+//= 1 6
+//: HOOK_KEY=1 --cache=on --hook=driver.key --hook=whole.link
+//= driver.key
+//= 1 6
+//: HOOK_KEY=2 --cache=on --hook=driver.key --hook=whole.link
+//= driver.key
+//= whole.link
 //= 1 6
 //: --hook=source.attribute:hooked --hook=source.attributed
 //= source.attribute hooked
@@ -32,7 +42,8 @@
 //= whole.code
 //= whole.image
 //= 1 6
-//: --stop=object_link.files
+//: --hook=object_link.files
+//! 5
 //= object_link.files
 //: --on=whole.image_headers
 //= 1 6
@@ -53,6 +64,11 @@ int main() {
     std::printf("%d %d\n", answer(), twice(*p));
     std::free(p);
 }
+//: --hook=source.tokens
+//= source.tokens true
+//= 71
+extern "C" int printf(const char*, ...);
+int main() { printf("%d\n", from_hook_tests()); }
 //: --hook=calls.builtin:__builtin_popcount
 //= calls.builtin __builtin_popcount
 //= 70

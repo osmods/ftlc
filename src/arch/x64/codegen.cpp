@@ -1338,7 +1338,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             if (!before.empty() && before[0].first->block != b) flush();
             Inst* base;
             // (no relocation of a .o file says how far data is from the program's start)
-            bool anchored = !Plugin::objects.on && !u.value && symbols[u.at].size() > own_bases && only_address(u.add);
+            bool anchored = !Plugin::writes_object() && !u.value && symbols[u.at].size() > own_bases && only_address(u.add);
             if (!anchored && u.at == b) continue;
             if (anchored) {
                 Inst* anchor = base_at(u.at, nullptr);
@@ -9568,6 +9568,8 @@ bool Executable::memo(IR::Function& f, int level) {
                        | u64(m.main == &f) << 5 | u64(f.reachable) << 6
                        | u64(sanitize.cxx20_shift) << 7 | u64(plain_char_signed) << 8 | u64(f.o0_vector) << 9);
         key_u64(h, u64(m.exc_flag >= 0));
+        // (the code that is recorded in ftlc was made without these topics)
+        if (Plugin::shared.on || Plugin::writes_object()) key_u64(h, u64(Plugin::shared.on) | u64(Plugin::writes_object()) << 1);
         key_global(h, m, m.exc_flag, true, &p->refs);
         if (exact) {
             key_callee_facts(h, f);

@@ -31,6 +31,7 @@ inline bool class_tables =
     false;   // an object, an exception and a callable hold the address of a record, not a number of the program
 inline bool itanium = false;        // classes, names and pointers to members are those of g++ and clang
 inline bool other_std = false;      // the C++ library is one of the program's headers, not FTLC's
+inline u32 std_symbol = 0;  // the program's word std
 inline i64 cxx_year = 0;            // of -std=c++NN; 0: none was asked for
 inline bool inexact = false;        // not every word of the template being read was understood
 
