@@ -3378,7 +3378,7 @@ bool Parser::starts_decl() {
             || a == Tok::ColonColon || (a == Tok::Lt && k > paren_close(1) + 1)
             || (a == Tok::LParen && declares_in_parens(k));
 #else
-            || a == Tok::ColonColon || (a == Tok::Lt && k > paren_close(1) + 1);
+            || a == Tok::ColonColon || (a == Tok::Lt && k > paren_close(1) + 1) || function_in_parens(k, true);
 #endif
     }
     if (cxx() && first == Tok::KwTypename) {
@@ -3560,6 +3560,7 @@ bool Parser::starts_decl() {
     }
 #if FTLC_CUDA
 #else
+    if (function_in_parens(k, true)) return true;
     usize in = k + 1;
     if (cxx())
         while (peek(in).kind == Tok::LParen) ++in;

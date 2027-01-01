@@ -1,4 +1,4 @@
-// switches and data shared by the front end, the IR and the ELF writer.
+// The modes of the command line, and data shared by the front end, the IR and the ELF writer.
 #pragma once
 #include "support/common.h"
 #include "targets.h"
@@ -25,7 +25,7 @@ inline bool gnu_std = false;  // -stdlib=libstdc++: g++'s C++ library in place o
 inline bool gnu = false;     // -fabi=gnu: the same in the form of g++ and clang
 constexpr bool supported = target_is_x64 && target_os_linux;
 
-// How the program is compiled. ftlx_topics (interop.cpp) turns on what FTLC asks the plugin for it.
+// How the program is compiled. topics (interop.cpp) turns on what FTLC asks the plugin for it.
 inline bool fn_addresses = false;  // a pointer to a function is its address
 
 enum : u8 { ClsNone, ClsInteger, ClsSse, ClsSseUp, ClsX87, ClsMemory };
@@ -47,18 +47,20 @@ struct ModuleExt {
 
 
 // which constants name a function. With real function pointers the front end still folds a function's address to
-// its number (Parser::func_id), and the type says that it is one: an Int node other than 0 (null) and -1 (never evaluated)
-// whose type is a pointer to function is always such a number. A number the program itself turns into such a pointer, and an
-// address it turns into something else, stays a Cast (Parser::scalar_cast). In static data an address is a relocation to a
-// variable that stands for the function (ProgramExt::fn_vars).
+// its number (Parser::func_id), and the type says that it is one: an Int node other than 0 (null) and -1 (never
+// evaluated) whose type is a pointer to function is always such a number. A number the program itself turns into such a
+// pointer, and an address it turns into something else, stays a Cast (Parser::scalar_cast). In static data an address
+// is a relocation to a variable that stands for the function (ProgramExt::fn_vars).
 
 namespace Ftl::Ftlx {
-// -fabi=gnu: a pointer to a member function. In memory and between functions that others may call it is g++'s: two words {address, or 8 * slot +
-// 1 if virtual; what to add to 'this'}. Inside a function
-// it stays upstream's one value: the first word, and the second from bit 48 on.
-inline bool two_words(const Type* t) { return gnu && t && t->mem_of && t->kind == TypeKind::Ptr && t->base && t->base->kind == TypeKind::Func; }
-// -fabi=gnu: a pointer to a data member. Upstream's value is the place + 1, 0 is null; g++ has the place and -1. Again only memory and calls
-// from outside have g++'s; images of globals get it at the end (ftlx_finish).
+// -fabi=gnu: a pointer to a member function. In memory and between functions that others may call it is g++'s: two
+// words {address, or 8 * slot + 1 if virtual; what to add to 'this'}. Inside a function it stays FTLC's one value: the
+// first word, and the second from bit 48 on.
+inline bool two_words(const Type* t) {
+    return gnu && t && t->mem_of && t->kind == TypeKind::Ptr && t->base && t->base->kind == TypeKind::Func;
+}
+// -fabi=gnu: a pointer to a data member. FTLC's value is the place + 1, 0 is null; g++ has the place and -1. Again only
+// memory and calls from outside have g++'s; images of globals get it at the end (finish_classes).
 inline bool data_member(const Type* t) { return gnu && t && t->mem_of && t->kind != TypeKind::Ptr; }
 inline bool has_data_member(const Type* t) {
     if (t->kind == TypeKind::Array) return t->base && t->count > 0 && has_data_member(t->base);
