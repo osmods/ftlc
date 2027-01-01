@@ -184,6 +184,9 @@ and `plugins/layout/layout.cpp` (a check and an emitter).
 A plugin can also change what the compiler itself does, such as how a class is laid out or a call is made: see
 [plugin hooks](plugin-hooks.md).
 
+`plugins/interop` is such a plugin: programs that work together with code of gcc, g++ and clang. See
+[working with other compilers' code](interop.md).
+
 ## Highlighting in VS Code
 
 `./ftlc-plugins --emit-vscode=<dir>` writes a small VS Code extension to `<dir>` (`package.json` and grammars in
