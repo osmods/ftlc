@@ -14,7 +14,7 @@ one() {  # OPTIONS EXPECTED: program $code
   printf '%s' "$2" | cmp -s - "$work/got" || { bad "$f: $1"; printf '%s' "$2" | diff - "$work/got" | head -12 | cut -c1-150; }
 }
 all() { for k in "${!options[@]}"; do one "${options[k]}" "${want[k]}"; done; options=() want=() code=; }
-for f in "${@:-"!(hooks).c*"}"; do for f in $f; do
+for f in "${@:-"!(hook-tests).c*"}"; do for f in $f; do
   kind=${f##*.} options=() want=() code=
   while IFS= read -r line; do
     case $line in
@@ -26,7 +26,7 @@ for f in "${@:-"!(hooks).c*"}"; do for f in $f; do
 done; done
 if [ $# = 0 ]; then  # every hook has a case
   hooks=$(sed -n 's/^    [A-Za-z].*(\*\([a-z_0-9]*\))(.*/\1/p' ../../src/plugin/hooks.h)
-  for h in $hooks; do [ $h = option ] || grep -qE -- "^//:.*--(hook|stop)=$h( |:|$)" !(hooks).c* || bad "no case for $h"; done
+  for h in $hooks; do [ $h = option ] || grep -qE -- "^//:.*--(hook|stop)=$h( |:|$)" !(hook-tests).c* || bad "no case for $h"; done
   echo "$(wc -w <<< "$hooks") hooks"
 fi
 echo "$ran runs, $failed failed"; [ $failed = 0 ]
