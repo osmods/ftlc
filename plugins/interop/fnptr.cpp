@@ -519,7 +519,7 @@ Expr* PluginParser::ftlx_va_next(Expr* ap, Type* t, i64 step, SrcLoc loc) {
 
 // The runtime's printf and scanf walk over slots by hand: where cursors can reach them they turn one into slots first.
 bool PluginParser::ftlx_formats() {
-    if (!ext().cursors_ && !Plugin::dynamic_image) return false;
+    if (!ext().cursors_ && !Ftlx::dynamic_image) return false;
     bool changed = false;
     SrcLoc loc{};
     for (const char* name : {"__ftl_vformat_out", "__ftl_vscan", "vsscanf"}) {
@@ -541,7 +541,7 @@ bool PluginParser::ftlx_formats() {
 // Before the dispatchers are built: the entry of every function whose address is taken.
 bool PluginParser::ftlx_prepare() {
     bool assigned = ftlx_assigned();
-    if (!Plugin::fn_addresses) return assigned;
+    if (!Ftlx::fn_addresses) return assigned;
     bool changed = Ftlx::dyn.none && !Ftlx::dyn.shared ? ftlx_no_main() : ftlx_dynamic();
     changed |= ftlx_formats() | assigned;
     for (usize k = 0; k < func_by_id_.size(); ++k) {

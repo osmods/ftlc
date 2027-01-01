@@ -341,7 +341,7 @@ struct MemRef {
 #endif
 class FuncGen : public FuncAlloc<FuncGen> {
     friend class FuncAlloc<FuncGen>;
-    FTLC_HOOK(friend struct PluginFuncGen;)
+    friend struct PluginFuncGen;  // (a plugin's)
 #ifdef FTL_CHECKED
 #include "arch/x64/codegen_check.h"
 #endif
@@ -1338,7 +1338,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             if (!before.empty() && before[0].first->block != b) flush();
             Inst* base;
             // (no relocation of a .o file says how far data is from the program's start)
-            bool anchored = FTLC_HOOK(!Plugin::objects &&) !u.value && symbols[u.at].size() > own_bases && only_address(u.add);
+            bool anchored = !Plugin::objects.on && !u.value && symbols[u.at].size() > own_bases && only_address(u.add);
             if (!anchored && u.at == b) continue;
             if (anchored) {
                 Inst* anchor = base_at(u.at, nullptr);
@@ -5410,7 +5410,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     bool tail_frame_ok(const Inst* c) const {
         const String& name = c->callee->name;
         if (f_.calls_setjmp || IR::returns_twice(name)) return false;
-        FTLC_HOOK(if (Plugin::dynamic_image && Plugin::hooks->stays_call(*this, c)) return false;)
+        if (Plugin::shared.on && Plugin::shared.stays_call(*this, c)) return false;
         return !allocas_escape();
     }
     [[gnu::noinline]] static bool o0_tail(const Inst* c) { return c->musttail && !o0_dispatch(c); }
@@ -8225,14 +8225,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
                         a_.push(R11);
                     }
                 }
-#ifdef FTLC_PLUGINS
-                if (Plugin::dynamic_image && Plugin::hooks->thread_local_call(*this, i)) {
+                if (Plugin::shared.on && Plugin::shared.thread_local_call(*this, i)) {
                     call_moves_ = std::move(moves);
                     release_tmps();
                     finish(i, RAX);
                     return restore_after_call(i);
                 }
-#endif
                 parallel_move(moves);
                 call_moves_ = std::move(moves);
                 release_tmps();
@@ -8525,6 +8523,50 @@ void emit_block_kernel(Asm& a, bool avx, bool is_set) {
     bind(to_ret);
     a.ret();
     bind32(to_rep);
+#if FTLC_CUDA
+    if (avx && !is_set) {
+        auto jump_back = [&](Cond c, usize to) {
+            const usize at = a.jcc(c);
+            a.patch32(at, u32(i64(to) - i64(a.pos())));
+        };
+        a.alu_ri(Alu::Cmp, RDX, 32 << 20, true);
+        const usize to_near = a.jcc(CB);
+        a.mov_rr(RCX, RSI, true);
+        a.alu_rr(Alu::Sub, RCX, RDI, true);
+        a.alu_rr(Alu::Cmp, RCX, RDX, true);
+        const usize to_overlap = a.jcc(CB);
+        for (int k = 0; k < 2; ++k) a.vmovdqu_rm(static_cast<Reg>(XMM0 + k), Mem{RSI, NoReg, 1, 32 * k}, true);
+        for (int k = 0; k < 2; ++k) a.vmovdqu_mr(Mem{RDI, NoReg, 1, 32 * k}, static_cast<Reg>(XMM0 + k), true);
+        a.mov_rr(RCX, RDI, true);
+        a.unary(Unary::Neg, RCX, true);
+        a.alu_ri(Alu::And, RCX, 63, true);
+        a.alu_rr(Alu::Add, RSI, RCX, true);
+        a.alu_rr(Alu::Add, RDI, RCX, true);
+        a.alu_rr(Alu::Sub, RDX, RCX, true);
+        constexpr i32 page = 4096;
+        const usize pages = a.pos();
+        a.mov_ri(RCX, page / 128, true);
+        const usize lines = a.pos();
+        for (i32 at : {0, page}) {
+            for (i32 ahead : {256, 320}) a.rm({0x0F, 0x18}, 1, Mem{RSI, NoReg, 1, at + ahead}, false);
+            for (int k = 0; k < 4; ++k) a.vmovdqu_rm(static_cast<Reg>(XMM0 + k), Mem{RSI, NoReg, 1, at + 32 * k}, true);
+            for (int k = 0; k < 4; ++k) a.vmovntdq_mr(Mem{RDI, NoReg, 1, at + 32 * k}, static_cast<Reg>(XMM0 + k));
+        }
+        a.alu_ri(Alu::Sub, RSI, -128, true);
+        a.alu_ri(Alu::Sub, RDI, -128, true);
+        a.alu_ri(Alu::Sub, RCX, 1, true);
+        jump_back(CNE, lines);
+        a.alu_ri(Alu::Add, RSI, page, true);
+        a.alu_ri(Alu::Add, RDI, page, true);
+        a.alu_ri(Alu::Sub, RDX, 2 * page, true);
+        a.alu_ri(Alu::Cmp, RDX, 2 * page, true);
+        jump_back(CAE, pages);
+        for (u8 b : {0x0F, 0xAE, 0xF8}) a.byte(b);
+        a.vzeroupper();
+        bind32(to_near);
+        bind32(to_overlap);
+    }
+#endif
     if (!is_set) {
         a.mov_rr(RCX, RSI, true);
         a.alu_rr(Alu::Sub, RCX, RDI, true);
@@ -9393,7 +9435,19 @@ constexpr u64 rtmemo_names[1] = {};
 constexpr usize rtmemo_name_count = 0;
 #endif
 #include "ftlc_src_digest.h"
+#if FTLC_CUDA
+
+const RtMemoEntry* rtmemo_entry(Hash128 k) {
+    const RtMemoEntry* end = rtmemo_entries + rtmemo_count;
+    const RtMemoEntry* e = std::lower_bound(rtmemo_entries, end, k, [](const RtMemoEntry& x, Hash128 k) {
+        return x.hi != k.hi ? x.hi < k.hi : x.lo < k.lo;
+    });
+    return e != end && e->lo == k.lo && e->hi == k.hi ? e : nullptr;
+#endif
 }
+#if FTLC_CUDA
+}
+#endif
 
 FuncMemo* func_memo = nullptr;
 
@@ -9568,11 +9622,15 @@ bool Executable::memo(IR::Function& f, int level) {
     if (!make_key(!f.c_runtime)) return delete p, false;
     Vec<Vec<u8>> consts;
     for (Hash128 k : {p->key, p->key_mem}) {
+#if FTLC_CUDA
+        if (const RtMemoEntry* e = fm->image ? rtmemo_entry(k) : nullptr) {
+#else
         const RtMemoEntry* end = rtmemo_entries + rtmemo_count;
         const RtMemoEntry* e = std::lower_bound(rtmemo_entries, end, k, [](const RtMemoEntry& x, Hash128 k) {
             return x.hi != k.hi ? x.hi < k.hi : x.lo < k.lo;
         });
         if (fm->image && e != end && e->lo == k.lo && e->hi == k.hi) {
+#endif
             StringView bytes(rtmemo_bytes + e->at, e->size);
             auto* out = new FuncCode;
             CodeRefs mem = k == p->key_mem && !p->mem.empty() ? memo_refs_mem(*p) : CodeRefs();
@@ -9746,7 +9804,7 @@ Executable::CodeFacts Executable::code_facts(const IR::Function& f) {
 }
 
 void Executable::write(const char* path) {
-    FTLC_HOOK(if (Plugin::hooks) Plugin::hooks->link(*this);)
+    if (Plugin::whole.on) Plugin::whole.link(*this);
     IR::Module& m = *m_;
     Image& img = s_->img;
     usize code = img.a.code.size() + 512, relocs = img.link.relocs.size() + 16;
@@ -9790,7 +9848,7 @@ void Executable::write(const char* path) {
 #if defined(FTL_OS_WINDOWS)
     append_host_thunks(img, m);
 #endif
-    FTLC_HOOK(if (Plugin::hooks) Plugin::hooks->code(*this);)
+    if (Plugin::whole.on) Plugin::whole.code(*this);
     if (img.link.pie) emit_relocate(img);
     img.link.code = img.a.code.data(), img.link.code_size = img.a.code.size();
     write_executable(path, img.link, m);

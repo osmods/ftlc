@@ -58,9 +58,9 @@ void ftlx_link_inputs(Options& o) {
         o.reactor = true;  // (FTLC's word for: main may be missing)
     }
     ftlx_system_libraries(d);
-    Ftl::Plugin::other_malloc = d.system && !d.own_memory;  // the system's calloc knows which memory is zero already
+    Ftl::Plugin::whole.other_malloc = d.system && !d.own_memory;  // the system's calloc knows which memory is zero already
     d.export_all = ftlx_args.export_all && (o.link.fn_addresses || d.active());
-    if (d.active()) o.link.fn_addresses = Ftl::Plugin::dynamic_image = true, Ftl::Plugin::image_headers = Ftl::Backend::ftlx_headers;
+    if (d.active()) o.link.fn_addresses = Ftl::Ftlx::dynamic_image = true, Ftl::Plugin::whole.image_headers = Ftl::Backend::ftlx_headers;
     // (a library made from C++ exports this one)
     const String version = "@" + String(ftlc_public_version);
     const bool cxx_library = any_of(d.libs, [&](const auto& l) {
@@ -70,8 +70,8 @@ void ftlx_link_inputs(Options& o) {
             if (name.ends_with(version)) return true;  // (with the system's C library only C++ has such names)
         return false;
     });
-    Ftl::Plugin::class_tables = ftlx_args.tables.value_or(!d.none && (d.shared || d.export_all || cxx_library)) || Ftl::Ftlx::gnu;
-    if (Ftl::Plugin::class_tables) o.link.fn_addresses = true;
+    Ftl::Ftlx::class_tables = ftlx_args.tables.value_or(!d.none && (d.shared || d.export_all || cxx_library)) || Ftl::Ftlx::gnu;
+    if (Ftl::Ftlx::class_tables) o.link.fn_addresses = true;
     if (d.shared) o.link.pie = true;
     if (d.shared && !o.output_set) o.output = "a.out";
 }
@@ -79,10 +79,10 @@ void ftlx_link_inputs(Options& o) {
 // The flags the program is compiled with, those of its .o files too. -fdlopen (FTLC's own way to the system's libraries: glibc's loader starts
 // the program, function pointers stay numbers) isn't mixed with ours.
 void ftlx_flags(const LinkFlags& l) {
-    Ftl::Plugin::fn_addresses = l.fn_addresses;
+    Ftl::Ftlx::fn_addresses = l.fn_addresses;
     if (l.fn_addresses && !Ftl::Ftlx::supported) Ftl::fatal("-freal-function-pointers is supported on x86-64 Linux only");
     if (!l.glibc_bridge) return;
-    if (Ftl::Plugin::dynamic_image || Ftl::Ftlx::dyn.none || Ftl::Plugin::class_tables)
+    if (Ftl::Ftlx::dynamic_image || Ftl::Ftlx::dyn.none || Ftl::Ftlx::class_tables)
         Ftl::fatal("-fdlopen can't be used with -shared, shared libraries, --libc=system or -nostdlib (a program linked with a shared library has dlopen without it)");
     if (l.fn_addresses) Ftl::fatal("-fdlopen can't be used with -freal-function-pointers");
 }

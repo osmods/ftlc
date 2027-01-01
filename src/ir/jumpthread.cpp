@@ -142,7 +142,11 @@ bool infer_noreturn(Module& m) {
 
 bool decision_op(Op op) {
     return (op >= Op::Add && op <= Op::Shr) || is_int_compare(op) || op == Op::Select || op == Op::ZExt
+#if FTLC_CUDA
+        || op == Op::SExt || op == Op::Trunc || op == Op::Const || op == Op::Not || narrow_extension(op);
+#else
         || op == Op::SExt || op == Op::Trunc || op == Op::Const || op == Op::Not;
+#endif
 }
 
 namespace {
@@ -349,6 +353,13 @@ bool value_on_edge(const Block* b, const Block* q, const Inst* v, int depth, i64
                                 : i64(i32(x));
         return true;
     }
+#if FTLC_CUDA
+    if (narrow_extension(v->op)) {
+        i64 x;
+        if (!value_on_edge(b, q, v->ops[0], depth + 1, x, decide)) return false;
+        return out = narrow_extended(v->op, x), true;
+    }
+#endif
     if (v->ops.size() != 2 || (v->ops[0]->ty != Ty::I32 && v->ops[0]->ty != Ty::I64)) return false;
     i64 x, y;
     if (!value_on_edge(b, q, v->ops[0], depth + 1, x, decide)
@@ -565,14 +576,30 @@ static bool copy_joins_into_deciding_preds(Function& f, const Vec<Block*>& joins
     return any;
 }
 
+#if FTLC_CUDA
+#include "cuda/ir/jumpthread.h"
+bool thread_decided_branches(Function& f, bool copy_joins, bool in_loops) {
+    if (!in_loops) compute_rpo(f), compute_dominators(f), compute_loop_depth(f);
+    auto excluded = [&](const Block* b) { return b == f.blocks[0] || (!in_loops && b->loop_depth > 0); };
+    auto out_of_loop = [&](const Block* p) {
+        if (in_loops) return false;
+        auto in_loop = [](const Block* q) { return q->loop_depth > 0; };
+        return in_loop(p) || (p->succs.size() == 1 && std::ranges::any_of(p->preds, in_loop));
+    };
+#else
 bool thread_decided_branches(Function& f, bool copy_joins) {
+#endif
     Vec<Block*> joins;
     bool folded = fold_edge_decided_compares(f, copy_joins ? &joins : nullptr);
     bool masked = !joins.empty() && copy_joins_into_deciding_preds(f, joins);
     folded |= masked;
     auto is_decision_block = [&](const Block* b) {
         if (b->preds.size() < 2 || b->preds.size() > max_threaded_preds || b->insts.size() > max_decision + 1
+#if FTLC_CUDA
+            || excluded(b))
+#else
             || b == f.blocks[0])
+#endif
             return false;
         const Inst* t = b->terminator();
         if (!t || (t->op != Op::CondBr && t->op != Op::Switch) || b->succs.size() < 2
@@ -584,12 +611,20 @@ bool thread_decided_branches(Function& f, bool copy_joins) {
     auto decided_edge = [&](const Block* b, usize k, i64& c) {
         const Block* q = b->preds[k];
         const Inst* qt = q->terminator();
+#if FTLC_CUDA
+        if (q == b || out_of_loop(q) || !qt || (qt->op != Op::Br && qt->op != Op::CondBr) || q->succs.size() > 2
+#else
         if (q == b || !qt || (qt->op != Op::Br && qt->op != Op::CondBr) || q->succs.size() > 2
+#endif
             || (q->succs.size() == 2 && q->succs[0] == q->succs[1]))
             return false;
         const Inst* t = b->terminator();
         if (int r = masked ? masked_decided(b, q, t->ops[0]) : -1; r >= 0) return c = r, true;
+#if FTLC_CUDA
+        if (value_on_edge(b, q, t->ops[0], 0, c, true)) return !between_short_arms(b, k, t);
+#else
         if (value_on_edge(b, q, t->ops[0], 0, c, true)) return true;
+#endif
         if (t->op != Op::Switch) return false;
         const Inst* v = t->ops[0];
         if (v->op == Op::Phi && defined_in(b, v)) v = v->ops[k];
@@ -603,7 +638,12 @@ bool thread_decided_branches(Function& f, bool copy_joins) {
         const Block* q = b->preds[k];
         const Inst* qt = q->terminator();
         const Inst* c = b->terminator()->ops[0];
+#if FTLC_CUDA
+        return q != b && !out_of_loop(q) && qt && qt->op == Op::Br && c->op == Op::Phi && defined_in(b, c)
+            && !c->ops[k]->is_const();
+#else
         return q != b && qt && qt->op == Op::Br && c->op == Op::Phi && defined_in(b, c) && !c->ops[k]->is_const();
+#endif
     };
     bool sunk = false;
     {
@@ -612,7 +652,11 @@ bool thread_decided_branches(Function& f, bool copy_joins) {
         Vec<Inst*> work, decision;
         for (usize bi = 0; bi < f.blocks.size(); ++bi) {
             Block* b = f.blocks[bi];
+#if FTLC_CUDA
+            if (b->preds.size() < 2 || b->insts.size() > max_decision + max_work + 1 || excluded(b)) continue;
+#else
             if (b->preds.size() < 2 || b->insts.size() > max_decision + max_work + 1 || b == f.blocks[0]) continue;
+#endif
             Inst* t = b->terminator();
             if (!t || t->op != Op::CondBr || b->succs.size() != 2 || b->succs[0] == b->succs[1]) continue;
             auto in_decision = [&](const Inst* v) { return contains(decision, v); };
@@ -971,6 +1015,9 @@ bool thread_decided_branches(Function& f, bool copy_joins) {
         for (Block* c : kids) b->add_dom_child(c);
     }
     if (orphaned) remove_unreachable(f);
+#if FTLC_CUDA
+    if (any && !in_loops && drop_decided_tests(f)) thread_decided_branches(f, copy_joins, in_loops);
+#endif
     return any || folded || sunk;
 }
 

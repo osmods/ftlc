@@ -50,6 +50,10 @@ inline bool readonly_call(const Inst* i) {
         && i->ty != Ty::None;
 }
 
+#if FTLC_CUDA
+inline bool reads_shared(const Inst* i) { return is_asm(i, AsmOp::AtomicLoad) || (i->op == Op::Call && !pure_call(i)); }
+
+#endif
 inline bool grows_call(const Inst* i) { return i->op == Op::Call && i->callee && i->callee->grows; }
 
 inline bool div_may_trap(const Inst* i) {
@@ -279,6 +283,12 @@ inline i64 fold_int_unary(Op op, i64 x) {
 bool fold_int_binary(Op op, i64 x, i64 y, bool wide, i64& r) {
     u64 ux = wide ? u64(x) : u32(x), uy = wide ? u64(y) : u32(y);
     i64 sh = shift_count(y, wide ? 64 : 32);
+#if FTLC_CUDA
+    if (machine.shifts_all_out && u32(y) >= (wide ? 64u : 32u)) [[unlikely]] {
+        if (op == Op::Shl || op == Op::Shr) return r = 0, true;
+        if (op == Op::Sar) return r = x >> 63, true;
+    }
+#endif
     switch (op) {
         case Op::Add: r = i64(ux + uy); return true;
         case Op::Sub: r = i64(ux - uy); return true;
@@ -391,3 +401,7 @@ int implied_by_range(Op fop, i64 fk, bool fv, Op op, i64 k, bool wide) {
 
 }
 }
+#if FTLC_CUDA
+
+#include "cuda/ir/values.h"
+#endif

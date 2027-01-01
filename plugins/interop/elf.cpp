@@ -445,7 +445,7 @@ static void ftlx_own_entry(const IR::Module& m, Vec<u8>& head, u64 text) {
 
 static void ftlx_dynamic_segment(const LinkImage& img, const IR::Module& m, const FtlxImage& x, const std::function<u8*(u64)>& image_at) {
     if (Ftlx::dyn.none && !Ftlx::dyn.shared) ftlx_own_entry(m, x.head, x.image_base + x.text_off);
-    if (!Plugin::dynamic_image) return;
+    if (!Ftlx::dynamic_image) return;
     FtlxDynamicSegment<const std::function<u8*(u64)>&>{img, m, x, image_at}.write();
 }
 

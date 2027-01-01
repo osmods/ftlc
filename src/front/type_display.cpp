@@ -203,6 +203,9 @@ String Parser::pretty_name(const Func* f) const {
     static const char* const written[] = {"", "auto", "decltype(auto)", "auto&", "auto&&"};
     String auto_ret = f ? written[written_auto(f)] : "";
     String plain = Types::pretty_function(f, f && f->cls && f->cls->sd->is_closure ? f->cls->sd->closure_of : nullptr, {}, auto_ret);
+#if FTLC_CUDA
+    for (usize at = 0; (at = plain.find("std ::", at)) != String::npos;) plain.erase(at + 3, 1);
+#endif
     if (!f || !f->lazy || (f->cls && f->cls->sd->is_closure)) return plain;
     const StructDef* csd = f->cls && f->cls->sd->tmpl ? f->cls->sd : nullptr;
     ThinVec<PlainPair<u32, TArg>> binds;
@@ -493,7 +496,8 @@ String Parser::display_struct_text(const Type* t) {
                     return e && e->kind == EntryKind::Type && (e->rt || (e->in_std && e->p == t));
                 }())
                 r = "std::";
-        } else if (!r.empty() && !r.starts_with("std::") && (td ? td->runtime : sd->complete && !sd->user_class)) {
+        } else if (!r.empty() && !r.starts_with("std::") && !r.starts_with("ftl::") &&
+                   (td ? td->runtime : sd->complete && !sd->user_class)) {
             r.insert(0, "std::");
         }
     }

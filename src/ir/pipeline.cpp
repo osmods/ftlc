@@ -401,6 +401,14 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
         if (forward_stores_through_joins(f) && widen_sign_extensions(f)) eliminate_dead_code(f);
         simplify_rounds(f, 4, false);
         if (GATED(loops, fold_loop_bound_compares(f))) clean();
+#if FTLC_CUDA
+        bool exc_folded = false;
+        for (int r = 0; r < 3 && fold_exception_flag(m, f); ++r) {
+            exc_folded = true;
+            simplify_cfg(f), eliminate_dead_code(f);
+        }
+        if (exc_folded) local_value_numbering(m, f), eliminate_dead_code(f);
+#endif
         if (GATED(loops, unswitch_loops(f))) {
             checked_dominance(f, "unswitch");
             simplify(f);
@@ -421,8 +429,10 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
             if (fold_branch_conditions(f, true)) clean();
             if (f.blocks.size() <= 48) local_value_numbering(m, f), eliminate_dead_code(f);
         }
+#if !FTLC_CUDA
         bool exc_folded = fold_exception_flag(m, f);
         if (exc_folded) simplify_cfg(f), eliminate_dead_code(f);
+#endif
         if (thread_decided_branches(f)) {
             simplify_cfg(f);
             compute_rpo(f);
@@ -481,7 +491,13 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
         }
         if (GATED(loops, fill_loops_as_memset(f, memset_fn, memmove_fn)))
             simplify_cfg(f), simplify(f), eliminate_dead_code(f);
+#if FTLC_CUDA
+#else
         if (GATED(loops, remove_empty_counted_loops(f))) clean();
+#endif
+#if FTLC_CUDA
+        while (GATED(loops, remove_empty_counted_loops(f))) clean();
+#endif
         if (target_has_vec128_int) canonicalize_constants(f);
         if (target_has_vec128_int && Facts::on) [[unlikely]] Facts::loops_seen(f);
         const bool small = m.optimize_size || (f.attrs & FnAttr::Cold);
@@ -598,11 +614,21 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
         if (duplicate_small_joins(f)) fold_constant_branches(f);
         merge_select_diamonds(f);
         if (fold_nested_minimums(f)) eliminate_dead_code(f);
+#if FTLC_CUDA
+        GATED(loops, branch_loaded_steps(f));
+        GATED(loops, branch_recurrent_selects(f));
+#else
         branch_loaded_steps(f);
         branch_recurrent_selects(f);
+#endif
         if (target_has_x86_vector_ops) {
+#if FTLC_CUDA
+            GATED(loops, prefetch_tree_descents(f));
+            if (GATED(loops, prefetch_search_probes(f))) eliminate_dead_code(f);
+#else
             prefetch_tree_descents(f);
             if (prefetch_search_probes(f)) eliminate_dead_code(f);
+#endif
         }
         bool fresh = false;
         bool merged = merge_constant_stores(f, &fresh);
@@ -1257,6 +1283,9 @@ void optimize(Module& m, int level, FunctionSink* sink) {
         }
     }
     bool new_noreturn = infer_noreturn(m);
+#if FTLC_CUDA
+    if (level >= 2) infer_exc_always(m);
+#endif
     if (level >= 2 && inline_calls(m)) {
         mark_allocators();
         fold_unwritten_globals(m);

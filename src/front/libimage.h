@@ -12,10 +12,14 @@ struct LibraryLoad {
     struct Seg {
         const u8* filter = nullptr;
         const u8* filter_end = nullptr;
+        StringView names;
         u32 str_base = 0, lazy_base = 0, nstr = 0, nlazy = 0;
         u32 body = 0;
         u8 kind = 0;
         bool c_shared = false;
+#if FTLC_CUDA
+        StringView headers;
+#endif
     };
     Vec<Seg> segs;
     struct Gate {
@@ -63,6 +67,9 @@ bool library_image_current(const void* data, usize size);
 void place_library_tokens(void* load, const Token* unit, usize n, LexResult& lx);
 usize demand_library(void* load, u32 sym, LexResult& lx, Vec<Pair<usize, u32>>& recs);
 bool library_left_out(const void* load, u32 sym);
+#if FTLC_CUDA
+bool library_headers_lack(const void* load, u32 sym, const Vec<String>& headers);
+#endif
 void library_demand_keys(void* load, Vec<u32>& out);
 usize library_mark_demand_keys(void* load, Vec<u8>& pend, usize size);
 usize reload_library_for_pasted_names(LibraryLoad& load, LexResult& lx);

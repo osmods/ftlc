@@ -1,4 +1,4 @@
-// C++ across separately compiled files (Plugin::class_tables). Upstream numbers classes, exception types and the callables
+// C++ across separately compiled files (Ftlx::class_tables). Upstream numbers classes, exception types and the callables
 // in std::function over the whole program. Here an object, an exception and a std::function hold the address of a constant
 // record instead, and what two files have to agree on goes by name.
 // During constant evaluation upstream's class numbers stay; ftlx_image() replaces them in the finished data.
@@ -359,9 +359,9 @@ Func* PluginParser::ftlx_adjuster(const String& name, Func* f, const FtlxOne& on
     d->locals = d->params;
     if (d->va) d->va = d->params.back();
     prog_.funcs.push_back(d);
-    Plugin::overrider = &one;
+    Plugin::classes.overrider = &one;
     build_dispatcher(f, d);
-    Plugin::overrider = nullptr;
+    Plugin::classes.overrider = nullptr;
     use(d);
     return d;
 }
@@ -467,7 +467,7 @@ Expr* PluginParser::ftlx_exc_alloc(Var* p, Type* t, SrcLoc loc) {
 }
 // Upstream's number of the type thrown: the same in every file. The code asks it only for these two, else the record.
 int PluginParser::ftlx_exc_number(int id) {
-    if (!Plugin::class_tables) return id;
+    if (!Ftlx::class_tables) return id;
     static const u32 cancel = interner().intern("__ftl_co_cancel_t");
     Type* t = exc_types_[usize(id) - 1];
     return t->nullp ? 2 : t->is_struct() && !t->sd->user_class && !t->sd->tmpl && t->sd->name == cancel ? 3 : 1;
@@ -553,7 +553,7 @@ void PluginParser::ftlx_exc_aside() {
 
 // Called where upstream has built its functions over all exception types: these look at the record instead.
 void PluginParser::ftlx_exc_finish() {
-    if (!Plugin::class_tables) return;
+    if (!Ftlx::class_tables) return;
     SrcLoc loc{};
     catch_all_ = true;  // (another file may have a handler)
     prog_.has_handlers = true;
@@ -796,7 +796,7 @@ bool PluginParser::ftlx_image(Var* g, bool write) {
 
 // The last step of the front end.
 void PluginParser::ftlx_finish() {
-    if (!Plugin::class_tables) return;
+    if (!Ftlx::class_tables) return;
     for (usize i = 0; i < prog_.globals.size(); ++i) ftlx_image(prog_.globals[i], true);
     for (usize i = 0; Ftlx::gnu && i < prog_.globals.size(); ++i) ftlx_gnu_image(prog_.globals[i]);
 }

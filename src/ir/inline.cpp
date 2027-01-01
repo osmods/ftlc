@@ -314,7 +314,7 @@ static bool inlining_callee(const Function* g) {
 }
 static bool inlining_edge(const Inst* call, const Function* caller = nullptr) {
     const Function* g = call->callee;
-    if (call->ops.size() < g->params.size() || call->musttail FTLC_HOOK(|| call->spare)) return false;
+    if (call->ops.size() < g->params.size() || call->musttail || (Plugin::calls.on && call->spare)) return false;
     if (caller && !g->fnptr_table.empty() && !call->ops[g->dispatch_arg]->is_const()) return false;
     if (caller && g->fnptr_thunk && !caller->fnptr_table.empty()) return false;
     const Vec<Inst*>& in = call->block->insts;
@@ -573,6 +573,36 @@ class Inliner {
         splices_.clear(), spliced_.clear(), spliced_allocas_.clear();
     }
 
+#if FTLC_CUDA
+    static constexpr usize long_rest = 4096, piece = 512;
+    void cut_long_rest(Inst* call) {
+        if (call->block->insts.size() <= long_rest) [[likely]] return;
+        if (splice && call->callee != &f_ && straight(*call->callee)) return;
+        flush_splices();
+        Block* b = call->block;
+        usize at = static_cast<usize>(std::find(b->insts.begin(), b->insts.end(), call) - b->insts.begin()) + 1;
+        if (b->insts.size() - at <= long_rest) return;
+        while (at < b->insts.size() && b->insts[at]->op == Op::Phi) ++at;
+        const Vec<Inst*> rest(b->insts.begin() + static_cast<long>(at), b->insts.end());
+        truncate_block(b, b->insts.begin() + static_cast<long>(at));
+        const Vec<Block*> succs(b->succs.begin(), b->succs.end());
+        b->succs.clear();
+        Block* last = b;
+        for (usize from = 0; from < rest.size(); from += piece) {
+            Block* n = f_.new_block();
+            n->count = b->count, n->cold = b->cold, n->hint_cold = b->hint_cold;
+            n->in_handler = b->in_handler, n->loop_depth = b->loop_depth;
+            const auto first = rest.begin() + static_cast<long>(from);
+            const auto end = rest.begin() + static_cast<long>(std::min(from + piece, rest.size()));
+            n->set_insts(Vec<Inst*>(first, end));
+            for (Inst* i : n->insts) i->block = n;
+            IRBuilder(f_, last).branch(nullptr, n);
+            last = n;
+        }
+        for (Block* s : succs) last->succs.push_back(s), s->preds.replace(b, last);
+    }
+
+#endif
     void inline_call(Inst* call) {
         Function& g = *call->callee;
         if (Facts::on) [[unlikely]] Facts::inlined(f_, g, call);
@@ -2179,6 +2209,9 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                     && size_of[id(g)] <= inline_limit;
             };
             auto steady_arm = [&](Inst* c) {
+#if FTLC_CUDA
+                if (!machine.tuned_for_cpus) return false;
+#endif
                 const Function* g = c->callee;
                 auto depth = in_loop.find(c);
                 if (depth == in_loop.end() || !depth_known || !g->declared_inline || g->is_runtime) return false;
@@ -2320,6 +2353,9 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                     u64 gframe = split ? frame_of[id(g)] : frame_bytes(*g);
                     if (!frame_fits(g, gframe)) continue;
                     if (forced && gframe > small_frame && frame_grown + gframe > recursive_frame_limit) continue;
+#if FTLC_CUDA
+                    inl.cut_long_rest(c);
+#endif
                     usize before = f->blocks.size();
                     bool cold_site = site_cold();
                     Block* call_block = c->block;
@@ -2440,7 +2476,11 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                             && (gs <= (g->declared_inline && !g->weak_inline ? hinted_limit
                                        : g->tmpl_inst || (float_leaf[gi] && !g->is_runtime) ? template_limit
                                                                                      : inline_limit)
+#if FTLC_CUDA
+                                || (live_sites(g) == 1 && !f->always_inline
+#else
                                 || (sites(g) == 1 && !f->always_inline
+#endif
                                     && (gs <= single_site_limit
                                         || (gs <= single_site_loop_limit && !g->is_runtime
                                             && (!has_cycle(*g) ? in_loop.contains(c)
@@ -2476,8 +2516,18 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                     }
                 }
                 bool ai_chain = ai_wrapper[gi] && f->always_inline && gs <= ai_wrapper_limit;
+#if FTLC_CUDA
+                auto is_alloca = [](const Inst* o) { return o->op == Op::Alloca; };
+                const bool only_here = g->always_inline && machine.calls_use_memory
+                    && (live_sites(g) == 1 || (live_sites(g) == 2 && any_of(c->ops, is_alloca)));
+                const auto attr_limit = only_here ? 8 * always_attr_limit : always_attr_limit;
+                const auto attr_cap = only_here ? 2 * always_attr_caller_cap : always_attr_caller_cap;
+                if (!ok && !vector_only && (g->always_inline || ai_chain) && !recursive[gi] && gs <= attr_limit
+                    && size < attr_cap)
+#else
                 if (!ok && !vector_only && (g->always_inline || ai_chain) && !recursive[gi] && gs <= always_attr_limit
                     && size < always_attr_caller_cap)
+#endif
                     ok = true;
                 if (!ok && !vector_only && g->in_class
                     && gs <= (sites(g) <= member_few_sites ? member_few_limit : member_loop_limit)
@@ -2515,6 +2565,12 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                     && !(g->is_runtime && f->is_runtime) && !recursive[gi] && !site_cold() && !f->always_inline && live_sites(g) == 2
                     && has_cycle(*g) && makes_non_cold_call(*g) && loop_callee_fits(c))
                     ok = true;
+#if FTLC_CUDA
+                if (!ok && !vector_only && g->in_class && gs <= single_site_limit && size < cap && live_sites(g) == 2
+                    && in_loop.contains(c) && !recursive[gi] && !site_cold() && !f->always_inline && !has_cycle(*g)
+                    && !makes_non_cold_call(*g))
+                    ok = true;
+#endif
                 if (!ok && !vector_only && gs <= local_array_loop_limit && size <= local_array_caller_cap
                     && in_loop.contains(c) && !site_cold() && !g->is_runtime && !recursive[gi]
                     && any_of(c->ops, big_local_address)
@@ -2536,7 +2592,12 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                         && ((constant_args(c) & branchy[gi]) || ranged))
                         ok = true, gs = kept;
                 }
+#if FTLC_CUDA
+                if (machine.tuned_for_cpus && !ok && !vector_only && site_cold() && gs <= const_arg_inline_limit
+                    && size < cap && !recursive[gi]
+#else
                 if (!ok && !vector_only && site_cold() && gs <= const_arg_inline_limit && size < cap && !recursive[gi]
+#endif
                     && decided_entry_arg(*g, c) && !(f->is_runtime && g->is_runtime) && !never_returns(g)
                     && !noreturn_blocks.contains(c->block)) {
                     bool loops = false;
@@ -2586,6 +2647,9 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                 if (!vector_only && g->always_inline && size <= 2 * always_inline_cost
                     && !f->is_runtime && !recursive[id(f)] && !f->always_inline)
                     ai_wrapper[id(f)] = 1;
+#if FTLC_CUDA
+                inl.cut_long_rest(c);
+#endif
                 usize before = f->blocks.size();
                 Block* call_block = c->block;
                 inl.size_dispatch_as_call = g->dispatch_targets >= 3 && !runs_every_iteration(*f, c->block);
@@ -2608,7 +2672,11 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                 changed = true;
                 if (!vector_only && sites(g) == 0 && !recursive[gi])
                     for (const Inst* i : insts_of(*g))
+#if FTLC_CUDA
+                        if (i->op == Op::Call && inlining_edge(i) && size_of[id(i->callee)] > inline_limit)
+#else
                         if (i->op == Op::Call && inlining_edge(i) && size_of[id(i->callee)] > single_site_limit)
+#endif
                             scc_dead.push_back(u32(id(i->callee)));
                 for (usize bi = before; bi + 1 < f->blocks.size(); ++bi) {
                     Block* nb = f->blocks[bi];
@@ -2956,7 +3024,12 @@ static void mark_reachable(Module& m, const Vec<Vec<Function*>>& callees, const 
     const FuncPositions& pos = known_pos ? *known_pos : own;
     Vec<Function*> work;
     for (Function* f : m.funcs) {
+#if FTLC_CUDA
+        f->reachable = f == m.main || f->kernel || m.device_links.contains(f)
+            || (f->name == "__ftl_exit" && machine.has_exit)
+#else
         f->reachable = f == m.main || f->name == "__ftl_exit"
+#endif
             || (!target_start_hook.empty() && f->name == target_start_hook)
             || (stack_protector && (f->name == "__stack_chk_fail" || f->name == "__ftl_ssp_init"))
             || (glibc_bridge && f->name == "__ftl_glibc_bridge_start")

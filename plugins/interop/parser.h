@@ -139,7 +139,7 @@ struct PluginParser : Parser {
     // Templates: templates.cpp.
     bool ftlx_everywhere(const Func* f) const;
     // members and friends that are inline only by their declaration in the class: upstream forgets it, and its optimizer decides by that
-    void ftlx_note_inline(const Func* f, bool is_inline) { if (is_inline && f && Plugin::class_tables && !in_runtime()) ext().inline_.insert(f); }
+    void ftlx_note_inline(const Func* f, bool is_inline) { if (is_inline && f && Ftlx::class_tables && !in_runtime()) ext().inline_.insert(f); }
     void ftlx_note_special(Func* f, bool is_inline);
     void ftlx_note_special(Func* f, usize from);
     bool ftlx_note_special(Type* cls, Var* v, usize from);
