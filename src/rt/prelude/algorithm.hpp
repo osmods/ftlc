@@ -583,11 +583,11 @@ template <class It, class T> bool binary_search(It first, It last, const T& v) {
 }
 template <class It, class T, class C> It lower_bound(It first, It last, const T& v, C cmp) {
   if constexpr (__ftl_rand_it<It> && __ftl_cheap_cmp<remove_cvref_t<decltype(*first)>, C>) return __ftl_bound_flat<false>(first, last, v, cmp);
-  else return __ftl_bound_search(first, last, [&](auto&& x) { return cmp(x, v); });
+  else return __ftl_bound_search(first, last, [&](const auto& x) { return cmp(x, v); });
 }
 template <class It, class T, class C> It upper_bound(It first, It last, const T& v, C cmp) {
   if constexpr (__ftl_rand_it<It> && __ftl_cheap_cmp<remove_cvref_t<decltype(*first)>, C>) return __ftl_bound_flat<true>(first, last, v, cmp);
-  else return __ftl_bound_search(first, last, [&](auto&& x) { return !cmp(v, x); });
+  else return __ftl_bound_search(first, last, [&](const auto& x) { return !cmp(v, x); });
 }
 template <class It, class T, class C> bool binary_search(It first, It last, const T& v, C cmp) {
   It p = std::lower_bound(first, last, v, cmp);
@@ -726,7 +726,7 @@ template <class It, class C = __ftl_lt> It is_sorted_until(It first, It last, C 
   return last;
 }
 template <class I> long __ftl_span_len(I f, I l) {
-  if constexpr (__ftl_minus<I>) return (long)(l - f);
+  if constexpr (requires { l - f; }) return (long)(l - f);
   else {
     long n = 0;
     for (; f != l; ++f) n++;

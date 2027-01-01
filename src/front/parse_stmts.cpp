@@ -1925,14 +1925,6 @@ Var* Parser::outer_var(u32 sym, u32 ns, Type* ty, bool tls, bool is_const, SrcLo
     return g;
 }
 
-// "T *;" and "T a, ;" declare nothing
-void Parser::check_named(u32 name) const {
-    Tok t = peek().kind, before = toks_[pos_ - 1].kind;
-    if (!name && !in_runtime() && (t == Tok::Semi || t == Tok::Comma || t == Tok::Assign)
-        && (before == Tok::Comma || before == Tok::Star || before == Tok::Amp || before == Tok::AmpAmp))
-        fatal(peek().loc(), "expected a name in the declaration");
-}
-
 Stmt* Parser::local_decl() {
     SrcLoc loc = peek().loc();
     bool cond = exchange(ref_cond_decl_, false);
@@ -2038,7 +2030,6 @@ Stmt* Parser::local_decl() {
         usize dpos = pos_;
         Type* ty = declarator(ds, &name, nullptr);
         if (anon_u) name = anon_decl_name_ = anon_u, anon_u = 0;
-        check_named(name);
         u8 dcv = decl_cv_;
         if (cxx() && ds.is_constexpr && !ds.is_constinit && !ds.is_auto && !in_runtime() && ty->kind != TypeKind::Ref
             && ty->kind != TypeKind::Func && !(ty->is_class() && ty->sd && ty->sd->is_closure))
@@ -3224,70 +3215,6 @@ Stmt* Parser::block() {
     return b;
 }
 
-// After a type, at the token I: do the tokens read as declarators up to the ';'? If not, "T(a), ++y;" and "T(*p + 1);" are expressions.
-bool Parser::declarators_ahead(usize i) {
-    auto scope = [&](usize j) {  // past A::B<C>:: (also ::)
-        if (toks_[j].kind == Tok::ColonColon) ++j;
-        while (toks_[j].kind == Tok::Ident) {
-            usize n = j + 1;
-            if (toks_[n].kind == Tok::Lt)
-                for (int d = 0; toks_[n].kind != Tok::Eof && toks_[n].kind != Tok::Semi;) {
-                    d += angle_nesting(toks_[n++].kind);
-                    if (d <= 0) break;
-                }
-            if (toks_[n].kind != Tok::ColonColon) break;
-            j = n + 1;
-        }
-        return j;
-    };
-    auto declarator = [&](auto& self, usize& i, bool inner) -> bool {
-        for (;;) {
-            Tok t = toks_[i].kind;
-            if (t == Tok::Star || t == Tok::Amp || t == Tok::AmpAmp || t == Tok::KwConst || t == Tok::KwVolatile) {
-                ++i;
-                continue;
-            }
-            usize j = scope(i);
-            if (j == i || toks_[j].kind != Tok::Star) break;
-            i = j + 1;
-        }
-        if (toks_[i].kind == Tok::LParen) {
-            usize end = closer(i);
-            if (!self(self, ++i, true) || i != end) return false;
-            ++i;
-        } else {
-            i = scope(i);
-            if (toks_[i].kind != Tok::Ident || toks_[i].sym == S_this) return false;
-            if (toks_[i].sym == S_operator) return true;
-            ++i;
-        }
-        for (; toks_[i].kind == Tok::LParen || toks_[i].kind == Tok::LBrack; i = closer(i) + 1)
-            if (inner && toks_[i].kind == Tok::LParen && toks_[i + 1].kind != Tok::RParen && toks_[i + 1].kind != Tok::Ellipsis
-                && !is_type_start(i + 1 - pos_))
-                return false;
-        return true;
-    };
-    for (const usize from = i;; ++i) {
-        if (!declarator(declarator, i, false)) return false;
-        Tok t = toks_[i].kind;
-        if (t == Tok::Amp || t == Tok::AmpAmp) t = toks_[++i].kind;  // T (A::*p)() & = &A::f; but T(a) & b;
-        if (t == Tok::KwNoexcept || t == Tok::KwVolatile || (t == Tok::Arrow && toks_[from - 1].kind == Tok::KwAuto)) return true;
-        if ((toks_[i - 1].kind == Tok::Amp || toks_[i - 1].kind == Tok::AmpAmp) && t == Tok::Ident) return false;
-        if (t == Tok::Assign) {
-            for (++i; toks_[i].kind != Tok::Comma; i = top_next(i)) {
-                t = toks_[i].kind;
-                if (t == Tok::Lt || t == Tok::Semi || t == Tok::Eof || closes(t)) return true;  // ('<' may hold the comma)
-            }
-        } else if (t == Tok::LBrace) {
-            i = closer(i) + 1;
-        }
-        t = toks_[i].kind;
-        if (t == Tok::Semi || t == Tok::Eof || t == Tok::Ident || t == Tok::KwConst || t == Tok::Colon || closes(t)) return true;
-        if (t != Tok::Comma) return false;
-        if (toks_[i + 1].kind == Tok::LBrack) return true;  // (an attribute)
-    }
-}
-
 #if FTLC_CUDA
 usize Parser::declarator_end(usize k, bool nested) const {
     bool points = false;
@@ -3354,8 +3281,7 @@ bool Parser::starts_decl() {
         return true;
     if (spec && cxx() && peek(1).kind == Tok::LParen
         && (is_ident(S_decltype) || is_ident(S___remove_cv) || is_ident(S___remove_reference) || is_ident(S___remove_cvref)
-            || is_ident(S___remove_pointer) || is_ident(S___underlying_type) || is_ident(S___remove_extent) || is_ident(S___remove_all_extents)
-            || is_ident(S___add_lvalue_reference) || is_ident(S___add_rvalue_reference) || is_ident(S___add_pointer))) {
+            || is_ident(S___remove_pointer) || is_ident(S___underlying_type))) {
         usize k = paren_close(1) + 1;
         for (bool named = false;;) {
             if (peek(k).kind == Tok::ColonColon && peek(k + 1).kind == Tok::Ident) {
@@ -3378,7 +3304,7 @@ bool Parser::starts_decl() {
             || a == Tok::ColonColon || (a == Tok::Lt && k > paren_close(1) + 1)
             || (a == Tok::LParen && declares_in_parens(k));
 #else
-            || a == Tok::ColonColon || (a == Tok::Lt && k > paren_close(1) + 1) || function_in_parens(k, true);
+            || a == Tok::ColonColon || (a == Tok::Lt && k > paren_close(1) + 1);
 #endif
     }
     if (cxx() && first == Tok::KwTypename) {
@@ -3409,9 +3335,7 @@ bool Parser::starts_decl() {
             return false;
         if (cxx() && cur_class_ && k == 0) {
             u32 off;
-            if (peek(k + 1).kind != Tok::ColonColon && find_field(cur_class_, peek(k).sym, &off)
-                && !block_type_in_method(lookup(peek(k).sym)) && member_before_type(cur_class_, peek(k).sym, lookup(peek(k).sym)) != 0)
-                return false;
+            if (find_field(cur_class_, peek(k).sym, &off) && !block_type_in_method(lookup(peek(k).sym))) return false;
         }
         ++k;
         if (peek(k).kind == Tok::Lt) {
@@ -3560,7 +3484,6 @@ bool Parser::starts_decl() {
     }
 #if FTLC_CUDA
 #else
-    if (function_in_parens(k, true)) return true;
     usize in = k + 1;
     if (cxx())
         while (peek(in).kind == Tok::LParen) ++in;
@@ -3573,7 +3496,7 @@ bool Parser::starts_decl() {
 #if FTLC_CUDA
     return peek(k).kind != Tok::LParen || !cxx() || declares_in_parens(k);
 #else
-        bool one_name = peek(in).kind == Tok::Ident && c == in + (in - k);  // (also a type's name: it is hidden)
+        bool one_name = peek(in).kind == Tok::Ident && c == in + (in - k) && !is_type_start(in);
         bool decl = ((after == Tok::LBrack || after == Tok::Assign)
                      && (one_name || (peek(k + 1).kind == Tok::LParen && peek(k + 2).kind == Tok::Star)))
             || (one_name
@@ -3600,7 +3523,6 @@ bool Parser::starts_decl() {
                 default: break;
             }
         }
-        if (!declarators_ahead(pos_ + k)) return false;
     }
     return true;
 #endif
@@ -3611,7 +3533,7 @@ const Vec<Pair<u32, i64>>* Parser::using_enum_scope(Type*& et) {
     et = decl_spec().ty;
     if (!et->is_enum && !in_runtime() && !is_dependent(et))
         fatal(loc, "'using enum' of non-enumeration type '{}'", Types::display(et));
-    return enum_only_declared(et) ? nullptr : enum_scope(et);
+    return enum_scope(et);
 }
 
 Stmt* Parser::statement() {
@@ -4248,7 +4170,7 @@ Stmt* Parser::statement_inner() {
             }
             bool ld_gate = ld_used_seen_ && fn_ && fn_->c_runtime;
             bool thr_gate = thr_used_seen_ && fn_ && fn_->c_runtime;
-            Var* wr_gate = fn_ && (fn_->c_runtime || in_runtime()) ? wr_seen_ : nullptr;
+            Var* wr_gate = fn_ && fn_->c_runtime ? wr_seen_ : nullptr;
             bool hard_gate = hard_off_seen_ && fn_ && fn_->c_runtime;
             ld_used_seen_ = thr_used_seen_ = hard_off_seen_ = false;
             wr_seen_ = nullptr;
@@ -4654,8 +4576,7 @@ Stmt* Parser::statement_inner() {
                 return b->list().size() == 1 ? b->list()[0] : b;
             }
             if (b->list().empty()) return statement();
-            do b->list().push_back(statement());  // (a label is a statement of its own here: what it stands before belongs to the case too)
-            while (b->list().back()->kind == StmtKind::Label && !is(Tok::RBrace));
+            b->list().push_back(statement());
             return b;
         }
         case Tok::KwGoto: {
@@ -5397,7 +5318,7 @@ Stmt* Parser::range_for_body(Stmt* s, DeclSpec& ds, Type* decl_ty, u32 name, Exp
             bind_names(d->var, names, body->list(), loc);
             break;
         }
-    body->list().push_back(cond_body(depth() - 1));
+    body->list().push_back(cond_body());
     break_depth_.pop_back();
     cont_depth_.pop_back();
     emit_destroys(depth() - 1, true, body->list());
@@ -5507,16 +5428,6 @@ void Parser::skip_statement() {
         }
         return;
     }
-    if (is(Tok::KwCase) || is(Tok::KwDefault)) {
-        for (int open = 0; !is(Tok::Eof);) {  // (brackets, and each ? that waits for its colon)
-            const Tok k = next().kind;
-            if (k == Tok::Colon && !open) break;
-            open += k == Tok::LParen || k == Tok::LBrace || k == Tok::LBrack || k == Tok::Question;
-            open -= k == Tok::RParen || k == Tok::RBrace || k == Tok::RBrack || k == Tok::Colon;
-        }
-        if (!is(Tok::RBrace)) skip_statement();
-        return;
-    }
     if (lex_options.cxx26 && is(Tok::KwTemplate) && peek(1).kind == Tok::KwFor) next();
     if (is(Tok::KwFor) || is(Tok::KwWhile) || is(Tok::KwSwitch)) {
         next();
@@ -5552,9 +5463,8 @@ void Parser::skip_statement() {
     }
 }
 
-Stmt* Parser::cond_body(u32 init_depth) {  // INIT_DEPTH: where "for (INIT; T x : range)" declares, if not where x is
+Stmt* Parser::cond_body() {
     u32 save = cond_body_depth_, save_decl = cond_decl_depth_;
-    Override init(cond_init_depth_, init_depth);
     cond_body_depth_ = cxx() && is(Tok::LBrace) ? depth() + 2 : 0;
     cond_decl_depth_ = depth();
     Stmt* s = scoped_statement();
