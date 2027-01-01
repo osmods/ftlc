@@ -1027,57 +1027,6 @@ void Parser::flush_static_inits(StructDef* owner) {
         if (d.owner == owner) d.owner = nullptr;
 }
 
-bool Parser::incomplete_arg(const StructDef* sd, int depth) {
-    if (depth > 8) return true;
-    auto in = [&](auto& self, const Type* t) -> bool {
-        while (t && (t->kind == TypeKind::Ptr || t->kind == TypeKind::Ref || t->kind == TypeKind::Array)) t = t->base;
-        if (t && t->kind == TypeKind::TParam && t->pack) return any_of(t->params, [&](const Type* x) { return self(self, x); });
-        return t && t->is_struct() && t->sd && ((!t->sd->complete && !t->sd->lazy) || (t->sd->tmpl && incomplete_arg(t->sd, depth + 1)));
-    };
-    for (const auto& [sym, a] : sd->bindings)
-        if (a.ty && in(in, a.ty)) return true;
-    return sd->outer && sd->outer->sd && sd->outer->sd->tmpl && incomplete_arg(sd->outer->sd, depth + 1);
-}
-
-bool Parser::late_ready(usize pos) {
-    Override sv_try(late_try_, true), sv_missed(late_missed_, false);
-    return softly([&] {
-        pos_ = pos;
-        rvalue(assignment());
-        return !late_missed_;
-    });
-}
-
-void Parser::late_static(Var* g) {
-    usize i = 0;
-    while (i < deferred_static_inits_.size() && deferred_static_inits_[i].g != g) ++i;
-    if (i == deferred_static_inits_.size()) return;
-    const DeferredStaticInit d = deferred_static_inits_[i];
-    g->header_static = 0;
-    SavedState s = enter_template(d.cls->sd->tmpl ? d.cls->sd->tmpl->ns : 0);
-    enter_class_scope(d.cls);
-    cur_class_ = d.cls;
-    this_var_ = nullptr;
-    fn_ = global_init_func();
-    if (late_ready(d.pos)) {
-        deferred_static_inits_[i].g = nullptr;
-        usize mark = temps_.size();
-        pos_ = d.pos;
-        Expr* init = cast(rvalue(assignment()), g->ty);
-        i64 v;
-        if (g->ty->is_integer() && !is_i128(g->ty) && const_eval(init, &v)) {
-            g->const_init = true;
-            g->const_value = wrap_int(v, g->ty);
-            write_const(g, g->ty, int_lit(g->const_value, g->ty, d.loc), 0);
-            g->has_init = true;
-        } else if (const_eval_into(g, assign(var_node(g, g->ty, d.loc), init), g->data())) g->has_init = g->const_agg = true;
-        else constexpr_failed(g->name, d.loc);
-        global_temps(mark, d.loc);
-    } else g->header_static = Var::late, late_missed_ = true;
-    pop_scope();
-    restore(s);
-}
-
 bool Parser::run_static_inits() {
     bool any = false;
     static thread_local u32 nesting = 0;
@@ -1085,12 +1034,6 @@ bool Parser::run_static_inits() {
     for (usize i = 0; i < deferred_static_inits_.size(); ++i) {
         const DeferredStaticInit& e = deferred_static_inits_[i];
         if (!e.g || e.owner || !e.g->referenced) continue;
-        if (e.late) {
-            Var* g = e.g;
-            late_static(g);
-            any |= g->header_static != Var::late;
-            continue;
-        }
         DeferredStaticInit d = e;
         deferred_static_inits_[i].g = nullptr;
         any = true;
@@ -1127,7 +1070,7 @@ bool Parser::run_static_inits() {
 bool Parser::use_crtp_members() {
     usize n = lazy_queue_.size();
     for (usize i = 0; i < deferred_static_inits_.size(); ++i)
-        if (const DeferredStaticInit& d = deferred_static_inits_[i]; d.g && !d.owner && !d.g->referenced && !d.def && !d.late)
+        if (const DeferredStaticInit& d = deferred_static_inits_[i]; d.g && !d.owner && !d.g->referenced && !d.def)
             for (const auto& [sym, a] : d.cls->sd->bindings)
                 if (a.ty && a.ty->is_struct() && a.ty->sd && a.ty->sd->user_class && is_base_of(d.cls, a.ty, nullptr))
                     for (Func* f : a.ty->sd->methods.vec)
@@ -1162,7 +1105,6 @@ void Parser::enter_class_scope(Type* cls, bool as_base) {
     declare_all(sd->nested_templates, [](const auto& n) { return NamedEntry{n.first, EntryKind::Template, n.second, 0}; });
     {
         Override base_enums(base_scope_, as_base);
-        Override own_enums(enums_of_, sd);
         declare_all(sd->enumerators, [](const auto& n) { return NamedEntry{n.sym, EntryKind::EnumConst, n.ty, n.v}; });
     }
     if (sd->tmpl || (sd->spec_of && as_base)) declare(sd->tmpl ? sd->tmpl->name : sd->spec_of->name, EntryKind::Type, cls, 0, {});
@@ -1518,7 +1460,6 @@ Expr* Parser::static_member(Type* cls, u32 name, SrcLoc loc) {
     complete_lazy(cls);
     if (i64 i = static_slot(cls->sd, name, false); i >= 0) {
         Var* v = cls->sd->statics[i].second;
-        if (v->header_static == Var::late) [[unlikely]] late_static(v);
         if (v->const_init) {
             bool addr = amp_pos_ && amp_pos_ < pos_ && pos_ - amp_pos_ < 64;
             for (usize k = amp_pos_; addr && k < pos_; ++k)
@@ -2149,7 +2090,7 @@ bool Parser::base_pack_pattern(Vec<Type*>& bases) {
     }
     if (k < start + 3 || toks_[k - 1].kind != Tok::Ellipsis) return false;
     PatternPacks pp;
-    int n = pattern_packs(start, k - 1, pp);
+    int n = pattern_packs(start, k - 1, pp, true);
     if (n == -1) return false;
     for (auto& [sy, pk] : pp.packs)
         if (n < 0 && pk->params.size() != pp.packs[0].second->params.size())
@@ -3405,7 +3346,7 @@ Type* Parser::class_body(Type* st, u32 name) {
 #if FTLC_CUDA
             decl_types_lazy_ = !in_runtime();
 #else
-            decl_types_lazy_ = sd->tmpl || sd->spec_of || in_inst || !in_runtime();
+            decl_types_lazy_ = sd->tmpl || sd->spec_of || in_inst;
 #endif
             if (cxx() && is(Tok::KwEnum)) enum_owner_ = sd;
             usize k = is(Tok::KwConst) || is(Tok::KwVolatile);
@@ -3975,14 +3916,6 @@ Type* Parser::class_body(Type* st, u32 name) {
                 if (owner) {
                     next();
                     deferred_static_inits_.push_back({g, st, pos_, owner, dloc});
-                    skip_deferred_init();
-                    continue;
-                }
-                if (dyn && lazy_inst && (is_constexpr || ds.is_constexpr) && is(Tok::Assign) && ft->is_scalar() && !ds.is_auto
-                    && incomplete_arg(sd) && !late_ready(pos_ + 1)) {
-                    next();
-                    deferred_static_inits_.push_back({g, st, pos_, nullptr, dloc, nullptr, true});
-                    g->header_static = Var::late;
                     skip_deferred_init();
                     continue;
                 }
@@ -4884,7 +4817,6 @@ bool Parser::explicit_spec() {
         fn_->ty = Types::func(void_type, {}, false);
     }
     bool formed = false;
-    Override early(early_, early_ + 1);
     softly([&] {
         next();
         Expr* e = conditional();
@@ -6355,9 +6287,8 @@ Expr* Parser::list_init(Type* cls, Expr* obj, Expr* list, SrcLoc loc, InitKind k
                          && !probe_convertible(a->is_lvalue() || a->kind == ExprKind::Str ? lvalue_of(a) : a->ty, et))
                     && !(a->kind == ExprKind::InitList && et->is_class() && et->sd && !is_init_list(et)
                          && !has_user_ctor(et) && !et->sd->polymorphic && !list_fits_aggregate(a, et))
-                    && !(a->kind == ExprKind::InitList && et->is_struct() && et->sd
-                         && !is_init_list(et) && has_user_ctor(et)
-                         && (et->sd->user_class || lib_tmpl(et, "pair") ? !list_converts(et, a) : !in_runtime() && !et->is_owning() && a->args().size() > 1 && !list_would_convert(et, a)));
+                    && !(a->kind == ExprKind::InitList && et->is_struct() && et->sd && (et->sd->user_class || lib_tmpl(et, "pair"))
+                         && !is_init_list(et) && has_user_ctor(et) && !list_converts(et, a));
                 if (viable && a->kind != ExprKind::InitList && a->kind != ExprKind::Desig
                     && (!et->is_class() || (cxx() && a->ty && et->is_struct() && et->sd
                                             && !(a->ty->is_struct() && a->ty->sd == et->sd))))
@@ -9309,7 +9240,8 @@ Expr* Parser::typeid_dynamic(Expr* v, SrcLoc loc) {
     Type* ti = typeid_object(from, loc)->ty;
     if (!dyn_typeid_) dyn_typeid_ = class_id_func("__ftl_dyn_typeid", ptr(ti));
     bool of_ref = v->kind == ExprKind::Deref && v->a->ty->kind == TypeKind::Ref;
-    bool null_check = v == pointer_read_;  // a reference is never null
+    bool null_check = v->kind == ExprKind::Deref && !of_ref
+        && !(v->a->kind == ExprKind::Var && v->a->var->ty->kind == TypeKind::Ref);
     Expr* p = v->kind == ExprKind::Deref && !of_ref ? v->a : addr_of(v->is_lvalue() ? v : materialize(v));
     if (p->ty->kind == TypeKind::Ref) p = cast(p, ptr(from));
     Var* pv = new_temp(p->ty, loc);

@@ -110,10 +110,8 @@ Expr* Parser::var_node(Var* v, Type* ty, SrcLoc loc) {
 }
 
 Expr* Parser::var_ref(Var* v, SrcLoc loc) {
-    if (v->header_static) [[unlikely]] {
-        if (v->header_static == Var::late) late_static(v);
-        else v = header_static_use(v, loc);
-    }
+    if (v->header_static) [[unlikely]]
+        v = header_static_use(v, loc);
     v->referenced |= !unevaluated() && !in_requires_;
     if (v->unused_cand) v->dflt_pos = u32(pos_ - 1);
     if (v->ty->kind == TypeKind::Ref) return ref_var_use(v, loc);
@@ -3138,7 +3136,7 @@ Expr* Parser::pin_address(Expr*& e, SrcLoc loc) {
     return set;
 }
 
-Expr* Parser::deref(Expr* e, SrcLoc loc, bool written) {
+Expr* Parser::deref(Expr* e, SrcLoc loc) {
     if (in_pattern_ && (reads_dependent(e) || unref(e->ty)->kind == TypeKind::Dep || unref(e->ty)->kind == TypeKind::TParam))
         return dependent_value_ref(loc);
     if (cxx() && (e->ty->is_struct() || e->ty->is_enum))
@@ -3163,9 +3161,7 @@ Expr* Parser::deref(Expr* e, SrcLoc loc, bool written) {
     if (e->kind == ExprKind::AddrOf && same_type(e->a->ty, e->ty->base)
         && !(cxx() && ((e->ty->pcv | e->ty->base->cv) & ~e->a->ty->cv & (Type::cv_const | Type::cv_volatile))))
         return e->a;
-    Expr* r = at_operator(pointee_obj(e->ty->base, e), ExprKind::Deref, loc);
-    if (written) pointer_read_ = r;
-    return r;
+    return at_operator(pointee_obj(e->ty->base, e), ExprKind::Deref, loc);
 }
 
 Expr* Parser::pointee_obj(Type* t, Expr* p) {
@@ -3262,11 +3258,11 @@ Expr* Parser::index(Expr* base, Expr* idx, SrcLoc loc) {
         if (sanitize.checks & SanBounds) idx = ub_index(base, idx, loc);
         Expr* sum = binary(ExprKind::Add, base, idx, loc);
         if (base->ty->kind == TypeKind::Array && sum->kind == ExprKind::Add) unchecked(sum);
-        Expr* r = deref(sum, loc, true);
+        Expr* r = deref(sum, loc);
         ub_index_result_ = ub_index_bound_ ? r : nullptr;
         return r;
     }
-    Expr* r = deref(binary(ExprKind::Add, base, idx, loc), loc, true);
+    Expr* r = deref(binary(ExprKind::Add, base, idx, loc), loc);
     r->xvalue = cxx() && base->ty->kind == TypeKind::Array && base->xvalue;
     return r;
 }

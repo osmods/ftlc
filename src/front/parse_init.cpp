@@ -699,23 +699,8 @@ void Parser::write_const(Var* g, Type* ty, Expr* e, u32 off) {
     if (ty->is_aggregate()) {
         u32 from = 0;
         const Expr* s = e;
-        while (!cxx()) {
-            if (s->kind == ExprKind::Member && !s->bit_width) {
-                from += u32(s->ival), s = s->a;
-                continue;
-            }
-            // (an element of an array: *(array + i), with i in bytes)
-            Expr* at = s->kind == ExprKind::Deref ? s->a : nullptr;
-            i64 i = 0;
-            if (at && at->kind == ExprKind::Add) {
-                const ConstVal c = const_value(at->b);
-                i = c.kind == ConstVal::Int ? c.i : -1, at = at->a;
-            }
-            if (!at || at->kind != ExprKind::AddrOf || at->a->ty->kind != TypeKind::Array || i < 0 || i >= at->a->ty->size) break;
-            from += u32(i), s = at->a;
-        }
-        const Var* v = s->kind == ExprKind::Var ? s->var : nullptr;
-        if (v && v != g && v->global && (v->const_agg || (!cxx() && v->is_const && v->has_init && !v->ty->vol))
+        for (; !cxx() && s->kind == ExprKind::Member && !s->bit_width; s = s->a) from += u32(s->ival);
+        if (s->kind == ExprKind::Var && s->var != g && s->var->global && s->var->const_agg
             && s->var->cdata().size() >= from + ty->size && same_type(e->ty, ty)) {
             copy_image(g, off, s->var, ty->size, from);
             return;

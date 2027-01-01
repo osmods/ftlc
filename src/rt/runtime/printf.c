@@ -242,7 +242,6 @@ struct __ftl_string __ftl_vformat_str(const char* f, char* ap) {
   return t;
 }
 int vprintf(const char* f, va_list ap) {
-  __FTL_AWAY(stdout, 2) return vfprintf(stdout, f, ap);
   if (!__ftl_cap && !__ftl_threaded && !__ftl_fmt_direct) {
     __FTL_OSB(0);
     long base = __ftl_oflushed + __ftl_olen;
@@ -430,7 +429,6 @@ extern int __ftl_std_err;
 long __ftl_fd_write(FILE* fp, const char* p, long n) {
   long fd = (long)fp - 1;
   if (fd == 1) {
-    __FTL_AWAY(stdout, 2) return __ftl_put_own(p, n), n;
     if (__ftl_cap || __ftl_threaded) return __ftl_put_str(p, n), n;
     long base = __ftl_oflushed + __ftl_olen;
     __ftl_put_str(p, n);
@@ -438,13 +436,6 @@ long __ftl_fd_write(FILE* fp, const char* p, long n) {
     if (w >= n) return n;
     __ftl_std_err |= 2;
     return w > 0 ? w : 0;
-  }
-  // (Threads: a printf holds the lock while it writes its pieces, so nothing comes between them.)
-  if (__builtin_ftl_assigned(stdout) && fp == stdout && __ftl_threaded && !__ftl_out_held) {
-    __ftl_out_begin();
-    n = __ftl_fd_write(fp, p, n);
-    __ftl_out_end();
-    return n;
   }
   int t = __ftl_fbuf_write(fd, p, n);
   if (t) return t > 0 ? n : 0;
@@ -627,7 +618,7 @@ unsigned long fwrite_unlocked(const void* p, unsigned long sz, unsigned long n, 
 int fputs_unlocked(const char* s, FILE* fp) { return fputs(s, fp); }
 int fputc_unlocked(int c, FILE* fp) { return fputc(c, fp); }
 int putc_unlocked(int c, FILE* fp) { return fputc(c, fp); }
-int putchar_unlocked(int c) { if (__builtin_ftl_assigned(stdout)) return fputc(c, stdout); return fputc(c, (FILE*)2); }
+int putchar_unlocked(int c) { return fputc(c, (FILE*)2); }
 int __fwriting(FILE* fp) {
   long fd = (long)fp - 1;
   return fd == 1 || fd == 2 || (fd >= 3 && fd < __FTL_STREAMS && __ftl_files[fd].used && (__ftl_files[fd].wn || !__ftl_files[fd].readable));
@@ -684,10 +675,6 @@ char* strerror(int e) {
 }
 void perror(const char* s) {
   const char* m = strerror(errno);
-  __FTL_AWAY(stderr, 3) {
-    fprintf(stderr, "%s%s%s\n", s ? s : "", s && *s ? ": " : "", m);
-    return;
-  }
   __ftl_before_stderr();
   if (s && *s) {
     __ftl_err_puts(s);
