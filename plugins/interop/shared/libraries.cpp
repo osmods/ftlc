@@ -1,7 +1,8 @@
-// reading shared libraries and the linker scripts that name them.
+// Reading shared libraries and the linker scripts that name them.
 
-// A shared library is known by its header, whatever its name. Something else named libX.so[.N] is a linker script, or an error.
-bool ftlx_is_library(const String& path) {
+// A shared library is known by its header, whatever its name. Something else named libX.so[.N] is a linker script, or
+// an error.
+bool is_library(const String& path) {
     struct stat st;
     char head[18] = {};
     if (stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode))
@@ -14,9 +15,9 @@ bool ftlx_is_library(const String& path) {
     return base.ends_with(".so") || base.contains(".so.");
 }
 
-// The commands of a linker script that names libraries, as /usr/lib/libm.so does: its files, and whether only AS_NEEDED.
-// Returns what is wrong.
-String ftlx_read_script(StringView s, Vec<Pair<String, bool>>& found) {
+// The commands of a linker script that names libraries, as /usr/lib/libm.so does: its files, and whether only
+// AS_NEEDED. Returns what is wrong.
+String read_script(StringView s, Vec<Pair<String, bool>>& found) {
     Vec<String> words;   // (, ) and names; commas are blanks, as for ld
     Vec<bool> quoted;
     while (!s.empty()) {
@@ -65,7 +66,7 @@ String ftlx_read_script(StringView s, Vec<Pair<String, bool>>& found) {
 
 bool runtime_library(StringView n);
 
-void ftlx_read_library(const String& path) {
+void read_library(const String& path) {
     for (const Ftl::Ftlx::Library& l : Ftl::Ftlx::dyn.libs)
         if (l.path == path) return;
     String f;
@@ -75,39 +76,48 @@ void ftlx_read_library(const String& path) {
         const String in = path.substr(0, path.rfind('/') + 1);
         if (f.contains('\0')) bad("not an x86-64 ELF shared library");
         Vec<Pair<String, bool>> files;
-        if (String why = ftlx_read_script(f, files); !why.empty()) bad(("neither an ELF shared library nor a linker script: " + why).c_str());
+        if (String why = read_script(f, files); !why.empty())
+            bad(("neither an ELF shared library nor a linker script: " + why).c_str());
         for (const auto& [name, as_needed] : files) {
-            if (StringView(name).substr(name.rfind('/') + 1) == "libc_nonshared.a") continue;  // (glibc's: its functions are in FTLC's runtime)
+            if (StringView(name).substr(name.rfind('/') + 1) == "libc_nonshared.a")
+                continue;  // (glibc's: its functions are in FTLC's runtime)
             String file = name.starts_with('/') || !file_exists(in + name) ? name : in + name;
             if (name.starts_with("-l")) {
                 file.clear();
                 Vec<String> dirs{in};
-                for (const char* d : ftlx_system_dirs) dirs.push_back(String(d) + "/");
+                for (const char* d : system_lib_dirs) dirs.push_back(String(d) + "/");
                 for (const String& d : dirs)
-                    if (file.empty() && file_exists(d + "lib" + name.substr(2) + ".so")) file = d + "lib" + name.substr(2) + ".so";
+                    if (file.empty() && file_exists(d + "lib" + name.substr(2) + ".so"))
+                        file = d + "lib" + name.substr(2) + ".so";
                 if (file.empty()) bad(("cannot find " + name).c_str());
             }
             const usize before = Ftl::Ftlx::dyn.libs.size();
-            ftlx_read_library(file);
-            for (usize k = before; as_needed && k < Ftl::Ftlx::dyn.libs.size(); ++k) Ftl::Ftlx::dyn.libs[k].as_needed = true;
+            read_library(file);
+            for (usize k = before; as_needed && k < Ftl::Ftlx::dyn.libs.size(); ++k)
+                Ftl::Ftlx::dyn.libs[k].as_needed = true;
         }
         return;
     }
-    if (f.size() < 64 || !f.starts_with("\x7f" "ELF\x02\x01") || Ftl::get_le<u16>(f, 16) != 3 || Ftl::get_le<u16>(f, 18) != 62)
+    if (f.size() < 64
+        || !f.starts_with("\x7f"
+                          "ELF\x02\x01")
+        || Ftl::get_le<u16>(f, 16) != 3 || Ftl::get_le<u16>(f, 18) != 62)
         bad("not an x86-64 ELF shared library");
     Ftl::Ftlx::Library lib;
     lib.path = path, lib.soname = path.contains('/') ? path : String("./") + path;
     lib.of_the_system = runtime_library(":" + path.substr(path.rfind('/') + 1));
     const u64 table = Ftl::get_le<u64>(f, 40);
     const u32 n = Ftl::get_le<u16>(f, 60);
-    if (!n || table > f.size() || u64{n} * 64 > f.size() - table) bad("it has no section headers: cannot link against it");
+    if (!n || table > f.size() || u64{n} * 64 > f.size() - table)
+        bad("it has no section headers: cannot link against it");
     struct Section {
         u32 type, link;
         u64 off, size;
     };
     auto section = [&](u32 k) {
         usize at = table + u64{k} * 64;
-        Section s{Ftl::get_le<u32>(f, at + 4), Ftl::get_le<u32>(f, at + 40), Ftl::get_le<u64>(f, at + 24), Ftl::get_le<u64>(f, at + 32)};
+        Section s{Ftl::get_le<u32>(f, at + 4), Ftl::get_le<u32>(f, at + 40), Ftl::get_le<u64>(f, at + 24),
+            Ftl::get_le<u64>(f, at + 32)};
         if (s.type != 8 && (s.off > f.size() || s.size > f.size() - s.off)) bad("damaged section headers");
         return s;
     };
@@ -139,7 +149,8 @@ void ftlx_read_library(const String& path) {
         Section strs = section(s.link);
         if (s.type == 6) {
             for (u64 at = s.off; at + 16 <= s.off + s.size; at += 16)
-                if (Ftl::get_le<u64>(f, at) == 0x6ffffffb && Ftl::get_le<u64>(f, at + 8) >> 27 & 1) bad("it is a program, not a library");
+                if (Ftl::get_le<u64>(f, at) == 0x6ffffffb && Ftl::get_le<u64>(f, at + 8) >> 27 & 1)
+                    bad("it is a program, not a library");
                 else if (Ftl::get_le<u64>(f, at) == 14) lib.soname = String(text(strs, Ftl::get_le<u64>(f, at + 8)));
             continue;
         }
@@ -157,23 +168,25 @@ void ftlx_read_library(const String& path) {
             auto it = version_name.find(version);
             if (it != version_name.end() && it->second == "GLIBC_PRIVATE") continue;
             lib.defines[String(name)] = it == version_name.end() ? String() : it->second;
-            if ((u8(f[at + 4]) & 15) == 1) lib.data[String(name)] = {Ftl::get_le<u64>(f, at + 8), Ftl::get_le<u64>(f, at + 16)};
+            if ((u8(f[at + 4]) & 15) == 1)
+                lib.data[String(name)] = {Ftl::get_le<u64>(f, at + 8), Ftl::get_le<u64>(f, at + 16)};
         }
     }
     Ftl::Ftlx::dyn.libs.push_back(std::move(lib));
 }
 
 // The build cache: what is linked was read before anything is recorded, so it is part of the key.
-void ftlx_key_libraries(Ftl::Hasher& h) {
+void key_libraries(Ftl::Hasher& h) {
     for (const Ftl::Ftlx::Library& l : Ftl::Ftlx::dyn.libs)
         if (!l.object) h.field(l.path).field(Ftl::Track::stat_sig(l.path.c_str(), false));
 }
 
 // The options of this file: true if A was one.
-bool ftlx_dyn_option([[maybe_unused]] Options& o, StringView a) {
+bool dyn_option([[maybe_unused]] Options& o, StringView a) {
     if (a == "-shared") return Ftl::Ftlx::dyn.shared = true;
-    if (a.starts_with("-fvisibility=")) return Ftl::Ftlx::dyn.hidden_default = a.ends_with("=hidden") || a.ends_with("=internal"), true;
-    if (a == "-rdynamic") return ftlx_args.export_all = true;
+    if (a.starts_with("-fvisibility="))
+        return Ftl::Ftlx::dyn.hidden_default = a.ends_with("=hidden") || a.ends_with("=internal"), true;
+    if (a == "-rdynamic") return link_args.export_all = true;
     if (a.starts_with("-Wl,")) {
         // These are read here and ignored by the rest.
         Vec<StringView> w = Ftl::split(a.substr(4), ',');
@@ -182,11 +195,12 @@ bool ftlx_dyn_option([[maybe_unused]] Options& o, StringView a) {
             auto value = [&](InitList<StringView> names) {
                 for (StringView n : names) {
                     if (w[k] == n && k + 1 < w.size()) return s = w[++k], true;
-                    if (w[k].starts_with(n) && w[k].size() > n.size() && w[k][n.size()] == '=') return s = w[k].substr(n.size() + 1), true;
+                    if (w[k].starts_with(n) && w[k].size() > n.size() && w[k][n.size()] == '=')
+                        return s = w[k].substr(n.size() + 1), true;
                 }
                 return false;
             };
-            if (w[k] == "-E" || w[k] == "--export-dynamic") ftlx_args.export_all = true;
+            if (w[k] == "-E" || w[k] == "--export-dynamic") link_args.export_all = true;
             else if (value({"-soname", "--soname", "-h"})) Ftl::Ftlx::dyn.soname = String(s);
             else if (value({"-rpath", "--rpath"})) {
                 String& p = Ftl::Ftlx::dyn.runpath;
@@ -199,11 +213,11 @@ bool ftlx_dyn_option([[maybe_unused]] Options& o, StringView a) {
 }
 
 // Finds -lX as libX.so.
-void ftlx_find_libraries(Options& o) {
+void find_libraries(Options& o) {
     const Ftl::Ftlx::Dynamic& d = Ftl::Ftlx::dyn;
     bool prefer = o.link.fn_addresses || d.shared || d.system || !d.libs.empty();
     Vec<String> dirs(o.lib_dirs.begin(), o.lib_dirs.end());
-    if (d.system) dirs.insert(dirs.end(), std::begin(ftlx_system_dirs), std::end(ftlx_system_dirs));
+    if (d.system) dirs.insert(dirs.end(), std::begin(system_lib_dirs), std::end(system_lib_dirs));
     for (usize k = 0; k < o.libs.size();) {
         const String name = o.libs[k].second;
         String found;
@@ -214,14 +228,14 @@ void ftlx_find_libraries(Options& o) {
         for (const String& dir : dirs) {
             String so = dir + "/" + (name.starts_with(':') ? name.substr(1) : "lib" + name + ".so");
             bool archive = !name.starts_with(':') && file_exists(dir + "/lib" + name + ".a");
-            if (ftlx_is_library(so) && file_exists(so) && (prefer || !archive)) found = so;
+            if (is_library(so) && file_exists(so) && (prefer || !archive)) found = so;
             if (!found.empty() || archive) break;
         }
         if (found.empty()) {
             ++k;
             continue;
         }
-        ftlx_read_library(found);
+        read_library(found);
         o.libs.erase(o.libs.begin() + isize(k));
     }
 }

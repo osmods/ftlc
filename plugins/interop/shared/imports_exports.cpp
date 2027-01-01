@@ -1,22 +1,22 @@
 #pragma once
-// what a module imports and exports.
+// What a module imports and exports.
 #include "version.h"
 
 namespace Ftl {
 namespace {
 
 // Names a program with export_all offers to libraries: the functions of the C runtime.
-constexpr const char* ftlx_public_names[] = {
-#include "interop/public_names.inc"
+constexpr const char* public_names[] = {
+#include "interop/shared/public_names.inc"
 };
 
-String ftlx_symbol(StringView name) {
+String library_symbol(StringView name) {
     if (name == "__ftl_exit") return "exit";
-    // What rt/glibc.c has a version of for other compilers' code (__ftl_x_c_NAME, offered as NAME): the runtime's own is
-    // offered under another name.
+    // What rt/glibc.c has a version of for other compilers' code (__ftl_x_c_NAME, offered as NAME): the runtime's own
+    // is offered under another name.
     static const UnorderedSet<String> two = [] {
         UnorderedSet<String> r;
-        for (StringView n : ftlx_public_names)
+        for (StringView n : public_names)
             if (n.starts_with("__ftl_x_c_")) r.insert(String(n.substr(10)));
         return r;
     }();
@@ -25,10 +25,10 @@ String ftlx_symbol(StringView name) {
     return s;
 }
 
-// Upstream drops the attribute visibility: notes the names declared with it, before the attributes are taken out.
+// FTLC drops the attribute visibility: notes the names declared with it, before the attributes are taken out.
 // (#pragma GCC visibility is not read.)
-void PluginParser::ftlx_visibility(const LexResult& lx, usize from) {
-    ftlx_find_assigned();
+void PluginParser::visibility(const LexResult& lx, usize from) {
+    find_assigned();
     if (!Ftlx::dyn.shared) return;
     const Vec<Token>& t = lx.tokens;
     static const u32 sym_attr = interner().intern("__attribute__"), sym_attr2 = interner().intern("__attribute");
@@ -62,52 +62,54 @@ void PluginParser::ftlx_visibility(const LexResult& lx, usize from) {
     }
 }
 
-void PluginParser::ftlx_unit_name(const String& name, bool weak, bool hidden) {
+void PluginParser::unit_name(const String& name, bool weak, bool hidden) {
     if (weak) ext().weak.insert(name);
     if (hidden) ext().hidden.insert(name);
 }
 
 // The program's own definition of a function of the C library.
-bool PluginParser::ftlx_own_version(const Func* f) const {
-    return f->c_runtime && f->user_def && f->body && !f->cls && !f->is_static && !ext().imports.contains(f) && !contains(ext().kept_, f)
-        && !interner().name(f->name).starts_with("__ftl");
+bool PluginParser::own_version(const Func* f) const {
+    return f->c_runtime && f->user_def && f->body && !f->cls && !f->is_static && !ext().imports.contains(f)
+        && !contains(ext().kept_, f) && !interner().name(f->name).starts_with("__ftl");
 }
 
 // A function a C program can name from another module.
-bool PluginParser::ftlx_c_named(const Func* f) const {
-    if (ftlx_own_version(f)) return true;
+bool PluginParser::c_named(const Func* f) const {
+    if (own_version(f)) return true;
     StringView n = interner().name(f->name);
     return !f->runtime && !f->cls && !f->ns && !f->link && !f->is_static && !(f->attrs & FnAttr::Internal)
         && (unit_langs_ ? f->c_linkage != 0 : f->extern_c || !cxx()) && !f->dispatcher && !f->fp_thunk && !f->implicit
         && !n.starts_with("__ftl") && n.find_first_of(".<") == StringView::npos && n != "main";
 }
 
-static bool ftlx_mutable(const Var* v) {
+static bool can_change(const Var* v) {
     if (!v) return Ftlx::dyn.none;  // (a system call)
     return v->global && !v->is_const && !v->ro_image && !(v->cv & Var::obj_const);
 }
 
 // Collects the functions called and the variables named in a body.
-static void ftlx_scan(const Stmt* s, Vec<const Func*>& calls, Vec<const Var*>& vars);
-static void ftlx_scan(const Expr* e, Vec<const Func*>& calls, Vec<const Var*>& vars) {
+static void gather_uses(const Stmt* s, Vec<const Func*>& calls, Vec<const Var*>& vars);
+static void gather_uses(const Expr* e, Vec<const Func*>& calls, Vec<const Var*>& vars) {
     if (!e) return;
     if ((e->kind == ExprKind::Call || e->kind == ExprKind::FuncRef) && e->fn) calls.push_back(e->fn);
     if (e->kind == ExprKind::Var && e->var && e->var->global) vars.push_back(e->var);
     if (e->kind == ExprKind::Syscall && !e->ival) vars.push_back(nullptr);
-    for (const Expr* c : {e->a, e->b, e->third()}) ftlx_scan(c, calls, vars);
-    for (const Expr* c : e->cargs()) ftlx_scan(c, calls, vars);
-    ftlx_scan(e->body_stmt(), calls, vars);
+    for (const Expr* c : {e->a, e->b, e->third()}) gather_uses(c, calls, vars);
+    for (const Expr* c : e->cargs()) gather_uses(c, calls, vars);
+    gather_uses(e->body_stmt(), calls, vars);
 }
-static void ftlx_scan(const Stmt* s, Vec<const Func*>& calls, Vec<const Var*>& vars) {
+static void gather_uses(const Stmt* s, Vec<const Func*>& calls, Vec<const Var*>& vars) {
     if (!s) return;
-    for (const Expr* e : {static_cast<const Expr*>(s->expr), static_cast<const Expr*>(s->step_expr())}) ftlx_scan(e, calls, vars);
-    for (const Stmt* c : {static_cast<const Stmt*>(s->init), static_cast<const Stmt*>(s->body), static_cast<const Stmt*>(s->else_stmt())})
-        ftlx_scan(c, calls, vars);
-    for (const Stmt* c : s->clist()) ftlx_scan(c, calls, vars);
+    for (const Expr* e : {static_cast<const Expr*>(s->expr), static_cast<const Expr*>(s->step_expr())})
+        gather_uses(e, calls, vars);
+    for (const Stmt* c : {static_cast<const Stmt*>(s->init), static_cast<const Stmt*>(s->body),
+             static_cast<const Stmt*>(s->else_stmt())})
+        gather_uses(c, calls, vars);
+    for (const Stmt* c : s->clist()) gather_uses(c, calls, vars);
 }
 
 // Whether one of the libraries defines it.
-bool PluginParser::ftlx_offers(StringView n) {
+bool PluginParser::offers(StringView n) {
     if (ext().offered_.empty())
         for (const Ftlx::Library& l : Ftlx::dyn.libs)
             for (const auto& [name, version] : l.defines) {
@@ -116,29 +118,31 @@ bool PluginParser::ftlx_offers(StringView n) {
     return ext().offered_.contains(String(n));
 }
 
-// Whether a function that is declared and not defined here may be another module's, although the C library has one of its name: a linked library's, or in a
-// library and a .o file whoever's is found. (Memory stays the runtime's: what malloc hands out, free takes back.)
-bool PluginParser::ftlx_not_c_library(StringView n) {
-    return !Ftlx::dyn.none && (ftlx_replaced(n) || (Ftlx::dyn.shared && !Ftlx::is_memory(n)));
+// Whether a function that is declared and not defined here may be another module's, although the C library has one of
+// its name: a linked library's, or in a library and a .o file whoever's is found. (Memory stays the runtime's: what
+// malloc hands out, free takes back.)
+bool PluginParser::not_c_library(StringView n) {
+    return !Ftlx::dyn.none && (is_replaced(n) || (Ftlx::dyn.shared && !Ftlx::is_memory(n)));
 }
-bool PluginParser::ftlx_replaced(StringView n) {
-    return !Ftlx::is_memory(n)
-        && any_of(Ftlx::dyn.libs, [&](const Ftlx::Library& l) { return !l.of_the_system && l.defines.contains(String(n)); });
+bool PluginParser::is_replaced(StringView n) {
+    return !Ftlx::is_memory(n) && any_of(Ftlx::dyn.libs, [&](const Ftlx::Library& l) {
+        return !l.of_the_system && l.defines.contains(String(n));
+    });
 }
 
-// A linked library's function takes the place of the C library's that the program calls, as if the program defined it. Only if the program itself refers to
-// it: other names may be the same by chance.
-bool PluginParser::ftlx_replace_runtime() {
+// A linked library's function takes the place of the C library's that the program calls, as if the program defined it.
+// Only if the program itself refers to it: other names may be the same by chance.
+bool PluginParser::replace_runtime() {
     Vec<Func*> replaced;
     for (Func* f : prog_.funcs)
         if (f->c_runtime && !f->user_def && !f->cls && (f->body || f->lazy) && !ext().imports.contains(f)
-            && ftlx_replaced(interner().name(f->name)))
+            && is_replaced(interner().name(f->name)))
             replaced.push_back(f);
     if (replaced.empty()) return false;
     Vec<const Func*> calls;
     Vec<const Var*> vars;
     for (const Func* f : prog_.funcs)
-        if (!f->runtime && f->body) ftlx_scan(f->body, calls, vars);
+        if (!f->runtime && f->body) gather_uses(f->body, calls, vars);
     UnorderedSet<const Func*> called;
     for (const Func* c : calls) {
         while (c->link) c = c->link;
@@ -147,22 +151,23 @@ bool PluginParser::ftlx_replace_runtime() {
     bool changed = false;
     for (Func* f : replaced)
         if (f->ty->variadic) {
-            // (each call goes through the address: ftlx_call_outside)
-            if (func_ids_.contains(f)) ftlx_import_address(f, String(interner().name(f->name))), changed = true;
-        } else if (called.contains(f) || func_ids_.contains(f)) ftlx_import(f, String(interner().name(f->name))), f->user_def = changed = true;
+            // (each call goes through the address: call_outside)
+            if (func_ids_.contains(f)) import_address(f, String(interner().name(f->name))), changed = true;
+        } else if (called.contains(f) || func_ids_.contains(f))
+            import_function(f, String(interner().name(f->name))), f->user_def = changed = true;
     return changed;
 }
 
 // Only f's address is the symbol's.
-void PluginParser::ftlx_import_address(Func* f, String symbol) {
+void PluginParser::import_address(Func* f, String symbol) {
     ext().imports.emplace(f, std::move(symbol));
-    if (usize k = ftlx_id(f); k < ext().fns.size()) ext().fns[k] = f;  // (it may have got an entry before)
+    if (usize k = fn_id(f); k < ext().fns.size()) ext().fns[k] = f;  // (it may have got an entry before)
 }
 
 // f's body becomes a call of the symbol's address.
-void PluginParser::ftlx_import(Func* f, String symbol) {
+void PluginParser::import_function(Func* f, String symbol) {
     if (!ext().imports.emplace(f, std::move(symbol)).second) return;
-    usize k = ftlx_id(f);
+    usize k = fn_id(f);
     if (k < ext().fns.size()) ext().fns[k] = f;  // (it may have got an entry before it was known to be an import)
     usize n = f->ty->params.size();
     bool sret = f->ty->base->is_aggregate();
@@ -172,15 +177,15 @@ void PluginParser::ftlx_import(Func* f, String symbol) {
     }
     f->locals = f->params;
     f->lazy = nullptr;
-    Expr* target = ftlx_fn_word(f);
-    ext().quiet_ = Ftlx::tables && (f->is_noexcept || !ftlx_may_raise(f));
-    if (ftlx_marshalled(f->ty, 0)) ext().marshalled.insert(f), ftlx_marshal_call(f, f->ty, sret, n, target);
-    else ftlx_direct_call(f, f->ty, 0, n, target);
+    Expr* target = fn_word(f);
+    ext().quiet_ = Ftlx::tables && (f->is_noexcept || !can_raise(f));
+    if (needs_marshalling(f->ty, 0)) ext().marshalled.insert(f), marshal_call(f, f->ty, sret, n, target);
+    else direct_call(f, f->ty, 0, n, target);
     ext().quiet_ = false;
 }
 
 // The C runtime functions that depend on the runtime's state; direct: those that touch it themselves.
-UnorderedSet<const Func*> PluginParser::ftlx_stateful(UnorderedSet<const Func*>* direct) const {
+UnorderedSet<const Func*> PluginParser::stateful_functions(UnorderedSet<const Func*>* direct) const {
     struct Node {
         Func* f;
         bool state = false;
@@ -191,12 +196,13 @@ UnorderedSet<const Func*> PluginParser::ftlx_stateful(UnorderedSet<const Func*>*
     UnorderedMap<const Func*, usize> at;
     Vec<const Var*> vars;
     for (Func* f : prog_.funcs) {
-        if (!f->c_runtime || !f->body || ext().imports.contains(f) || contains(ext().kept_, f) || ftlx_own_version(f)) continue;
+        if (!f->c_runtime || !f->body || ext().imports.contains(f) || contains(ext().kept_, f) || own_version(f))
+            continue;
         at[f] = nodes.size();
         Node& n = nodes.emplace_back(Node{f});
         vars.clear();
-        ftlx_scan(f->body, n.calls, vars);
-        n.state = any_of(vars, [](const Var* v) { return ftlx_mutable(v); });
+        gather_uses(f->body, n.calls, vars);
+        n.state = any_of(vars, [](const Var* v) { return can_change(v); });
         if (n.state && direct) direct->insert(f);
     }
     for (bool again = true; again;) {
@@ -214,18 +220,20 @@ UnorderedSet<const Func*> PluginParser::ftlx_stateful(UnorderedSet<const Func*>*
     return out;
 }
 
-// In a shared library: every such function comes from the executable. Of the runtime's internal ones only those that touch the state themselves: a C
-// program has none of those that serve C++ (sorting strings, a map's nodes), and the library's own copy does the same.
-bool PluginParser::ftlx_import_runtime() {
-    UnorderedSet<const Func*> direct, stateful = ftlx_stateful(&direct);
+// In a shared library: every such function comes from the executable. Of the runtime's internal ones only those that
+// touch the state themselves: a C program has none of those that serve C++ (sorting strings, a map's nodes), and the
+// library's own copy does the same.
+bool PluginParser::import_runtime() {
+    UnorderedSet<const Func*> direct, stateful = stateful_functions(&direct);
     bool changed = false;
     for (usize i = 0; i < prog_.funcs.size(); ++i)
-        if (Func* f = prog_.funcs[i]; stateful.contains(f) && !f->ty->variadic && (direct.contains(f) || !interner().name(f->name).starts_with("__ftl_")))
-            ftlx_import(f, ftlx_symbol(interner().name(f->name))), changed = true;
+        if (Func* f = prog_.funcs[i]; stateful.contains(f) && !f->ty->variadic
+            && (direct.contains(f) || !interner().name(f->name).starts_with("__ftl_")))
+            import_function(f, library_symbol(interner().name(f->name))), changed = true;
     return changed;
 }
 
-void PluginParser::ftlx_dynamic_start() {
+void PluginParser::dynamic_start() {
     SrcLoc loc{};
     auto body_of = [&](Func* f, Expr* result) {
         Stmt* r = mk_stmt(StmtKind::Return, loc);
@@ -240,8 +248,8 @@ void PluginParser::ftlx_dynamic_start() {
         f->locals = f->params;
     };
     const bool system = Ftlx::dyn.system;
-    ext().tls_get_addr = ftlx_rt(system ? "__ftl_x_g___tls_get_addr" : "__tls_get_addr");
-    ftlx_rt("__ftl_thread_create");  // any module may start threads: keeps the runtime's locks
+    ext().tls_get_addr = rt_func(system ? "__ftl_x_g___tls_get_addr" : "__tls_get_addr");
+    rt_func("__ftl_thread_create");  // any module may start threads: keeps the runtime's locks
     if (Ftlx::dyn.shared || system) {
         Func* main = nullptr;
         for (Func* f : prog_.funcs)
@@ -256,8 +264,8 @@ void PluginParser::ftlx_dynamic_start() {
                     main->body = block_of({main->body, r}, loc);
                 }
                 ext().exported_.insert(main);
-                ftlx_unit_name("_ftlx_main", false, true);
-                ext().exports.push_back({"_ftlx_main", ftlx_id(main)});
+                unit_name("_ftlx_main", false, true);
+                ext().exports.push_back({"_ftlx_main", fn_id(main)});
             }
             // The library's constructors hang on this function; the loader calls it.
             body_of(internal_func(interner().intern("main"), int_type, {}), int_lit(0, int_type, loc));
@@ -268,7 +276,7 @@ void PluginParser::ftlx_dynamic_start() {
         ext().kept_.push_back(reg);
         {
             Override in_reg(fn_, reg);
-            reg->body = block_of({expr_stmt(call(ftlx_rt("atexit"), {var_ref(reg->params[1], loc)}, loc), loc)}, loc);
+            reg->body = block_of({expr_stmt(call(rt_func("atexit"), {var_ref(reg->params[1], loc)}, loc), loc)}, loc);
         }
         Func* after = rt(HookId::rt_run_atexit_after);
         params_of(after);
@@ -277,10 +285,10 @@ void PluginParser::ftlx_dynamic_start() {
             for (HookId h : {HookId::rt_tls_init, HookId::rt_tls_fini}) {
                 Func* f = rt(h);
                 ext().kept_.push_back(f);
-                ext().exports.push_back({h == HookId::rt_tls_init ? "__ftl_x_tls_init" : "__ftl_x_tls_fini", ftlx_id(f)});
+                ext().exports.push_back({h == HookId::rt_tls_init ? "__ftl_x_tls_init" : "__ftl_x_tls_fini", fn_id(f)});
             }
         if (Ftlx::tables && (!system || Ftlx::dyn.unit) && (prog_.cxx || unit_langs_))
-            ext().exports.push_back({"__ftl_x_std_init", ftlx_id(ftlx_std_init())});
+            ext().exports.push_back({"__ftl_x_std_init", fn_id(init_std())});
         if (!system) return;
     }
     ld_used_ = true;  // libraries may print long doubles
@@ -288,17 +296,20 @@ void PluginParser::ftlx_dynamic_start() {
         Override in_init(fn_, global_init_func());
         usize at = global_init_->body->list().size();
         if (Ftlx::tables && !system)
-            global_init_->body->list().push_back(expr_stmt(call(ftlx_rt("__ftl_x_std_first"), {func_address(ftlx_std_init(), loc)}, loc), loc));
-        global_init_->body->list().push_back(expr_stmt(call(ftlx_rt(system ? "__ftl_x_s_start" : "__ftl_x_start"), {}, loc), loc));
-        if (Ftlx::dyn.own_memory) global_init_->body->list().push_back(expr_stmt(call(ftlx_rt("__ftl_x_o_start"), {}, loc), loc));
+            global_init_->body->list().push_back(
+                expr_stmt(call(rt_func("__ftl_x_std_first"), {func_address(init_std(), loc)}, loc), loc));
+        global_init_->body->list().push_back(
+            expr_stmt(call(rt_func(system ? "__ftl_x_s_start" : "__ftl_x_start"), {}, loc), loc));
+        if (Ftlx::dyn.own_memory)
+            global_init_->body->list().push_back(expr_stmt(call(rt_func("__ftl_x_o_start"), {}, loc), loc));
         init_prio_code_.push_back({0, at, global_init_->body->list().size()});
     }
-    if (Ftlx::dyn.own_memory) ftlx_own_memory();
+    if (Ftlx::dyn.own_memory) use_own_memory();
     if (system) return;
     for (const char* name : {"dlopen", "dlsym", "dlclose", "dlerror", "dladdr"}) {
         Func* f = runtime_func(name);
         if (!f || f->user_def) continue;
-        Func* to = ftlx_rt("__ftl_x_" + String(name));
+        Func* to = rt_func("__ftl_x_" + String(name));
         params_of(f);
         Override in_f(fn_, f);
         Vec<Expr*> args;
@@ -309,7 +320,7 @@ void PluginParser::ftlx_dynamic_start() {
 
 // A library's function-local statics are destroyed in one order with the program's: each registers a handler of its own
 // when it is ready. (The handler registered at load destroys the rest, the objects of namespace scope.)
-bool PluginParser::ftlx_statics() {
+bool PluginParser::order_statics() {
     if (!(Ftlx::dyn.shared || Ftlx::dyn.system) || ext().pop_ || !statics_main_) return false;
     Func* release = runtime_func("__ftl_guard_release");
     if (!release || !release->body) return false;
@@ -318,7 +329,7 @@ bool PluginParser::ftlx_statics() {
     Override in_pop(fn_, ext().pop_);
     // k = the number of the handler's own object; if (an object has number k) destroy it;
     Var* k = new_temp(long_type, loc);
-    Vec<Stmt*> list{expr_stmt(assign(var_ref(k, loc), call(ftlx_rt("__ftl_x_pop_static"), {}, loc)), loc)};
+    Vec<Stmt*> list{expr_stmt(assign(var_ref(k, loc), call(rt_func("__ftl_x_pop_static"), {}, loc)), loc)};
     for (const StaticObj& so : static_objs_) {
         if (so.obj->tls) continue;
         Stmt* s = mk_stmt(StmtKind::If, loc);
@@ -329,31 +340,33 @@ bool PluginParser::ftlx_statics() {
     }
     ext().pop_->body = mk_stmt(StmtKind::Block, loc);
     ext().pop_->body->list() = std::move(list);
-    if (Ftlx::dyn.system && !Ftlx::dyn.shared) ftlx_main_tls();
+    if (Ftlx::dyn.system && !Ftlx::dyn.shared) main_tls();
     Override in_release(fn_, release);
-    release->body = block_of({release->body, expr_stmt(call(ftlx_rt("__ftl_x_push_static"), {var_ref(release->params[0], loc)}, loc), loc),
-                              expr_stmt(call(ftlx_rt("atexit"), {func_address(ext().pop_, loc)}, loc), loc)}, loc);
+    release->body = block_of(
+        {release->body, expr_stmt(call(rt_func("__ftl_x_push_static"), {var_ref(release->params[0], loc)}, loc), loc),
+            expr_stmt(call(rt_func("atexit"), {func_address(ext().pop_, loc)}, loc), loc)},
+        loc);
     return true;
 }
 
-bool PluginParser::ftlx_dynamic() {
+bool PluginParser::dynamic() {
     if (!Ftlx::dynamic_image || prog_.roots.empty()) return false;
     Ftlx::ProgramExt& x = ext();
     bool changed = !ext().dynamic_started_;
     if (!ext().dynamic_started_) {
         ext().dynamic_started_ = true;
-        ftlx_offers("");
-        if (Ftlx::dyn.system) ftlx_own_check();
-        ftlx_dynamic_start();
+        offers("");
+        if (Ftlx::dyn.system) own_check();
+        dynamic_start();
         for (const Ftlx::Library& l : Ftlx::dyn.libs)
             for (const String& s : l.needs) {
-                if (Ftlx::dyn.system && s.contains('@') && ftlx_symbol(s.substr(0, s.find('@'))) == s)
+                if (Ftlx::dyn.system && s.contains('@') && library_symbol(s.substr(0, s.find('@'))) == s)
                     fatal(SrcLoc{}, "'{}' was made for FTLC's own C library: build it with --libc=system too", l.path);
                 ext().wanted_.insert(s);
             }
         if (Ftlx::dyn.export_all && !Ftlx::dyn.shared && !Ftlx::dyn.system)
-            for (StringView n : ftlx_public_names)
-                ext().wanted_.insert(n.starts_with("__ftl_x_c_") ? String(n.substr(10)) : ftlx_symbol(n));
+            for (StringView n : public_names)
+                ext().wanted_.insert(n.starts_with("__ftl_x_c_") ? String(n.substr(10)) : library_symbol(n));
         if (Ftlx::tables && (prog_.cxx || unit_langs_)) init_exceptions();
         Vec<String> names;
         for (const String& s : ext().wanted_)
@@ -362,119 +375,131 @@ bool PluginParser::ftlx_dynamic() {
         if (Ftlx::dyn.system) names.clear();  // (the system's libraries find each other)
         for (const String& name : names) {
             String n = name.substr(0, name.find('@'));
-            if (n != name && ftlx_symbol(n) != name) continue;
-            if (n == name && ftlx_replaced(n)) continue;
-            if (any_of(prog_.funcs, [&](const Func* f) { return f->body && interner().name(f->name) == n && ftlx_c_named(f); }))
+            if (n != name && library_symbol(n) != name) continue;
+            if (n == name && is_replaced(n)) continue;
+            if (any_of(
+                    prog_.funcs, [&](const Func* f) { return f->body && interner().name(f->name) == n && c_named(f); }))
                 continue;
-            Func* f = n == name ? ftlx_runtime("__ftl_x_c_" + n) : nullptr;
-            if (!f) f = ftlx_runtime(n);
+            Func* f = n == name ? find_runtime("__ftl_x_c_" + n) : nullptr;
+            if (!f) f = find_runtime(n);
             if (f && f->c_runtime) {
                 use(f);
-                x.exports.push_back({name, ftlx_id(f)});
+                x.exports.push_back({name, fn_id(f)});
                 continue;
             }
             u32 sym = interner().intern(n);
             need_decl(sym);
-            if (const Entry* e = lookup(sym); e && e->kind == EntryKind::Var && ext().rt_vars_.contains(static_cast<Var*>(e->p))) {
+            if (const Entry* e = lookup(sym);
+                e && e->kind == EntryKind::Var && ext().rt_vars_.contains(static_cast<Var*>(e->p))) {
                 static_cast<Var*>(e->p)->referenced = true;
                 x.var_exports.push_back({name, static_cast<Var*>(e->p)});
             }
         }
     }
-    if (!Ftlx::dyn.libs.empty() && !Ftlx::dyn.system && !Ftlx::dyn.shared) changed |= ftlx_replace_runtime();
+    if (!Ftlx::dyn.libs.empty() && !Ftlx::dyn.system && !Ftlx::dyn.shared) changed |= replace_runtime();
     // What a library refers to, or has its own version of, must come from the program if the program defines it.
-    auto asked = [&](const String& n) { return ext().wanted_.contains(n) || (Ftlx::dyn.system && ext().offered_.contains(n)); };
+    auto asked = [&](const String& n) {
+        return ext().wanted_.contains(n) || (Ftlx::dyn.system && ext().offered_.contains(n));
+    };
     for (usize i = 0; i < prog_.funcs.size(); ++i) {
         Func* f = prog_.funcs[i];
         if (x.imports.contains(f) || ext().exported_.contains(f)) continue;
         if (!f->body && (f->lazy || !f->referenced)) continue;  // (nobody has asked for it yet; its name takes time)
         String n(interner().name(f->name));
-        if (!ftlx_c_named(f)) {
-            ftlx_other_form(f);
-            n = Ftlx::tables && (!f->body || !ftlx_everywhere(f) || ftlx_for_others(f)) ? ftlx_cxx_name(f) : String();
+        if (!c_named(f)) {
+            other_form(f);
+            n = Ftlx::tables && (!f->body || !everywhere(f) || for_others(f)) ? cxx_name(f) : String();
             if (n.empty()) continue;
         }
-        const bool c_inline = f->declared_inline && ftlx_c_named(f);
+        const bool c_inline = f->declared_inline && c_named(f);
         // Only for calls in this file, like glibc's at -O2.
-        if (c_inline && f->body && (cxx() ? (f->attrs & FnAttr::GnuInline) != 0 : gnu_inline_only_.contains(f))) continue;
+        if (c_inline && f->body && (cxx() ? (f->attrs & FnAttr::GnuInline) != 0 : gnu_inline_only_.contains(f)))
+            continue;
         if (f->body) {
-            const String twin = ftlx_c_named(f) ? String() : ftlx_gnu_twin(f);
+            const String twin = c_named(f) ? String() : gnu_twin(f);
             if (!Ftlx::dyn.shared && !Ftlx::dyn.export_all && !asked(n) && (twin.empty() || !asked(twin))) continue;
             ext().exported_.insert(f);
             if (Ftlx::dyn.unit && (f->attrs & FnAttr::Weak)) {
-                // Another file's definition may win: the body moves to a function of its own, and calls go through the name.
-                ftlx_unit_name(n, true, Ftlx::dyn.hidden(f->name));
+                // Another file's definition may win: the body moves to a function of its own, and calls go through the
+                // name.
+                unit_name(n, true, Ftlx::dyn.hidden(f->name));
                 Func* own = internal_func(interner().intern("__ftlx_weak." + n), f->ty->base, f->ty->params);
-                own->ty = f->ty, own->params = std::move(f->params), own->locals = std::move(f->locals), own->body = f->body;
+                own->ty = f->ty, own->params = std::move(f->params), own->locals = std::move(f->locals),
+                own->body = f->body;
                 own->hidden = f->hidden, own->attrs = f->attrs, own->is_noexcept = f->is_noexcept;
                 f->params.clear(), f->locals.clear(), f->body = nullptr;
-                x.exports.push_back({n, ftlx_id(own)});
-                ftlx_import(f, n);
+                x.exports.push_back({n, fn_id(own)});
+                import_function(f, n);
                 changed = true;
                 continue;
             }
-            if (Ftlx::dyn.meets()) ftlx_unit_name(n, ftlx_for_others(f) || c_inline, Ftlx::dyn.hidden(f->name));  // (several files may have an instance)
+            if (Ftlx::dyn.meets())
+                unit_name(
+                    n, for_others(f) || c_inline, Ftlx::dyn.hidden(f->name));  // (several files may have an instance)
             if (!Ftlx::dyn.unit && Ftlx::dyn.shared && Ftlx::dyn.hidden(f->name)) continue;
-            x.exports.push_back({n, ftlx_id(f)});
+            x.exports.push_back({n, fn_id(f)});
             if (!twin.empty() && twin != n) {
-                if (Ftlx::dyn.meets()) ftlx_unit_name(twin, ftlx_for_others(f), Ftlx::dyn.hidden(f->name));
-                x.exports.push_back({twin, ftlx_id(ftlx_split(f) ? ftlx_gnu_part(f) : f)});
+                if (Ftlx::dyn.meets()) unit_name(twin, for_others(f), Ftlx::dyn.hidden(f->name));
+                x.exports.push_back({twin, fn_id(is_split(f) ? gnu_part(f) : f)});
             }
             changed = true;
         } else if (!f->lazy && f->referenced && (Ftlx::dyn.shared || ext().offered_.contains(n))) {
             if (f->attrs & FnAttr::Weak) x.optional.insert(n);
-            if (ftlx_split(f)) ftlx_gnu_import_split(f);
-            else ftlx_import(f, n);
+            if (is_split(f)) gnu_import_split(f);
+            else import_function(f, n);
             changed = true;
         }
     }
-    if (Ftlx::gnu && cxx()) changed |= ftlx_gnu_classes();
+    if (Ftlx::gnu && cxx()) changed |= gnu_classes();
     if (Ftlx::dyn.export_all && !Ftlx::dyn.shared && !Ftlx::dyn.system)
         for (Var* v : ext().rt_vars_)
-            if (String n = ftlx_symbol(interner().name(v->name)); ftlx_mutable(v) && ext().wanted_.insert(n).second) {
+            if (String n = library_symbol(interner().name(v->name)); can_change(v) && ext().wanted_.insert(n).second) {
                 v->referenced = true;
                 x.var_exports.push_back({n, v});
                 changed = true;
             }
     for (Var* v : prog_.globals) {
-        if (!v || !ext().user_vars_.contains(v) || (Ftlx::dyn.system && ext().rt_vars_.contains(v)) || x.var_imports.contains(v) ||
-            ext().exported_.contains(v))
+        if (!v || !ext().user_vars_.contains(v) || (Ftlx::dyn.system && ext().rt_vars_.contains(v))
+            || x.var_imports.contains(v) || ext().exported_.contains(v))
             continue;
         String n(interner().name(v->name));
         // (std::string s; is _Z1sB5cxx11)
-        if (v->weak_undef && Ftlx::dyn.shared && v->referenced) v->weak_undef = false, v->undefined = true, x.optional.insert(n);
+        if (v->weak_undef && Ftlx::dyn.shared && v->referenced)
+            v->weak_undef = false, v->undefined = true, x.optional.insert(n);
         if (v->undefined) {
             if (!v->referenced || !(Ftlx::dyn.shared || ext().offered_.contains(n))) continue;
-            if (v->tls_undef && Ftlx::tables) ftlx_touch_import(n);
+            if (v->tls_undef && Ftlx::tables) touch_import(n);
             v->undefined = v->tls_undef = false;
             x.var_imports[v] = n;
         } else {
             if (v->weak_undef || (!Ftlx::dyn.shared && !Ftlx::dyn.export_all && !asked(n))) continue;
             ext().exported_.insert(v);
-            if (Ftlx::dyn.meets()) ftlx_unit_name(n, ext().weak_vars_.contains(v), Ftlx::dyn.hidden(v->name));
+            if (Ftlx::dyn.meets()) unit_name(n, ext().weak_vars_.contains(v), Ftlx::dyn.hidden(v->name));
             if (!Ftlx::dyn.unit && Ftlx::dyn.shared && Ftlx::dyn.hidden(v->name)) continue;
             x.var_exports.push_back({n, v});
-            if (v->tls && Ftlx::tables) ftlx_touch_export(n);
+            if (v->tls && Ftlx::tables) touch_export(n);
         }
         changed = true;
     }
-    if (Ftlx::tables) changed |= ftlx_cxx_variables();
-    if (Ftlx::dyn.none) ftlx_no_libc();
+    if (Ftlx::tables) changed |= cxx_variables();
+    if (Ftlx::dyn.none) no_libc();
     if (Ftlx::dyn.system) {
-        changed |= ftlx_thread_exit();
-        changed |= ftlx_statics();
-        if (!Ftlx::dyn.shared) changed |= ftlx_system_entry();
-        changed |= ftlx_system();
+        changed |= thread_exit();
+        changed |= order_statics();
+        if (!Ftlx::dyn.shared) changed |= system_entry();
+        changed |= use_system();
     } else if (Ftlx::dyn.shared && !Ftlx::dyn.none) {
         if (Func* f = runtime_func("__ftl_guard_release"); f && !contains(ext().kept_, f)) ext().kept_.push_back(f);
-        changed |= ftlx_statics();
-        changed |= ftlx_import_runtime();
-        // (a link of .o files into a library: what they need of the runtime was offered above, but this part is the program's)
+        changed |= order_statics();
+        changed |= import_runtime();
+        // (a link of .o files into a library: what they need of the runtime was offered above, but this part is the
+        // program's)
         erase_if(x.exports, [&](const auto& e) { return x.imports.contains(func_by_id_[e.second]); });
-        erase_if(x.var_exports, [&](const auto& e) { return ext().rt_vars_.contains(e.second) && ftlx_mutable(e.second); });
+        erase_if(
+            x.var_exports, [&](const auto& e) { return ext().rt_vars_.contains(e.second) && can_change(e.second); });
         for (Var* v : ext().rt_vars_)
-            if (ftlx_mutable(v) && !x.var_imports.contains(v)) {
-                x.var_imports[v] = ftlx_symbol(interner().name(v->name));
+            if (can_change(v) && !x.var_imports.contains(v)) {
+                x.var_imports[v] = library_symbol(interner().name(v->name));
                 v->written = true;
             }
     }
@@ -482,19 +507,21 @@ bool PluginParser::ftlx_dynamic() {
 }
 
 // The type a call of it is made with: a member's object is an argument like the others.
-Type* PluginParser::ftlx_outside_type(Func* f) {
+Type* PluginParser::outside_type(Func* f) {
     if (!f->cls || f->is_static) return visible_func_type(f);
     const usize sret = f->ty->base->is_aggregate();
     ThinVec<Type*> ps(f->ty->params.begin() + isize(sret), f->ty->params.end());
     return func(f->ty->base, std::move(ps), true);
 }
 // A call of a variadic function another module may define: SysV needs to know the arguments' types.
-Expr* PluginParser::ftlx_call_outside(Func* f, Vec<Expr*>& args, SrcLoc loc) {
-    return ftlx_outside(f) ? call_through_pointer(func_address(f, loc), ftlx_outside_type(f), args, loc) : nullptr;
+Expr* PluginParser::call_outside(Func* f, Vec<Expr*>& args, SrcLoc loc) {
+    return defined_outside(f) ? call_through_pointer(func_address(f, loc), outside_type(f), args, loc) : nullptr;
 }
-bool PluginParser::ftlx_outside(const Func* f) {
-    if (ftlx_system_variadic(f)) return true;
-    if (f->ty->variadic && f->c_runtime && !f->user_def && !f->cls && !in_runtime() && !Ftlx::dyn.libs.empty() && ftlx_replaced(interner().name(f->name))) return true;
+bool PluginParser::defined_outside(const Func* f) {
+    if (system_variadic(f)) return true;
+    if (f->ty->variadic && f->c_runtime && !f->user_def && !f->cls && !in_runtime() && !Ftlx::dyn.libs.empty()
+        && is_replaced(interner().name(f->name)))
+        return true;
     return Ftlx::dynamic_image && f->ty->variadic && !f->runtime && !f->body && !f->lazy && (Ftlx::tables || !f->cls);
 }
 

@@ -1,4 +1,4 @@
-// names that C code compiled by other compilers against glibc refers to. __ftl_x_c_NAME is exported as NAME.
+// Names that C code compiled by other compilers against glibc refers to. __ftl_x_c_NAME is exported as NAME.
 // The v* functions take SysV's va_list; libraries made by ftlc use the runtime's own under another name.
 int __ftl_x_c_vprintf(const char* f, void* ap) {
   long b[25];
@@ -153,10 +153,10 @@ static const int* __ftl_x_upper_p;
 const unsigned short** __ftl_x_c___ctype_b_loc(void) {
   if (!__ftl_x_ctype_p) {
     for (int c = 0; c < 128; c++)
-      __ftl_x_ctype[c + 128] = (unsigned short)((isupper(c) ? 0x100 : 0) | (islower(c) ? 0x200 : 0) | (isalpha(c) ? 0x400 : 0)
-        | (isdigit(c) ? 0x800 : 0) | (isxdigit(c) ? 0x1000 : 0) | (isspace(c) ? 0x2000 : 0) | (isprint(c) ? 0x4000 : 0)
-        | (isgraph(c) ? 0x8000 : 0) | (c == ' ' || c == '\t' ? 1 : 0) | (iscntrl(c) ? 2 : 0) | (ispunct(c) ? 4 : 0)
-        | (isalnum(c) ? 8 : 0));
+        __ftl_x_ctype[c + 128] = (unsigned short)((isupper(c) ? 0x100 : 0) | (islower(c) ? 0x200 : 0)
+            | (isalpha(c) ? 0x400 : 0) | (isdigit(c) ? 0x800 : 0) | (isxdigit(c) ? 0x1000 : 0)
+            | (isspace(c) ? 0x2000 : 0) | (isprint(c) ? 0x4000 : 0) | (isgraph(c) ? 0x8000 : 0)
+            | (c == ' ' || c == '\t' ? 1 : 0) | (iscntrl(c) ? 2 : 0) | (ispunct(c) ? 4 : 0) | (isalnum(c) ? 8 : 0));
     __ftl_x_ctype_p = __ftl_x_ctype + 128;
   }
   return &__ftl_x_ctype_p;
@@ -192,4 +192,6 @@ long __ftl_x_c_lseek64(int fd, long at, int whence) { return lseek(fd, at, whenc
 int __ftl_x_c_ftruncate64(int fd, long size) { return ftruncate(fd, size); }
 long __ftl_x_c_pread64(int fd, void* p, unsigned long n, long at) { return pread(fd, p, n, at); }
 long __ftl_x_c_pwrite64(int fd, const void* p, unsigned long n, long at) { return pwrite(fd, p, n, at); }
-void* __ftl_x_c_mmap64(void* p, unsigned long n, int prot, int flags, int fd, long at) { return mmap(p, n, prot, flags, fd, at); }
+void* __ftl_x_c_mmap64(void* p, unsigned long n, int prot, int flags, int fd, long at) {
+    return mmap(p, n, prot, flags, fd, at);
+}

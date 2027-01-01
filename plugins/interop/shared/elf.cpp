@@ -1,18 +1,18 @@
 #pragma once
 // The ELF writer.
-#include "interop/lower.cpp"
+#include "interop/shared/lower.cpp"
 
 namespace Ftl::Backend {
 using IR::ext;
-using FtlxImage = Plugin::Image;
-// Upstream's writer makes the image; this appends one writable segment with everything about dynamic linking, and
+using DynamicImage = Plugin::Image;
+// FTLC's writer makes the image; this appends one writable segment with everything about dynamic linking, and
 // section headers (GNU ld wants them to link against the library).
 
-constexpr u16 ftlx_headers = 5;
+constexpr u16 header_count = 5;
 
-static bool ftlx_from_outside(const Global::Reloc& r) { return r.global_index < 0 && r.string_index < 0 && r.addend < 0; }
+static bool from_outside(const Global::Reloc& r) { return r.global_index < 0 && r.string_index < 0 && r.addend < 0; }
 
-static void ftlx_mark(const IR::Module& m, Vec<u8>& live, Vec<i32>& work) {
+static void mark_kept(const IR::Module& m, Vec<u8>& live, Vec<i32>& work) {
     auto mark = [&](i32 g) {
         if (!live[g]) live[g] = 1, work.push_back(g);
     };
@@ -28,7 +28,7 @@ static void ftlx_mark(const IR::Module& m, Vec<u8>& live, Vec<i32>& work) {
 
 
 // Fills in what is not a word with an address: the code and tables of other compilers' object files.
-static void ftlx_foreign_fixes(const LinkImage& img, const IR::Module& m, const FtlxImage& x, auto image_at) {
+static void foreign_fixes(const LinkImage& img, const IR::Module& m, const DynamicImage& x, auto image_at) {
     using Fix = Ftlx::ForeignFix;
     using Target = Ftlx::ForeignTarget;
     const u64 text = x.image_base + x.text_off, tcb = x.tls_start + x.tls_size;
@@ -47,7 +47,8 @@ static void ftlx_foreign_fixes(const LinkImage& img, const IR::Module& m, const 
     };
     for (const Fix& f : ext(m).foreign.fixes) {
         const u64 at = address(f.at), s = address(f.to) + u64(f.addend);
-        u8* to = f.at.kind == Target::Text ? img.code + ext(m).foreign.text + f.at.at : reinterpret_cast<u8*>(image_at(at));
+        u8* to =
+            f.at.kind == Target::Text ? img.code + ext(m).foreign.text + f.at.at : reinterpret_cast<u8*>(image_at(at));
         auto bad = [&](const char* why) { fatal("'%s': %s", f.from ? f.from->c_str() : "object files", why); };
         auto put32 = [&](u64 v, bool sign = true) {
             if (sign ? i64(v) != i32(v) : v != u32(v)) bad("an address too far away for the code");
@@ -73,9 +74,9 @@ static void ftlx_foreign_fixes(const LinkImage& img, const IR::Module& m, const 
     }
 }
 
-// What the unwinder looks functions up in (.eh_frame_hdr): for each table's entries where the function starts and where the entry is, sorted.
-// Returns its address, 0 if there is none.
-static u64 ftlx_frame_header(const IR::Module& m, const FtlxImage& x, auto image_at, Vec<u8>& seg, u64 addr) {
+// What the unwinder looks functions up in (.eh_frame_hdr): for each table's entries where the function starts and where
+// the entry is, sorted. Returns its address, 0 if there is none.
+static u64 frame_header(const IR::Module& m, const DynamicImage& x, auto image_at, Vec<u8>& seg, u64 addr) {
     struct Entry { u64 pc, at; };
     Vec<Entry> all;
     auto read = [&](u64 at, auto v) { return std::memcpy(&v, image_at(at), sizeof v), v; };
@@ -115,15 +116,19 @@ static u64 ftlx_frame_header(const IR::Module& m, const FtlxImage& x, auto image
     std::ranges::stable_sort(all, {}, &Entry::pc);
     while (seg.size() % 8) seg.push_back(0);
     const u64 here = addr + seg.size();
-    auto put = [&](auto v) { seg.insert(seg.end(), reinterpret_cast<const u8*>(&v), reinterpret_cast<const u8*>(&v) + sizeof v); };
-    put(u32{0x3b'03'1b'01});  // version 1; the table: a distance from itself; the number of entries; distances from here
+    auto put = [&](auto v) {
+        seg.insert(seg.end(), reinterpret_cast<const u8*>(&v), reinterpret_cast<const u8*>(&v) + sizeof v);
+    };
+    put(u32{
+        0x3b'03'1b'01});  // version 1; the table: a distance from itself; the number of entries; distances from here
     put(i32(x.at[ext(m).frames[0]] - here - 4)), put(u32(all.size()));
     for (const Entry& e : all) put(i32(e.pc - here)), put(i32(e.at - here));
     return here;
 }
 
-// What is written for the loader, in the order of write(): symbols, relocations, the libraries, the dynamic section, headers.
-template <class ImageAt> struct FtlxDynamicSegment {
+// What is written for the loader, in the order of write(): symbols, relocations, the libraries, the dynamic section,
+// headers.
+template <class ImageAt> struct DynamicSegment {
     using Slot = Ftlx::Slot;
     enum : u32 { RelNone, Rel64 = 1, RelCopy = 5, RelJump = 7, RelRelative = 8, RelDtpMod = 16, RelDtpOff = 17 };
     struct Sym {
@@ -146,10 +151,11 @@ template <class ImageAt> struct FtlxDynamicSegment {
 
     const LinkImage& img;
     const IR::Module& m;
-    const FtlxImage& x;
+    const DynamicImage& x;
     ImageAt image_at;
     // The system's loader relocates what it loads; ftlc's own programs do that themselves.
-    const bool loaded = Ftlx::dyn.shared || (Ftlx::dyn.system && img.pie), program = Ftlx::dyn.system && !Ftlx::dyn.shared;
+    const bool loaded = Ftlx::dyn.shared || (Ftlx::dyn.system && img.pie),
+               program = Ftlx::dyn.system && !Ftlx::dyn.shared;
     Vec<Sym> syms{{"", 0, 0, 0, 0}};
     Vec<Rela> relas;
     Vec<Vec<Need>> needs{Ftlx::dyn.libs.size()};  // of each library: versions of its symbols
@@ -161,7 +167,8 @@ template <class ImageAt> struct FtlxDynamicSegment {
     u64 off = 0, addr = 0;
     String strs = String(1, '\0');
     Vec<Pair<u64, u64>> dyn;  // the dynamic section: tag, value
-    u64 sym_addr = 0, hash_addr = 0, rela_addr = 0, init_addr = 0, frames_addr = 0, frames_end = 0, interp_addr = 0, str_addr = 0, dyn_addr = 0;
+    u64 sym_addr = 0, hash_addr = 0, rela_addr = 0, init_addr = 0, frames_addr = 0, frames_end = 0, interp_addr = 0,
+        str_addr = 0, dyn_addr = 0;
 
     static u8 global(u8 type) { return u8(1 << 4 | type); }
     static u32 hash_of(StringView name) {
@@ -224,13 +231,15 @@ template <class ImageAt> struct FtlxDynamicSegment {
             if (u64 a = func_addr(k)) syms.push_back({name, global(2), 1, a});
         for (const auto& [name, g] : ext(m).var_exports) {
             bool tls = m.globals[g].tls;
-            syms.push_back({name, global(tls ? 6 : 1), 2, tls ? x.at[g] - x.tls_start : x.at[g], 1, u64(m.globals[g].size)});
+            syms.push_back(
+                {name, global(tls ? 6 : 1), 2, tls ? x.at[g] - x.tls_start : x.at[g], 1, u64(m.globals[g].size)});
         }
         for (const auto& c : ext(m).foreign.copies) {
             relas.push_back({x.at[c.global], u64(syms.size()) << 32 | RelCopy, 0});
-            for (const String& name : c.names) syms.push_back({name, global(1), 2, x.at[c.global], version_of(name), u64(m.globals[c.global].size)});
+            for (const String& name : c.names)
+                syms.push_back({name, global(1), 2, x.at[c.global], version_of(name), u64(m.globals[c.global].size)});
         }
-        ftlx_foreign_fixes(img, m, x, image_at);
+        foreign_fixes(img, m, x, image_at);
     }
     void relocations() {
         for (const Slot& s : ext(m).slots)
@@ -241,7 +250,7 @@ template <class ImageAt> struct FtlxDynamicSegment {
                 const Global& g = m.globals[i];
                 if (g.zero || !x.live[i]) continue;
                 for (const Global::Reloc& r : g.relocs)
-                    if (!ftlx_from_outside(r))
+                    if (!from_outside(r))
                         places(i32(i), r.offset, [&](u64 at) {
                             u64 v;
                             std::memcpy(&v, image_at(at), 8);
@@ -254,7 +263,9 @@ template <class ImageAt> struct FtlxDynamicSegment {
                 switch (s.kind) {
                     case Slot::Address: relas.push_back({at, symbol(s.symbol, false) | Rel64, s.addend}); break;
                     case Slot::Jump: relas.push_back({at, symbol(s.symbol, false) | RelJump, 0}); break;
-                    case Slot::TlsModule: relas.push_back({at, (s.own >= 0 ? 0 : symbol(s.symbol, true)) | RelDtpMod, 0}); break;
+                    case Slot::TlsModule:
+                        relas.push_back({at, (s.own >= 0 ? 0 : symbol(s.symbol, true)) | RelDtpMod, 0});
+                        break;
                     case Slot::TlsOffset:
                         if (s.own < 0) relas.push_back({at, symbol(s.symbol, true) | RelDtpOff, 0});
                         else {
@@ -315,13 +326,14 @@ template <class ImageAt> struct FtlxDynamicSegment {
                 const u32 n = u32(needs[k].size());
                 put(u16{1}, u16(n), sonames[k], u32{16}, --left ? 16 + 16 * n : 0u);
                 for (u32 j = 0; j < n; ++j)
-                    put(hash_of(needs[k][j].version), u16{0}, needs[k][j].number, str(needs[k][j].version), j + 1 < n ? 16u : 0u);
+                    put(hash_of(needs[k][j].version), u16{0}, needs[k][j].number, str(needs[k][j].version),
+                        j + 1 < n ? 16u : 0u);
             }
         }
     }
     void dynamic_section() {
         if (Ftlx::dyn.shared && Ftlx::dyn.system) dyn.push_back({0x6ffffffb, 8});  // (never unloaded)
-        frames_addr = ftlx_frame_header(m, x, image_at, seg, addr), frames_end = addr + seg.size();
+        frames_addr = frame_header(m, x, image_at, seg, addr), frames_end = addr + seg.size();
         interp_addr = addr + seg.size();
         if (program) seg.insert(seg.end(), interp.begin(), interp.end()), seg.push_back(0);
         if (!Ftlx::dyn.soname.empty()) dyn.push_back({14, str(Ftlx::dyn.soname)});
@@ -383,18 +395,21 @@ template <class ImageAt> struct FtlxDynamicSegment {
         u64 old_off;
         u16 old_n, old_str;
         get(40, old_off), get(60, old_n), get(62, old_str);
-        auto section = [&](const char* name, u32 type, u64 flags, u64 a, u64 o, u64 size, u32 link, u32 info, u64 align, u64 entry) {
+        auto section = [&](const char* name, u32 type, u64 flags, u64 a, u64 o, u64 size, u32 link, u32 info, u64 align,
+                           u64 entry) {
             u32 at = u32(names.size());
             names += name, names += '\0';
             auto add = [&](auto... v) {
-                ((table.insert(table.end(), reinterpret_cast<const u8*>(&v), reinterpret_cast<const u8*>(&v) + sizeof v)), ...);
+                ((table.insert(
+                     table.end(), reinterpret_cast<const u8*>(&v), reinterpret_cast<const u8*>(&v) + sizeof v)),
+                    ...);
             };
             add(at, type, flags, a, o, size, link, info, align, entry);
         };
         if (old_n) {
             const u8* old = x.tail.data() + (old_off - x.tail_off);
             table.assign(old, old + usize{old_n} * 64);
-            // (upstream's own .dynamic and .dynstr of a -pie image: replaced by ours)
+            // (FTLC's own .dynamic and .dynstr of a -pie image: replaced by ours)
             for (u32 k = 0; k < old_n; ++k)
                 if (u8* s = &table[usize{k} * 64]; s[4] == 6) {
                     std::memset(&table[usize{s[40]} * 64 + 4], 0, 60);
@@ -430,12 +445,13 @@ template <class ImageAt> struct FtlxDynamicSegment {
         patch(60, u16(table.size() / 64)), patch(62, u16(table.size() / 64 - 1));
     }
     void write() {
-        definitions(), relocations(), tables(), libraries(), dynamic_section(), own_place(), program_headers(), section_headers();
+        definitions(), relocations(), tables(), libraries(), dynamic_section(), own_place(), program_headers(),
+            section_headers();
     }
 };
 
-static void ftlx_dynamic_segment(const LinkImage& img, const IR::Module& m, const FtlxImage& x, const std::function<u8*(u64)>& image_at) {
-    FtlxDynamicSegment<const std::function<u8*(u64)>&>{img, m, x, image_at}.write();
+static void dynamic_segment(
+    const LinkImage& img, const IR::Module& m, const DynamicImage& x, const std::function<u8*(u64)>& image_at) {
+    DynamicSegment<const std::function<u8*(u64)>&>{img, m, x, image_at}.write();
 }
-
 }

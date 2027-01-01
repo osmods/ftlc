@@ -1,4 +1,4 @@
-// the functions and variables of the C runtime (src/rt, ext/rt) that a program can offer to its libraries.
+// The functions and variables of the C runtime (src/rt and plugins/interop/rt) that a program can offer to its libraries.
 "_Exit",
 "__chk_fail",
 "__fpending",

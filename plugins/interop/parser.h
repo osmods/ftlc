@@ -1,5 +1,5 @@
-// The parser as the plugin sees it: FTLC's own, with functions of the plugin's. It has no data of its own (a Parser is never made as one);
-// what it keeps is in State, on the Program.
+// The parser as the plugin sees it: FTLC's own, with functions of the plugin's. It has no data of its own (a Parser is
+// never made as one); what it keeps is in State, on the Program.
 #pragma once
 #include "interop/interop.h"
 
@@ -8,9 +8,9 @@ namespace {
 
 struct PluginParser : Parser {
     static PluginParser& of(Parser& p) { return static_cast<PluginParser&>(p); }
-    enum class FtlxKind : u8 { None, Int, Float, Regs, Memory };
-    struct FtlxPlace {
-        FtlxKind kind = FtlxKind::None;
+    enum class PassKind : u8 { None, Int, Float, Regs, Memory };
+    struct ArgPlace {
+        PassKind kind = PassKind::None;
         bool on_stack = false;
         u8 x87 = 0;  // how many values
         u8 cls[2] = {0, 0};
@@ -18,103 +18,105 @@ struct PluginParser : Parser {
         u32 at = 0;
         Type* t = nullptr;
     };
-    struct FtlxLayout {
-        Vec<FtlxPlace> args;
-        FtlxPlace ret;
+    struct CallLayout {
+        Vec<ArgPlace> args;
+        ArgPlace ret;
         usize stack_words = 0;
         usize sse_used = 0, gp_used = 0;
     };
-    struct FtlxVariadic {
+    struct VariadicCall {
         Func* fn;
         Type* sig;
     };
-    bool ftlx_plain_copy(Type* t);
-    bool ftlx_by_value(const Type* p);
-    bool ftlx_marshalled(const Type* fty, usize from);
-    FtlxPlace ftlx_classify(Type* t);
-    FtlxLayout ftlx_layout(const Vec<Type*>& args, Type* ret);
-    usize ftlx_assemble(StringView text);
-    Func* ftlx_naked(StringView name, Type* ret, ListRef<Type*> ps, StringView text, bool nothrow = false);
-    Func* ftlx_icall();
-    Func* ftlx_entry_common();
-    Func* ftlx_jump(const String& shape);
-    Expr* ftlx_word(Var* a, usize k, Type* t);
-    Expr* ftlx_copy(Expr* to, Expr* from, Type* t);
-    void ftlx_marshal_call(Func* d, Type* fty, usize first, usize end, Expr* target = nullptr);
-    void ftlx_direct_call(Func* d, Type* fty, usize first, usize end, Expr* target = nullptr);
-    Func* ftlx_entry(Func* f);
-    Expr* ftlx_call_variadic(Expr* fp, Type* fty, Vec<Expr*>& args, SrcLoc loc);
-    bool ftlx_prepare();
-    Vec<Func*> ftlx_likely(Type* fty, const String& key);
-    bool ftlx_dispatch(Func* d, Type* fty, const String& key, bool open, const UnorderedMap<Func*, Vec<Type*>>& via_base);
-    void ftlx_dispatcher(Func* d, Type* fty, const UnorderedMap<Func*, Vec<Type*>>& via_base, const Vec<Func*>& likely);
-    Expr* ftlx_va_next(Expr* ap, Type* t, i64 step, SrcLoc loc);
-    bool ftlx_formats();
-    Func* ftlx_rt(StringView name);
-    usize ftlx_id(Func* f);
-    Type* ftlx_id_type(Func* f);
-    Expr* ftlx_fn_word(Func* f);
-    void ftlx_note_global(Var* g);
-    void ftlx_note_extern(Var* g, u32 ns);
-    Func* ftlx_runtime(StringView name);
-    Var* ftlx_fn_var(i64 id);
-    void ftlx_put_fn(Var* g, u32 off, i64 id);
-    bool ftlx_c_named(const Func* f) const;
-    bool ftlx_own_version(const Func* f) const;
-    void ftlx_unit_name(const String& name, bool weak, bool hidden);
-    void ftlx_import(Func* f, String symbol);
-    void ftlx_import_address(Func* f, String symbol);
-    bool ftlx_import_runtime();
-    void ftlx_dynamic_start();
-    bool ftlx_statics();
-    bool ftlx_dynamic();
-    UnorderedSet<const Func*> ftlx_stateful(UnorderedSet<const Func*>* direct = nullptr) const;
-    Expr* ftlx_call_outside(Func* f, Vec<Expr*>& args, SrcLoc loc);
-    bool ftlx_outside(const Func* f);
-    Type* ftlx_outside_type(Func* f);
-    bool ftlx_offers(StringView n);
-    static bool ftlx_not_c_library(StringView n);
-    bool ftlx_replace_runtime();
-    static void ftlx_visibility(const LexResult& lx, usize from);
-    static bool ftlx_replaced(StringView n);
+    bool plain_copy(Type* t);
+    bool passed_by_value(const Type* p);
+    bool needs_marshalling(const Type* fty, usize from);
+    ArgPlace classify_arg(Type* t);
+    CallLayout call_layout(const Vec<Type*>& args, Type* ret);
+    usize assemble_text(StringView text);
+    Func* naked(StringView name, Type* ret, ListRef<Type*> ps, StringView text, bool nothrow = false);
+    Func* indirect_call();
+    Func* entry_common();
+    Func* jump_to_address(const String& shape);
+    Expr* word_of(Var* a, usize k, Type* t);
+    Expr* copy_value(Expr* to, Expr* from, Type* t);
+    void marshal_call(Func* d, Type* fty, usize first, usize end, Expr* target = nullptr);
+    void direct_call(Func* d, Type* fty, usize first, usize end, Expr* target = nullptr);
+    Func* entry_stub(Func* f);
+    Expr* call_variadic_address(Expr* fp, Type* fty, Vec<Expr*>& args, SrcLoc loc);
+    bool prepare_module();
+    Vec<Func*> likely_targets(Type* fty, const String& key);
+    bool fill_dispatcher(
+        Func* d, Type* fty, const String& key, bool open, const UnorderedMap<Func*, Vec<Type*>>& via_base);
+    void write_dispatcher(
+        Func* d, Type* fty, const UnorderedMap<Func*, Vec<Type*>>& via_base, const Vec<Func*>& likely);
+    Expr* va_next(Expr* ap, Type* t, i64 step, SrcLoc loc);
+    bool formats();
+    Func* rt_func(StringView name);
+    usize fn_id(Func* f);
+    Type* id_type(Func* f);
+    Expr* fn_word(Func* f);
+    void note_global(Var* g);
+    void note_extern(Var* g, u32 ns);
+    Func* find_runtime(StringView name);
+    Var* fn_var(i64 id);
+    void put_fn(Var* g, u32 off, i64 id);
+    bool c_named(const Func* f) const;
+    bool own_version(const Func* f) const;
+    void unit_name(const String& name, bool weak, bool hidden);
+    void import_function(Func* f, String symbol);
+    void import_address(Func* f, String symbol);
+    bool import_runtime();
+    void dynamic_start();
+    bool order_statics();
+    bool dynamic();
+    UnorderedSet<const Func*> stateful_functions(UnorderedSet<const Func*>* direct = nullptr) const;
+    Expr* call_outside(Func* f, Vec<Expr*>& args, SrcLoc loc);
+    bool defined_outside(const Func* f);
+    Type* outside_type(Func* f);
+    bool offers(StringView n);
+    static bool not_c_library(StringView n);
+    bool replace_runtime();
+    static void visibility(const LexResult& lx, usize from);
+    static bool is_replaced(StringView n);
     // What the parts above do: here as if there were none of it.
-    static String ftlx_cxx_name(const Func*) { return {}; }
-    static bool ftlx_everywhere(const Func*) { return false; }
-    static bool ftlx_for_others(const Func*) { return false; }
-    static bool ftlx_cxx_variables() { return false; }
-    static void ftlx_touch_import(const String&) {}
-    static void ftlx_touch_export(const String&) {}
-    static Func* ftlx_std_init() { return nullptr; }
-    static bool ftlx_may_raise(const Func*) { return true; }
-    static String ftlx_gnu_twin(const Func*) { return {}; }
-    static void ftlx_other_form(const Func*) {}
-    static bool ftlx_split(const Func*) { return false; }
-    static Func* ftlx_gnu_part(Func* f) { return f; }
-    static void ftlx_gnu_import_split(const Func*) {}
-    static bool ftlx_gnu_classes() { return false; }
-    static bool ftlx_gnu_member_slot(i64, i64&) { return false; }
-    static bool ftlx_leaves(const Func*) { return false; }
-    static bool ftlx_gnu_frame_table() { return false; }
-    static Func* ftlx_gnu_entry(Func* f, usize) { return f; }
-    static Func* ftlx_gnu_entry_common() { return nullptr; }
-    static bool ftlx_assigned() { return false; }
-    static bool ftlx_system_variadic(const Func*) { return false; }
-    static void ftlx_find_assigned() {}
-    static void ftlx_own_check() {}
-    static void ftlx_own_memory() {}
-    static void ftlx_main_tls() {}
-    static bool ftlx_thread_exit() { return false; }
-    static bool ftlx_no_main() { return false; }
-    static bool ftlx_no_libc() { return false; }
-    static bool ftlx_system_entry() { return false; }
-    static bool ftlx_system() { return false; }
+    static String cxx_name(const Func*) { return {}; }
+    static bool everywhere(const Func*) { return false; }
+    static bool for_others(const Func*) { return false; }
+    static bool cxx_variables() { return false; }
+    static void touch_import(const String&) {}
+    static void touch_export(const String&) {}
+    static Func* init_std() { return nullptr; }
+    static bool can_raise(const Func*) { return true; }
+    static String gnu_twin(const Func*) { return {}; }
+    static void other_form(const Func*) {}
+    static bool is_split(const Func*) { return false; }
+    static Func* gnu_part(Func* f) { return f; }
+    static void gnu_import_split(const Func*) {}
+    static bool gnu_classes() { return false; }
+    static bool gnu_member_slot(i64, i64&) { return false; }
+    static bool lets_exceptions_out(const Func*) { return false; }
+    static bool gnu_frame_table() { return false; }
+    static Func* gnu_entry(Func* f, usize) { return f; }
+    static Func* gnu_entry_common() { return nullptr; }
+    static bool prepare_assigned() { return false; }
+    static bool system_variadic(const Func*) { return false; }
+    static void find_assigned() {}
+    static void own_check() {}
+    static void use_own_memory() {}
+    static void main_tls() {}
+    static bool thread_exit() { return false; }
+    static bool no_main() { return false; }
+    static bool no_libc() { return false; }
+    static bool system_entry() { return false; }
+    static bool use_system() { return false; }
     struct State : Ftlx::ProgramExt {
         UnorderedMap<const StructDef*, signed char> plain_copies_;
         UnorderedMap<Func*, Func*> rests_;
         UnorderedMap<String, Func*> fns_;
         Vec<Type*> types_;
         Vec<Func*> naked_;  // (those that may throw if the program has exceptions)
-        Vec<FtlxVariadic> variadics_;
+        Vec<VariadicCall> variadics_;
         usize variadics_built_ = 0;
         bool cursors_ = false, quiet_ = false;  // quiet_: calls that are being made don't throw
         Vec<Var*> fn_vars_;
@@ -126,7 +128,8 @@ struct PluginParser : Parser {
         bool dynamic_started_ = false;
         UnorderedSet<const void*> exported_;
         UnorderedSet<String> wanted_, offered_;
-        UnorderedMap<const Func*, Pair<usize, usize>> built_;  // of a dispatcher: how many functions and base classes it was made for, + 1
+        UnorderedMap<const Func*, Pair<usize, usize>>
+            built_;  // of a dispatcher: how many functions and base classes it was made for, + 1
     };
     State& ext() const { return prog_.plugin.as<State>(); }
 };
