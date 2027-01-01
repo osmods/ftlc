@@ -4,26 +4,6 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace Scanner {
-void Scanner::check_regular_expression_flag_availability(RegularExpressionFlags flag, int pos, int size) {
-    if (auto [available_from, ok] = reg_exp_flag_to_first_available_language_version.find(flag);
-        ok && language_version() < available_from) {
-        error_at(Diagnostics::This_regular_expression_flag_is_only_available_when_targeting_0_or_later, pos, size,
-                 Args(Strings::to_lower(Core::script_target_string(available_from))));
-    }
-}
-
-int compare_decimal_strings(Str a, Str b) {
-    a = Strings::trim_left(a, "0");
-    b = Strings::trim_left(b, "0");
-    if (a == "") a = "0";
-    if (b == "") b = "0";
-    if (len(a) != len(b)) {
-        if (len(a) < len(b)) return -1;
-        return 1;
-    }
-    return Strings::compare(a, b);
-}
-
 struct RegExpParser {
     Scanner* scanner{};
     int end{};
@@ -48,9 +28,7 @@ struct RegExpParser {
 
     rune char_at(int pos) { return scanner->char_at(pos - this->pos()); }
 
-    void error(Diagnostics::Message* msg, int pos, int length, Slice<Any> args) {
-        scanner->error_at(msg, pos, length, args);
-    }
+    void error(Message* msg, int pos, int length, Slice<Any> args) { scanner->error_at(msg, pos, length, args); }
 
     Str text() { return scanner->text; }
 
@@ -77,16 +55,14 @@ struct RegExpParser {
             auto start = pos();
             auto ch = char_();
             switch (ch) {
-                case '^':
-                case '$':
+                case '^': case '$':
                     inc_pos(1);
                     is_previous_term_quantifiable = false;
                     break;
                 case '\\':
                     inc_pos(1);
                     switch (char_()) {
-                        case 'b':
-                        case 'B':
+                        case 'b': case 'B':
                             inc_pos(1);
                             is_previous_term_quantifiable = false;
                             break;
@@ -101,8 +77,7 @@ struct RegExpParser {
                     if (char_() == '?') {
                         inc_pos(1);
                         switch (char_()) {
-                            case '=':
-                            case '!':
+                            case '=': case '!':
                                 inc_pos(1);
                                 is_previous_term_quantifiable = !any_unicode_mode_or_non_annex_b;
                                 break;
@@ -110,18 +85,16 @@ struct RegExpParser {
                                 auto group_name_start = pos();
                                 inc_pos(1);
                                 switch (char_()) {
-                                    case '=':
-                                    case '!':
+                                    case '=': case '!':
                                         inc_pos(1);
                                         is_previous_term_quantifiable = false;
                                         break;
                                     default:
                                         scan_group_name(false);
                                         scan_expected_char('>');
-                                        if (scanner->language_version() < Core::ScriptTargetES2018) {
+                                        if (scanner->language_version() < ScriptTargetES2018) {
                                             error(
-                                                Diagnostics::
-                                                    Named_capturing_groups_are_only_available_when_targeting_ES2018_or_later,
+                                                Named_capturing_groups_are_only_available_when_targeting_ES2018_or_later,
                                                 group_name_start, pos() - group_name_start, nullptr);
                                         }
                                         ++number_of_capturing_groups;
@@ -137,15 +110,14 @@ struct RegExpParser {
                                     inc_pos(1);
                                     scan_pattern_modifiers(set_flags);
                                     if (pos() == flags_start + 1)
-                                        error(Diagnostics::Subpattern_flags_must_be_present_when_there_is_a_minus_sign,
-                                              flags_start, pos() - flags_start, nullptr);
+                                        error(Subpattern_flags_must_be_present_when_there_is_a_minus_sign, flags_start,
+                                              pos() - flags_start, nullptr);
                                 }
-                                if (pos() != flags_start && scanner->language_version() < Core::ScriptTargetES2025) {
+                                if (pos() != flags_start && scanner->language_version() < ScriptTargetES2025) {
                                     error(
-                                        Diagnostics::
-                                            Regular_expression_pattern_modifiers_are_only_available_when_targeting_0_or_later,
+                                        Regular_expression_pattern_modifiers_are_only_available_when_targeting_0_or_later,
                                         flags_start, pos() - flags_start,
-                                        Args(Strings::to_lower(Core::script_target_string(Core::ScriptTargetES2025))));
+                                        Args(Strings::to_lower(script_target_string(ScriptTargetES2025))));
                                 }
                                 scan_expected_char(':');
                                 is_previous_term_quantifiable = true;
@@ -175,9 +147,9 @@ struct RegExpParser {
                         auto max_str = scanner->token_value_;
                         if (min_str == "") {
                             if (max_str != "" || char_() == '}') {
-                                error(Diagnostics::Incomplete_quantifier_Digit_expected, digits_start, 0, nullptr);
+                                error(Incomplete_quantifier_Digit_expected, digits_start, 0, nullptr);
                             } else {
-                                error(Diagnostics::Unexpected_0_Did_you_mean_to_escape_it_with_backslash, start, 1,
+                                error(Unexpected_0_Did_you_mean_to_escape_it_with_backslash, start, 1,
                                       Args(Str(rune_to_str(ch))));
                                 is_previous_term_quantifiable = true;
                                 continue;
@@ -185,19 +157,18 @@ struct RegExpParser {
                         } else if (max_str != "") {
                             if (compare_decimal_strings(min_str, max_str) > 0
                                 && (any_unicode_mode_or_non_annex_b || char_() == '}'))
-                                error(Diagnostics::Numbers_out_of_order_in_quantifier, digits_start,
-                                      pos() - digits_start, nullptr);
+                                error(Numbers_out_of_order_in_quantifier, digits_start, pos() - digits_start, nullptr);
                         }
                     } else if (min_str == "") {
                         if (any_unicode_mode_or_non_annex_b)
-                            error(Diagnostics::Unexpected_0_Did_you_mean_to_escape_it_with_backslash, start, 1,
+                            error(Unexpected_0_Did_you_mean_to_escape_it_with_backslash, start, 1,
                                   Args(Str(rune_to_str(ch))));
                         is_previous_term_quantifiable = true;
                         continue;
                     }
                     if (char_() != '}') {
                         if (any_unicode_mode_or_non_annex_b) {
-                            error(Diagnostics::X_0_expected, pos(), 0, Args(Str("}")));
+                            error(X_0_expected, pos(), 0, Args(Str("}")));
                             inc_pos(-1);
                         } else {
                             is_previous_term_quantifiable = true;
@@ -206,13 +177,11 @@ struct RegExpParser {
                     }
                     [[fallthrough]];
                 }
-                case '*':
-                case '+':
-                case '?':
+                case '*': case '+': case '?':
                     inc_pos(1);
                     if (char_() == '?') inc_pos(1);
                     if (!is_previous_term_quantifiable)
-                        error(Diagnostics::There_is_nothing_available_for_repetition, start, pos() - start, nullptr);
+                        error(There_is_nothing_available_for_repetition, start, pos() - start, nullptr);
                     is_previous_term_quantifiable = false;
                     break;
                 case '.':
@@ -233,16 +202,14 @@ struct RegExpParser {
                 case ')':
                     if (is_in_group) return;
                     [[fallthrough]];
-                case ']':
-                case '}':
+                case ']': case '}':
                     if (any_unicode_mode_or_non_annex_b || ch == ')')
-                        error(Diagnostics::Unexpected_0_Did_you_mean_to_escape_it_with_backslash, pos(), 1,
+                        error(Unexpected_0_Did_you_mean_to_escape_it_with_backslash, pos(), 1,
                               Args(Str(rune_to_str(ch))));
                     inc_pos(1);
                     is_previous_term_quantifiable = true;
                     break;
-                case '/':
-                case '|': return;
+                case '/': case '|': return;
                 default:
                     scan_source_character();
                     is_previous_term_quantifiable = true;
@@ -256,11 +223,10 @@ struct RegExpParser {
             auto [ch, size] = Utf8::decode_rune_in_string(text().from(pos()));
             if (ch == Utf8::rune_error || !is_identifier_part(ch)) break;
             auto [flag, ok] = char_code_to_reg_exp_flag.find(ch);
-            if (!ok) error(Diagnostics::Unknown_regular_expression_flag, pos(), size, nullptr);
-            else if (curr_flags & flag) error(Diagnostics::Duplicate_regular_expression_flag, pos(), size, nullptr);
+            if (!ok) error(Unknown_regular_expression_flag, pos(), size, nullptr);
+            else if (curr_flags & flag) error(Duplicate_regular_expression_flag, pos(), size, nullptr);
             else if (!(flag & RegularExpressionFlagsModifiers))
-                error(Diagnostics::This_regular_expression_flag_cannot_be_toggled_within_a_subpattern, pos(), size,
-                      nullptr);
+                error(This_regular_expression_flag_cannot_be_toggled_within_a_subpattern, pos(), size, nullptr);
             else curr_flags |= flag;
             inc_pos(size);
         }
@@ -277,14 +243,14 @@ struct RegExpParser {
                     scan_group_name(true);
                     scan_expected_char('>');
                 } else if (any_unicode_mode_or_non_annex_b || named_capture_groups) {
-                    error(Diagnostics::X_k_must_be_followed_by_a_capturing_group_name_enclosed_in_angle_brackets,
-                          pos() - 2, 2, nullptr);
+                    error(X_k_must_be_followed_by_a_capturing_group_name_enclosed_in_angle_brackets, pos() - 2, 2,
+                          nullptr);
                 }
                 break;
             case 'q':
                 if (unicode_sets_mode) {
                     inc_pos(1);
-                    error(Diagnostics::X_q_is_only_available_inside_character_class, pos() - 2, 2, nullptr);
+                    error(X_q_is_only_available_inside_character_class, pos() - 2, 2, nullptr);
                     return;
                 }
                 [[fallthrough]];
@@ -312,7 +278,7 @@ struct RegExpParser {
         Debug::assert(pos() > 0 && text()[pos() - 1] == '\\');
         auto ch = char_();
         switch (ch) {
-            case -1: error(Diagnostics::Undetermined_character_escape, pos() - 1, 1, nullptr); return "\\";
+            case -1: error(Undetermined_character_escape, pos() - 1, 1, nullptr); return "\\";
             case 'c':
                 inc_pos(1);
                 ch = char_();
@@ -321,27 +287,14 @@ struct RegExpParser {
                     return Str(rune_to_str(ch & 0x1f));
                 }
                 if (any_unicode_mode_or_non_annex_b) {
-                    error(Diagnostics::X_c_must_be_followed_by_an_ASCII_letter, pos() - 2, 2, nullptr);
+                    error(X_c_must_be_followed_by_an_ASCII_letter, pos() - 2, 2, nullptr);
                 } else if (atom_escape) {
                     inc_pos(-1);
                     return "\\";
                 }
                 return Str(rune_to_str(ch));
-            case '^':
-            case '$':
-            case '/':
-            case '\\':
-            case '.':
-            case '*':
-            case '+':
-            case '?':
-            case '(':
-            case ')':
-            case '[':
-            case ']':
-            case '{':
-            case '}':
-            case '|': inc_pos(1); return Str(rune_to_str(ch));
+            case '^': case '$': case '/': case '\\': case '.': case '*': case '+': case '?': case '(': case ')':
+            case '[': case ']': case '{': case '}': case '|': inc_pos(1); return Str(rune_to_str(ch));
             default: {
                 inc_pos(-1);
                 EscapeSequenceScanningFlags flags = EscapeSequenceScanningFlagsRegularExpression;
@@ -357,19 +310,19 @@ struct RegExpParser {
         Debug::assert(pos() > 0 && text()[pos() - 1] == '<');
         scanner->token_start_ = pos();
         if (!scanner->scan_identifier(0, IdentifierVariantRegExpGroupName)) {
-            error(Diagnostics::Expected_a_capturing_group_name, pos(), 0, nullptr);
+            error(Expected_a_capturing_group_name, pos(), 0, nullptr);
         } else if (is_reference) {
             group_name_references.push(
                 GroupNameReference{.pos = scanner->token_start_, .end = pos(), .name = scanner->token_value_});
         } else if (named_capturing_groups_contains(scanner->token_value_)) {
-            error(Diagnostics::Named_capturing_groups_with_the_same_name_must_be_mutually_exclusive_to_each_other,
+            error(Named_capturing_groups_with_the_same_name_must_be_mutually_exclusive_to_each_other,
                   scanner->token_start_, pos() - scanner->token_start_, nullptr);
         } else {
-            if (group_specifiers[scanner->token_value_] && scanner->language_version() >= Core::ScriptTargetES2018
-                && scanner->language_version() < Core::ScriptTargetES2025) {
-                error(Diagnostics::Duplicate_named_capturing_groups_are_only_available_when_targeting_0_or_later,
+            if (group_specifiers[scanner->token_value_] && scanner->language_version() >= ScriptTargetES2018
+                && scanner->language_version() < ScriptTargetES2025) {
+                error(Duplicate_named_capturing_groups_are_only_available_when_targeting_0_or_later,
                       scanner->token_start_, pos() - scanner->token_start_,
-                      Args(Strings::to_lower(Core::script_target_string(Core::ScriptTargetES2025))));
+                      Args(Strings::to_lower(script_target_string(ScriptTargetES2025))));
             }
             if (len(named_capturing_groups) > 0)
                 named_capturing_groups[len(named_capturing_groups) - 1].set(scanner->token_value_, true);
@@ -399,13 +352,13 @@ struct RegExpParser {
                 ch = char_();
                 if (is_class_content_exit(ch)) return;
                 if (min_character == "" && any_unicode_mode_or_non_annex_b)
-                    error(Diagnostics::A_character_class_range_must_not_be_bounded_by_another_character_class,
-                          min_start, pos() - 1 - min_start, nullptr);
+                    error(A_character_class_range_must_not_be_bounded_by_another_character_class, min_start,
+                          pos() - 1 - min_start, nullptr);
                 auto max_start = pos();
                 auto max_character = scan_class_atom();
                 if (max_character == "" && any_unicode_mode_or_non_annex_b) {
-                    error(Diagnostics::A_character_class_range_must_not_be_bounded_by_another_character_class,
-                          max_start, pos() - max_start, nullptr);
+                    error(A_character_class_range_must_not_be_bounded_by_another_character_class, max_start,
+                          pos() - max_start, nullptr);
                     continue;
                 }
                 if (min_character == "") continue;
@@ -413,7 +366,7 @@ struct RegExpParser {
                 auto [max_character_value, max_size] = StringUtil::decode_js_string_rune(max_character);
                 if (len(min_character) == min_size && len(max_character) == max_size
                     && min_character_value > max_character_value)
-                    error(Diagnostics::Range_out_of_order_in_character_class, min_start, pos() - min_start, nullptr);
+                    error(Range_out_of_order_in_character_class, min_start, pos() - min_start, nullptr);
             }
         }
     }
@@ -428,8 +381,7 @@ struct RegExpParser {
         auto check_complement = [&](int start) {
             if (is_character_complement && may_contain_strings)
                 error(
-                    Diagnostics::
-                        Anything_that_would_possibly_match_more_than_a_single_character_is_invalid_inside_a_negated_character_class,
+                    Anything_that_would_possibly_match_more_than_a_single_character_is_invalid_inside_a_negated_character_class,
                     start, pos() - start, nullptr);
         };
         bool expression_may_contain_strings = false;
@@ -440,7 +392,7 @@ struct RegExpParser {
         Str two_chars = "";
         if (pos() + 1 < end) two_chars = text().sub(pos(), pos() + 2);
         if (two_chars == "--" || two_chars == "&&") {
-            error(Diagnostics::Expected_a_class_set_operand, pos(), 0, nullptr);
+            error(Expected_a_class_set_operand, pos(), 0, nullptr);
             may_contain_strings = false;
         } else {
             operand = scan_class_set_operand();
@@ -481,30 +433,28 @@ struct RegExpParser {
                     }
                     if (ch == '-') {
                         inc_pos(1);
-                        error(
-                            Diagnostics::
-                                Operators_must_not_be_mixed_within_a_character_class_Wrap_it_in_a_nested_class_instead,
-                            pos() - 2, 2, nullptr);
+                        error(Operators_must_not_be_mixed_within_a_character_class_Wrap_it_in_a_nested_class_instead,
+                              pos() - 2, 2, nullptr);
                         start = pos() - 2;
                         operand = text().sub(start, pos());
                         continue;
                     }
                     if (operand == "")
-                        error(Diagnostics::A_character_class_range_must_not_be_bounded_by_another_character_class,
-                              start, pos() - 1 - start, nullptr);
+                        error(A_character_class_range_must_not_be_bounded_by_another_character_class, start,
+                              pos() - 1 - start, nullptr);
                     auto second_start = pos();
                     auto second_operand = scan_class_set_operand();
                     check_complement(second_start);
                     expression_may_contain_strings = expression_may_contain_strings || may_contain_strings;
                     if (second_operand == "") {
-                        error(Diagnostics::A_character_class_range_must_not_be_bounded_by_another_character_class,
-                              second_start, pos() - second_start, nullptr);
+                        error(A_character_class_range_must_not_be_bounded_by_another_character_class, second_start,
+                              pos() - second_start, nullptr);
                     } else if (operand != "") {
                         auto [min_character_value, min_size] = StringUtil::decode_js_string_rune(operand);
                         auto [max_character_value, max_size] = StringUtil::decode_js_string_rune(second_operand);
                         if (len(operand) == min_size && len(second_operand) == max_size
                             && min_character_value > max_character_value)
-                            error(Diagnostics::Range_out_of_order_in_character_class, start, pos() - start, nullptr);
+                            error(Range_out_of_order_in_character_class, start, pos() - start, nullptr);
                     }
                     break;
                 }
@@ -512,12 +462,10 @@ struct RegExpParser {
                     if (pos() + 1 < end && char_at(pos() + 1) == '&') {
                         start = pos();
                         inc_pos(2);
-                        error(
-                            Diagnostics::
-                                Operators_must_not_be_mixed_within_a_character_class_Wrap_it_in_a_nested_class_instead,
-                            pos() - 2, 2, nullptr);
+                        error(Operators_must_not_be_mixed_within_a_character_class_Wrap_it_in_a_nested_class_instead,
+                              pos() - 2, 2, nullptr);
                         if (char_() == '&') {
-                            error(Diagnostics::Unexpected_0_Did_you_mean_to_escape_it_with_backslash, pos(), 1,
+                            error(Unexpected_0_Did_you_mean_to_escape_it_with_backslash, pos(), 1,
                                   Args(Str(rune_to_str(ch))));
                             inc_pos(1);
                         }
@@ -531,9 +479,8 @@ struct RegExpParser {
             two_chars = "";
             if (pos() + 1 < end) two_chars = text().sub(pos(), pos() + 2);
             if (two_chars == "--" || two_chars == "&&") {
-                error(
-                    Diagnostics::Operators_must_not_be_mixed_within_a_character_class_Wrap_it_in_a_nested_class_instead,
-                    pos(), 2, nullptr);
+                error(Operators_must_not_be_mixed_within_a_character_class_Wrap_it_in_a_nested_class_instead, pos(), 2,
+                      nullptr);
                 inc_pos(2);
                 operand = text().sub(start, pos());
             } else {
@@ -557,14 +504,11 @@ struct RegExpParser {
                         inc_pos(1);
                         if (expression_type != ClassSetExpressionTypeClassSubtraction)
                             error(
-                                Diagnostics::
-                                    Operators_must_not_be_mixed_within_a_character_class_Wrap_it_in_a_nested_class_instead,
+                                Operators_must_not_be_mixed_within_a_character_class_Wrap_it_in_a_nested_class_instead,
                                 pos() - 2, 2, nullptr);
                     } else {
-                        error(
-                            Diagnostics::
-                                Operators_must_not_be_mixed_within_a_character_class_Wrap_it_in_a_nested_class_instead,
-                            pos() - 1, 1, nullptr);
+                        error(Operators_must_not_be_mixed_within_a_character_class_Wrap_it_in_a_nested_class_instead,
+                              pos() - 1, 1, nullptr);
                     }
                     break;
                 case '&':
@@ -573,33 +517,32 @@ struct RegExpParser {
                         inc_pos(1);
                         if (expression_type != ClassSetExpressionTypeClassIntersection)
                             error(
-                                Diagnostics::
-                                    Operators_must_not_be_mixed_within_a_character_class_Wrap_it_in_a_nested_class_instead,
+                                Operators_must_not_be_mixed_within_a_character_class_Wrap_it_in_a_nested_class_instead,
                                 pos() - 2, 2, nullptr);
                         if (char_() == '&') {
-                            error(Diagnostics::Unexpected_0_Did_you_mean_to_escape_it_with_backslash, pos(), 1,
+                            error(Unexpected_0_Did_you_mean_to_escape_it_with_backslash, pos(), 1,
                                   Args(Str(rune_to_str(ch))));
                             inc_pos(1);
                         }
                     } else {
-                        error(Diagnostics::Unexpected_0_Did_you_mean_to_escape_it_with_backslash, pos() - 1, 1,
+                        error(Unexpected_0_Did_you_mean_to_escape_it_with_backslash, pos() - 1, 1,
                               Args(Str(rune_to_str(ch))));
                     }
                     break;
                 default:
                     switch (expression_type) {
                         case ClassSetExpressionTypeClassSubtraction:
-                            error(Diagnostics::X_0_expected, pos(), 0, Args(Str("--")));
+                            error(X_0_expected, pos(), 0, Args(Str("--")));
                             break;
                         case ClassSetExpressionTypeClassIntersection:
-                            error(Diagnostics::X_0_expected, pos(), 0, Args(Str("&&")));
+                            error(X_0_expected, pos(), 0, Args(Str("&&")));
                             break;
                     }
                     break;
             }
             ch = char_();
             if (is_class_content_exit(ch)) {
-                error(Diagnostics::Expected_a_class_set_operand, pos(), 0, nullptr);
+                error(Expected_a_class_set_operand, pos(), 0, nullptr);
                 break;
             }
             scan_class_set_operand();
@@ -629,8 +572,7 @@ struct RegExpParser {
                         scan_expected_char('}');
                         return "";
                     }
-                    error(Diagnostics::X_q_must_be_followed_by_string_alternatives_enclosed_in_braces, pos() - 2, 2,
-                          nullptr);
+                    error(X_q_must_be_followed_by_string_alternatives_enclosed_in_braces, pos() - 2, 2, nullptr);
                     return "q";
                 }
                 inc_pos(-1);
@@ -668,61 +610,24 @@ struct RegExpParser {
             auto inner_ch = char_();
             switch (inner_ch) {
                 case 'b': inc_pos(1); return "\010";
-                case '&':
-                case '-':
-                case '!':
-                case '#':
-                case '%':
-                case ',':
-                case ':':
-                case ';':
-                case '<':
-                case '=':
-                case '>':
-                case '@':
-                case '`':
-                case '~': inc_pos(1); return Str(rune_to_str(inner_ch));
+                case '&': case '-': case '!': case '#': case '%': case ',': case ':': case ';': case '<': case '=':
+                case '>': case '@': case '`': case '~': inc_pos(1); return Str(rune_to_str(inner_ch));
                 default: return scan_character_escape(false);
             }
         } else if (pos() + 1 < end && ch == char_at(pos() + 1)) {
             switch (ch) {
-                case '&':
-                case '!':
-                case '#':
-                case '%':
-                case '*':
-                case '+':
-                case ',':
-                case '.':
-                case ':':
-                case ';':
-                case '<':
-                case '=':
-                case '>':
-                case '?':
-                case '@':
-                case '`':
-                case '~':
+                case '&': case '!': case '#': case '%': case '*': case '+': case ',': case '.': case ':': case ';':
+                case '<': case '=': case '>': case '?': case '@': case '`': case '~':
                     error(
-                        Diagnostics::
-                            A_character_class_must_not_contain_a_reserved_double_punctuator_Did_you_mean_to_escape_it_with_backslash,
+                        A_character_class_must_not_contain_a_reserved_double_punctuator_Did_you_mean_to_escape_it_with_backslash,
                         pos(), 2, nullptr);
                     inc_pos(2);
                     return text().sub(pos() - 2, pos());
             }
         }
         switch (ch) {
-            case '/':
-            case '(':
-            case ')':
-            case '[':
-            case ']':
-            case '{':
-            case '}':
-            case '-':
-            case '|':
-                error(Diagnostics::Unexpected_0_Did_you_mean_to_escape_it_with_backslash, pos(), 1,
-                      Args(Str(rune_to_str(ch))));
+            case '/': case '(': case ')': case '[': case ']': case '{': case '}': case '-': case '|':
+                error(Unexpected_0_Did_you_mean_to_escape_it_with_backslash, pos(), 1, Args(Str(rune_to_str(ch))));
                 inc_pos(1);
                 return Str(rune_to_str(ch));
         }
@@ -751,12 +656,7 @@ struct RegExpParser {
         auto start = pos() - 1;
         auto ch = char_();
         switch (ch) {
-            case 'd':
-            case 'D':
-            case 's':
-            case 'S':
-            case 'w':
-            case 'W': inc_pos(1); return true;
+            case 'd': case 'D': case 's': case 'S': case 'w': case 'W': inc_pos(1); return true;
             case 'P': is_character_complement = true; [[fallthrough]];
             case 'p': {
                 inc_pos(1);
@@ -767,45 +667,43 @@ struct RegExpParser {
                     if (char_() == '=') {
                         auto property_name = non_binary_unicode_properties[property_name_or_value];
                         if (pos() == property_name_or_value_start) {
-                            error(Diagnostics::Expected_a_Unicode_property_name, pos(), 0, nullptr);
+                            error(Expected_a_Unicode_property_name, pos(), 0, nullptr);
                         } else if (property_name == "") {
-                            error(Diagnostics::Unknown_Unicode_property_name, property_name_or_value_start,
+                            error(Unknown_Unicode_property_name, property_name_or_value_start,
                                   pos() - property_name_or_value_start, nullptr);
                             auto suggestion = get_spelling_suggestion_for_unicode_property_name(property_name_or_value);
                             if (suggestion != "")
-                                error(Diagnostics::Did_you_mean_0, property_name_or_value_start,
+                                error(Did_you_mean_0, property_name_or_value_start,
                                       pos() - property_name_or_value_start, Args(suggestion));
                         }
                         inc_pos(1);
                         auto property_value_start = pos();
                         auto property_value = scan_word_characters();
                         if (pos() == property_value_start) {
-                            error(Diagnostics::Expected_a_Unicode_property_value, pos(), 0, nullptr);
+                            error(Expected_a_Unicode_property_value, pos(), 0, nullptr);
                         } else if (property_name != "") {
                             auto values = values_of_non_binary_unicode_properties[property_name];
                             if (values && !Collections::Set<Str>::has(values, property_value)) {
-                                error(Diagnostics::Unknown_Unicode_property_value, property_value_start,
+                                error(Unknown_Unicode_property_value, property_value_start,
                                       pos() - property_value_start, nullptr);
                                 auto suggestion =
                                     get_spelling_suggestion_for_unicode_property_value(property_name, property_value);
                                 if (suggestion != "")
-                                    error(Diagnostics::Did_you_mean_0, property_value_start,
-                                          pos() - property_value_start, Args(suggestion));
+                                    error(Did_you_mean_0, property_value_start, pos() - property_value_start,
+                                          Args(suggestion));
                             }
                         }
                     } else if (pos() == property_name_or_value_start) {
-                        error(Diagnostics::Expected_a_Unicode_property_name_or_value, pos(), 0, nullptr);
+                        error(Expected_a_Unicode_property_name_or_value, pos(), 0, nullptr);
                     } else if (Collections::Set<Str>::has(binary_unicode_properties_of_strings,
                                                           property_name_or_value)) {
                         if (!unicode_sets_mode) {
                             error(
-                                Diagnostics::
-                                    Any_Unicode_property_that_would_possibly_match_more_than_a_single_character_is_only_available_when_the_Unicode_Sets_v_flag_is_set,
+                                Any_Unicode_property_that_would_possibly_match_more_than_a_single_character_is_only_available_when_the_Unicode_Sets_v_flag_is_set,
                                 property_name_or_value_start, pos() - property_name_or_value_start, nullptr);
                         } else if (is_character_complement) {
                             error(
-                                Diagnostics::
-                                    Anything_that_would_possibly_match_more_than_a_single_character_is_invalid_inside_a_negated_character_class,
+                                Anything_that_would_possibly_match_more_than_a_single_character_is_invalid_inside_a_negated_character_class,
                                 property_name_or_value_start, pos() - property_name_or_value_start, nullptr);
                         } else {
                             may_contain_strings = true;
@@ -813,24 +711,23 @@ struct RegExpParser {
                     } else if (!Collections::Set<Str>::has(values_of_non_binary_unicode_properties["General_Category"],
                                                            property_name_or_value)
                                && !Collections::Set<Str>::has(binary_unicode_properties, property_name_or_value)) {
-                        error(Diagnostics::Unknown_Unicode_property_name_or_value, property_name_or_value_start,
+                        error(Unknown_Unicode_property_name_or_value, property_name_or_value_start,
                               pos() - property_name_or_value_start, nullptr);
                         auto suggestion =
                             get_spelling_suggestion_for_unicode_property_name_or_value(property_name_or_value);
                         if (suggestion != "")
-                            error(Diagnostics::Did_you_mean_0, property_name_or_value_start,
-                                  pos() - property_name_or_value_start, Args(suggestion));
+                            error(Did_you_mean_0, property_name_or_value_start, pos() - property_name_or_value_start,
+                                  Args(suggestion));
                     }
                     scan_expected_char('}');
                     if (!any_unicode_mode) {
                         error(
-                            Diagnostics::
-                                Unicode_property_value_expressions_are_only_available_when_the_Unicode_u_flag_or_the_Unicode_Sets_v_flag_is_set,
+                            Unicode_property_value_expressions_are_only_available_when_the_Unicode_u_flag_or_the_Unicode_Sets_v_flag_is_set,
                             start, pos() - start, nullptr);
                     }
                 } else if (any_unicode_mode_or_non_annex_b) {
-                    error(Diagnostics::X_0_must_be_followed_by_a_Unicode_property_value_expression_enclosed_in_braces,
-                          pos() - 2, 2, Args(Str(rune_to_str(ch))));
+                    error(X_0_must_be_followed_by_a_Unicode_property_value_expression_enclosed_in_braces, pos() - 2, 2,
+                          Args(Str(rune_to_str(ch))));
                 } else {
                     inc_pos(-1);
                     return false;
@@ -842,19 +739,19 @@ struct RegExpParser {
     }
 
     Str get_spelling_suggestion_for_unicode_property_name(Str name) {
-        return Core::get_spelling_suggestion_for_strings(name, Maps::keys(non_binary_unicode_properties));
+        return get_spelling_suggestion_for_strings(name, Maps::keys(non_binary_unicode_properties));
     }
 
     Str get_spelling_suggestion_for_unicode_property_value(Str property_name, Str value) {
         auto values = values_of_non_binary_unicode_properties[property_name];
         if (!values) return "";
-        return Core::get_spelling_suggestion_for_strings(value, Maps::keys(Collections::Set<Str>::keys(values)));
+        return get_spelling_suggestion_for_strings(value, Maps::keys(Collections::Set<Str>::keys(values)));
     }
 
     Str get_spelling_suggestion_for_unicode_property_name_or_value(Str name) {
-        return Core::get_spelling_suggestion_for_strings(
+        return get_spelling_suggestion_for_strings(
             name,
-            Core::concatenate_seq<Str>(slice_of<Iter::Seq<Str>>(
+            concatenate_seq<Str>(slice_of<Iter::Seq<Str>>(
                 Maps::keys(Collections::Set<Str>::keys(values_of_non_binary_unicode_properties["General_Category"])),
                 Maps::keys(Collections::Set<Str>::keys(binary_unicode_properties)),
                 Maps::keys(Collections::Set<Str>::keys(binary_unicode_properties_of_strings)))));
@@ -905,7 +802,7 @@ struct RegExpParser {
 
     void scan_expected_char(rune ch) {
         if (char_() == ch) inc_pos(1);
-        else error(Diagnostics::X_0_expected, pos(), 0, Args(Str(rune_to_str(ch))));
+        else error(X_0_expected, pos(), 0, Args(Str(rune_to_str(ch))));
     }
 
     void scan_digits() {
@@ -919,14 +816,12 @@ struct RegExpParser {
         scan_disjunction(false);
         for (auto reference : group_name_references) {
             if (!group_specifiers[reference.name]) {
-                error(Diagnostics::There_is_no_capturing_group_named_0_in_this_regular_expression, reference.pos,
+                error(There_is_no_capturing_group_named_0_in_this_regular_expression, reference.pos,
                       reference.end - reference.pos, Args(reference.name));
                 if (len(group_specifiers) > 0) {
-                    auto suggestion =
-                        Core::get_spelling_suggestion_for_strings(reference.name, Maps::keys(group_specifiers));
+                    auto suggestion = get_spelling_suggestion_for_strings(reference.name, Maps::keys(group_specifiers));
                     if (suggestion != "")
-                        error(Diagnostics::Did_you_mean_0, reference.pos, reference.end - reference.pos,
-                              Args(suggestion));
+                        error(Did_you_mean_0, reference.pos, reference.end - reference.pos, Args(suggestion));
                 }
             }
         }
@@ -934,13 +829,11 @@ struct RegExpParser {
             if (escape.value > number_of_capturing_groups) {
                 if (number_of_capturing_groups > 0) {
                     error(
-                        Diagnostics::
-                            This_backreference_refers_to_a_group_that_does_not_exist_There_are_only_0_capturing_groups_in_this_regular_expression,
+                        This_backreference_refers_to_a_group_that_does_not_exist_There_are_only_0_capturing_groups_in_this_regular_expression,
                         escape.pos, escape.end - escape.pos, Args(number_of_capturing_groups));
                 } else {
                     error(
-                        Diagnostics::
-                            This_backreference_refers_to_a_group_that_does_not_exist_There_are_no_capturing_groups_in_this_regular_expression,
+                        This_backreference_refers_to_a_group_that_does_not_exist_There_are_no_capturing_groups_in_this_regular_expression,
                         escape.pos, escape.end - escape.pos, nullptr);
                 }
             }

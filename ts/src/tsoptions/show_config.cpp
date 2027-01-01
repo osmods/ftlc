@@ -9,11 +9,10 @@ static Collections::Set<Str>* const not_shown = Collections::new_set_from_items<
                   "all", "version", "init", "project", "showConfig", "listFilesOnly", "ignoreConfig",
                   "preserveWatchOutput", "pretty", "noErrorTruncation", "listFiles", "listEmittedFiles"));
 struct ConfigSerializer {
-    TsPath::RootedDirectoryPath directory{};
+    RootedDirectoryPath directory{};
     Any path(Str p) {
-        auto [relative, ok] =
-            TsPath::relative_path_from_directory(directory, TsPath::get_normalized_absolute_path(p, directory));
-        return Any(ok ? TsPath::ensure_path_is_non_module_name(relative.as_string()) : p);
+        auto [relative, ok] = relative_path_from_directory(directory, get_normalized_absolute_path(p, directory));
+        return Any(ok ? ensure_path_is_non_module_name(relative.as_string()) : p);
     }
     Any key_of(JsonMap* names, Any value) {
         for (auto [name, v] : each(names))
@@ -23,13 +22,13 @@ struct ConfigSerializer {
     template <class T> Slice<Any> list(Slice<T> values) {
         return Core::map<T, Any>(values, [](T s) -> Any { return Any(Str(s)); });
     }
-    Any value(CommandLineOption*, Core::Tristate v) { return v == Core::TSUnknown ? Any() : Any(v == Core::TSTrue); }
+    Any value(CommandLineOption*, Tristate v) { return v == TSUnknown ? Any() : Any(v == TSTrue); }
     Any value(CommandLineOption*, bool v) { return Any(v); }
     Any value(CommandLineOption*, int* v) { return v ? Any(*v) : Any(); }
     Any value(CommandLineOption* option, Str v) { return v == "" ? Any() : option->is_file_path ? path(v) : Any(v); }
     template <class T> Any value(CommandLineOption* option, Slice<T> values) {
         if (values == nullptr) return nullptr;
-        if constexpr (std::is_same_v<T, Core::PluginImport>)
+        if constexpr (std::is_same_v<T, PluginImport>)
             return Any(Core::map<T, Any>(values, [](T plugin) -> Any {
                 auto fields = create<JsonMap>();
                 fields->set("name", Any(plugin.name));
@@ -44,7 +43,7 @@ struct ConfigSerializer {
             }));
         }
     }
-    Any value(CommandLineOption*, Core::StringLists paths) {
+    Any value(CommandLineOption*, StringLists paths) {
         if (!paths) return nullptr;
         auto object = create<JsonMap>();
         for (auto [pattern, targets] : each(paths)) object->set(pattern, Any(list(targets)));
@@ -55,11 +54,11 @@ struct ConfigSerializer {
     Any value(CommandLineOption* option, Enum v) {
         return int(v) ? key_of(option->enum_map(), Any(v)) : Any();
     }
-    void add_implied(JsonMap* shown, Core::CompilerOptions* options) {
+    void add_implied(JsonMap* shown, CompilerOptions* options) {
         auto is_shown = [names = Slices::collect(JsonMap::keys(shown))](Str name) {
             return Slices::contains(names, name);
         };
-        Core::CompilerOptions defaults{};
+        CompilerOptions defaults{};
         auto add = [&](Str name, std::initializer_list<Str> dependencies, auto get) {
             if (is_shown(name) || !std::any_of(dependencies.begin(), dependencies.end(), is_shown)) return;
             if (auto implied = get(options); implied != get(&defaults))
@@ -87,7 +86,7 @@ struct ConfigSerializer {
         add("allowImportingTsExtensions", {"rewriteRelativeImportExtensions"},
             [](O* o) { return o->get_allow_importing_ts_extensions(); });
     }
-    JsonMap* options_of(Core::CompilerOptions* options) {
+    JsonMap* options_of(CompilerOptions* options) {
         auto shown = create<JsonMap>();
 #define O(T, FIELD, NAME) \
     if (auto option = command_line_compiler_options_map.get(NAME); \
@@ -106,15 +105,13 @@ struct ConfigSerializer {
         auto add = [&](Str name, Slice<Any> values) {
             if (len(values)) result->set(name, Any(values));
         };
-        add("references",
-            Core::map<Core::ProjectReference*, Any>(parsed->project_references(), [](auto reference) -> Any {
+        add("references", Core::map<ProjectReference*, Any>(parsed->project_references(), [](auto reference) -> Any {
                 auto fields = create<JsonMap>();
                 fields->set("path", Any(reference->original_path));
                 if (reference->circular) fields->set("circular", Any(true));
                 return Any(fields);
             }));
-        add("files",
-            Core::map<TsPath::RootedFilePath, Any>(parsed->file_names(), [&](auto file) { return path(file); }));
+        add("files", Core::map<RootedFilePath, Any>(parsed->file_names(), [&](auto file) { return path(file); }));
         if (auto specs = parsed->config_file_specs) {
             auto include = specs->validated_include_specs;
             if (len(include) != 1 || include[0] != default_include_spec) add("include", list(include));
@@ -153,7 +150,7 @@ static void write_json(Any value, Str new_line, Strings::Builder& out) {
     else out.write_string(to_string(value));
 }
 
-Str show_config(ParsedCommandLine* parsed, TsPath::RootedFilePath config_file_name) {
+Str show_config(ParsedCommandLine* parsed, RootedFilePath config_file_name) {
     Strings::Builder out;
     write_json(Any(ConfigSerializer{config_file_name.directory()}.config(parsed)), "\n", out);
     return out.string();
@@ -205,7 +202,7 @@ static constexpr Str initial_config_text = R"({
 }
 )";
 
-Str initial_config(ParsedCommandLine* parsed, TsPath::RootedFilePath file) {
+Str initial_config(ParsedCommandLine* parsed, RootedFilePath file) {
     auto lines = Strings::split(initial_config_text, "\n");
     auto shown = ConfigSerializer{file.directory()}.options_of(parsed->compiler_options());
     int end = len(lines) - 3;

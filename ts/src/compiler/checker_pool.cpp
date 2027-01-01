@@ -108,7 +108,7 @@ Slice<int> get_checker_association_weights(Slice<int> base_weights, Slice<int> i
     return file_weights;
 }
 
-static bool is_checked(Program* program, Ast::SourceFile* f) {
+static bool is_checked(Program* program, SourceFile* f) {
     return !program->skip_type_checking(f) && !program->is_source_file_default_library(f->path_key());
 }
 
@@ -120,14 +120,14 @@ static int checked_nodes(Program* program) {
 }
 
 static int default_checker_count(Program* program) {
-    int threads = Core::thread_count(), to_check = 0;
+    int threads = thread_count(), to_check = 0;
     for (auto file : program->files) to_check += is_checked(program, file);
     if (to_check < 2) return 1;
     if (threads < 6) return min<int>(threads, 4);
     int nodes = checked_nodes(program), wanted = min<int>(max<int>(nodes / 15000, nodes / 7500 - 8), 32);
     int count = min<int>(threads, max<int>(4, wanted));
     double files = double(arena_bytes());
-    if (files > 2e8) count = max<int>(min<double>(count, (Core::memory_limit() / 2 - files) / (files / 10)), 4);
+    if (files > 2e8) count = max<int>(min<double>(count, (memory_limit() / 2 - files) / (files / 10)), 4);
     return count;
 }
 
@@ -149,7 +149,7 @@ static double seconds() {
 
 struct FileQueues {
     CheckerPool* pool{};
-    Slice<Ast::SourceFile*> files;
+    Slice<SourceFile*> files;
     bool shared{};
     Slice<int> nodes{};
     struct alignas(64) Queue {
@@ -173,7 +173,7 @@ struct FileQueues {
         int n = len(files);
         imports = make_slice<Slice<int>>(n), importers = make_slice<Slice<int>>(n);
         repeats = make_slice<double>(n), needs = make_slice<double>(n), is_own = make_slice<bool>(n);
-        auto index = make_map<Ast::SourceFile*, int>(n);
+        auto index = make_map<SourceFile*, int>(n);
         for (auto [i, file] : enumerate(files)) index.set(file, i);
         for (auto [i, file] : enumerate(files))
             for (auto [_, resolved] : pool->program->result_of(file->path_key()).resolutions_in_file)
@@ -296,7 +296,7 @@ struct FileQueues {
         return i;
     }
     static constexpr int few_nodes = 8000;
-    Slice<Ast::Diagnostic*> check(int me, int i, Checker::SharedFile*& helped) {
+    Slice<Diagnostic*> check(int me, int i, Checker::SharedFile*& helped) {
         auto c = pool->checkers[me];
         if (pool->program->skip_type_checking(files[i])) return nullptr;
         if (!shared || nodes[i] < few_nodes) return c->get_diagnostics(files[i]);
@@ -346,18 +346,17 @@ struct CheckerPool {
     Sync_::Once create_checkers_once{};
     Slice<Checker::Checker*> checkers{};
     Slice<Checker::Checker*> spare{};
-    HashMap<Ast::SourceFile*, Checker::Checker*> file_associations{};
+    HashMap<SourceFile*, Checker::Checker*> file_associations{};
     bool big = false;
     double busiest = 0;
-    Slice<Slice<Ast::Diagnostic*>>
+    Slice<Slice<Diagnostic*>>
         after_checking{};
-    Slice<Ast::Diagnostic*> found_by_helpers{},
-        found_again{};
+    Slice<Diagnostic*> found_by_helpers{}, found_again{};
     void create_checkers() {
         create_checkers_once.run([&]() {
             auto checker_count = len(checkers);
             big = checker_count > 1 && checked_nodes(program) > 20000;
-            auto wg = Core::new_work_group(Core::work_group_concurrency(program->single_threaded()));
+            auto wg = new_work_group(work_group_concurrency(program->single_threaded()));
             for (int i = 0; i < checker_count; ++i) {
                 wg->queue(own([=, this]() mutable {
                     checkers[i] = Checker::new_checker(program);
@@ -401,13 +400,13 @@ struct CheckerPool {
                 associations = get_checker_associations_in_order(file_weights, adjacent_files, file_order,
                                                                  checker_count, policy.balance_penalty_multiplier);
             }
-            file_associations = make_map<Ast::SourceFile*, Checker::Checker*>(len(program->files));
+            file_associations = make_map<SourceFile*, Checker::Checker*>(len(program->files));
             for (auto [i, file] : enumerate(program->files)) file_associations.set(file, checkers[associations[i]]);
         });
     }
 
     Slice<Slice<int>> get_import_adjacency() {
-        auto file_indices = make_map<Ast::SourceFile*, int>(len(program->files));
+        auto file_indices = make_map<SourceFile*, int>(len(program->files));
         for (auto [i, file] : enumerate(program->files)) file_indices.set(file, i);
         auto adjacent_files = make_slice<Slice<int>>(len(program->files));
         for (auto [file_index, file] : enumerate(program->files)) {
@@ -425,14 +424,14 @@ struct CheckerPool {
 
     void for_each_checker_parallel(Func<void(int, Checker::Checker*)> cb) {
         create_checkers();
-        auto wg = Core::new_work_group(Core::work_group_concurrency(program->single_threaded()));
+        auto wg = new_work_group(work_group_concurrency(program->single_threaded()));
         for (auto [idx, checker] : enumerate(checkers)) wg->queue(own([=]() mutable { cb(idx, checker); }));
         wg->run_and_wait();
     }
 
-    Slice<Ast::Diagnostic*> get_global_diagnostics() {
+    Slice<Diagnostic*> get_global_diagnostics() {
         create_checkers();
-        auto global_diagnostics = make_slice<Slice<Ast::Diagnostic*>>(len(checkers));
+        auto global_diagnostics = make_slice<Slice<Diagnostic*>>(len(checkers));
         for_each_checker_parallel([&](int idx, Checker::Checker* checker_) {
             global_diagnostics[idx] = after_checking.n ? after_checking[idx] : checker_->get_global_diagnostics();
         });
@@ -441,7 +440,7 @@ struct CheckerPool {
         return sort_and_deduplicate_diagnostics(Slices::concat(global_diagnostics));
     }
 
-    Slice<Ast::Diagnostic*> check_again(Ast::SourceFile* file) {
+    Slice<Diagnostic*> check_again(SourceFile* file) {
         static Sync_::Mutex mu;
         Checker::Checker* c{};
         mu.lock();
@@ -459,13 +458,13 @@ struct CheckerPool {
         return found;
     }
 
-    void for_each_checker_group_do(Slice<Ast::SourceFile*> files, bool single_threaded,
-                                   Func<void(int, Slice<Ast::Diagnostic*>, Checker::SharedFile*)> on_checked,
-                                   Func<bool(Ast::SourceFile*)> and_then) {
+    void for_each_checker_group_do(Slice<SourceFile*> files, bool single_threaded,
+                                   Func<void(int, Slice<Diagnostic*>, Checker::SharedFile*)> on_checked,
+                                   Func<bool(SourceFile*)> and_then) {
         program->bind_source_files();
         create_checkers();
         auto checker_count = len(checkers);
-        after_checking = make_slice<Slice<Ast::Diagnostic*>>(checker_count);
+        after_checking = make_slice<Slice<Diagnostic*>>(checker_count);
         auto& queues = *build<FileQueues>([&](FileQueues& o_) {
             o_.pool = this, o_.files = files;
             o_.shared = big && !program->options()->checkers && !single_threaded;
@@ -482,10 +481,10 @@ struct CheckerPool {
         for (int& i : queues.doing) i = -1;
         for (int count : queues.nodes) queues.unfinished += count > 0;
         queues.undeclared = len(files);
-        bool is_last_use = program->options()->no_emit == Core::TSTrue && !program->find_more_to_check;
+        bool is_last_use = program->options()->no_emit == TSTrue && !program->find_more_to_check;
         auto caller = pthread_self();
         auto q = &queues;
-        auto wg = Core::new_work_group(Core::work_group_concurrency(single_threaded));
+        auto wg = new_work_group(work_group_concurrency(single_threaded));
         for (int checker_idx = 0; checker_idx < checker_count; ++checker_idx) {
             wg->queue(own([=, this]() mutable {
                 auto start = thread_seconds();
@@ -509,7 +508,7 @@ struct CheckerPool {
                     return;
                 }
                 bool may_help = !is_last_use || !pthread_equal(pthread_self(), caller);
-                if (is_last_use && may_help) Core::do_not_wait();
+                if (is_last_use && may_help) do_not_wait();
                 auto help_with_file = [&] {
                     auto file = may_help ? q->with_tasks(checker_idx) : nullptr;
                     if (!file) return false;
@@ -543,7 +542,7 @@ CheckerPool* new_checker_pool(Program* program) {
     if (program->single_threaded()) count = 1;
     else if (auto c = program->options()->checkers; c) count = *c;
     count = max<int>(min<int>(count, len(program->files), 256), 1);
-    Ast::many_checkers = count > 1;
+    many_checkers = count > 1;
     return create(CheckerPool{.program = program, .checkers = make_slice<Checker::Checker*>(count)});
 }
 

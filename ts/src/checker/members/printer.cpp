@@ -3,10 +3,10 @@
 // Based on Microsoft TypeScript, Copyright (c) Microsoft Corporation, licensed under Apache-2.0.
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
-bool is_arguments_symbol(Ast::Symbol* symbol) { return symbol == arguments_symbol; }
+bool is_arguments_symbol(Symbol* symbol) { return symbol == arguments_symbol; }
 
 template <class F>
-Str print(Ast::Node* enclosing_declaration, Nodebuilder::Flags flags, Nodebuilder::InternalFlags internal_flags,
+Str print(Node* enclosing_declaration, Nodebuilder::Flags flags, Nodebuilder::InternalFlags internal_flags,
           bool verbatim, const F& build) {
     if (!type_to_string_nodebuilder) type_to_string_nodebuilder = new_node_builder(this);
     auto context = type_to_string_nodebuilder->impl->e;
@@ -17,7 +17,7 @@ Str print(Ast::Node* enclosing_declaration, Nodebuilder::Flags flags, Nodebuilde
     auto node = type_to_string_nodebuilder->build(enclosing_declaration, flags | Nodebuilder::FlagsIgnoreErrors,
                                                   internal_flags, nullptr, build);
     if (!node) panic(Str("the node builder ignores errors, but wrote no type"));
-    auto file = enclosing_declaration ? Ast::get_source_file_of_node(enclosing_declaration) : nullptr;
+    auto file = enclosing_declaration ? get_source_file_of_node(enclosing_declaration) : nullptr;
     Printer::TypePrinter printer{.context = context, .file = file, .verbatim = verbatim};
     printer.print(node);
     return printer.out.string();
@@ -25,15 +25,15 @@ Str print(Ast::Node* enclosing_declaration, Nodebuilder::Flags flags, Nodebuilde
 
 COLD Str type_to_string(Type* t) { return type_to_string(t, nullptr); }
 
-COLD Str type_to_string(Type* t, Ast::Node* enclosing_declaration) {
+COLD Str type_to_string(Type* t, Node* enclosing_declaration) {
     return type_to_string_ex(
         t, enclosing_declaration,
         Nodebuilder::FlagsAllowUniqueESSymbolType | Nodebuilder::FlagsUseAliasDefinedOutsideCurrentScope);
 }
 
-COLD Str type_to_string_ex(Type* t, Ast::Node* enclosing_declaration, Nodebuilder::Flags flags) {
+COLD Str type_to_string_ex(Type* t, Node* enclosing_declaration, Nodebuilder::Flags flags) {
     if (serialization_level >= max_serialization_level) return "?";
-    if (compiler_options->no_error_truncation == Core::TSTrue) flags |= Nodebuilder::FlagsNoTruncation;
+    if (compiler_options->no_error_truncation == TSTrue) flags |= Nodebuilder::FlagsNoTruncation;
     auto result = print(enclosing_declaration, flags, Nodebuilder::InternalFlagsNone, false, [&](NodeBuilderImpl* b) {
         ++serialization_level;
         Defer leave([&] { serialization_level--; });
@@ -44,17 +44,17 @@ COLD Str type_to_string_ex(Type* t, Ast::Node* enclosing_declaration, Nodebuilde
                                                                               : result.to(max_length - 3) + "...";
 }
 
-COLD Str symbol_to_string(Ast::Symbol* symbol) { return symbol_to_string_ex(symbol, nullptr, Ast::SymbolFlagsAll); }
+COLD Str symbol_to_string(Symbol* symbol) { return symbol_to_string_ex(symbol, nullptr, SymbolFlagsAll); }
 
-COLD Str symbol_to_string_ex(Ast::Symbol* symbol, Ast::Node* enclosing_declaration, Ast::SymbolFlags meaning,
+COLD Str symbol_to_string_ex(Symbol* symbol, Node* enclosing_declaration, SymbolFlags meaning,
                              Nodebuilder::InternalFlags internal_flags = Nodebuilder::InternalFlagsNone) {
-    auto verbatim = enclosing_declaration && Ast::is_source_file(enclosing_declaration);
+    auto verbatim = enclosing_declaration && is_source_file(enclosing_declaration);
     return print(enclosing_declaration, Nodebuilder::FlagsNone, internal_flags, verbatim,
                  [&](NodeBuilderImpl* b) { return b->symbol_to_expression(symbol, meaning); });
 }
 
 Str signature_to_string(Signature* signature) {
-    auto kind = (signature->flags & SignatureFlagsConstruct) ? Ast::KindConstructSignature : Ast::KindCallSignature;
+    auto kind = (signature->flags & SignatureFlagsConstruct) ? KindConstructSignature : KindCallSignature;
     return print(
         nullptr, Nodebuilder::FlagsWriteTypeParametersInQualifiedName, Nodebuilder::InternalFlagsNone, true,
         [&](NodeBuilderImpl* b) { return b->signature_to_signature_declaration_helper(signature, kind, nullptr); });

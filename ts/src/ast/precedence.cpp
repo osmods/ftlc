@@ -9,29 +9,17 @@ OperatorPrecedence get_binary_operator_precedence(Kind operator_kind) {
         case KindQuestionQuestionToken: return OperatorPrecedenceCoalesce;
         case KindBarBarToken: return OperatorPrecedenceLogicalOR;
         case KindAmpersandAmpersandToken: return OperatorPrecedenceLogicalAND;
-        case KindBarToken: return OperatorPrecedenceBitwiseOR;
-        case KindCaretToken: return OperatorPrecedenceBitwiseXOR;
+        case KindBarToken: return OperatorPrecedenceBitwiseOR; case KindCaretToken: return OperatorPrecedenceBitwiseXOR;
         case KindAmpersandToken: return OperatorPrecedenceBitwiseAND;
-        case KindEqualsEqualsToken:
-        case KindExclamationEqualsToken:
-        case KindEqualsEqualsEqualsToken:
+        case KindEqualsEqualsToken: case KindExclamationEqualsToken: case KindEqualsEqualsEqualsToken:
         case KindExclamationEqualsEqualsToken: return OperatorPrecedenceEquality;
-        case KindLessThanToken:
-        case KindGreaterThanToken:
-        case KindLessThanEqualsToken:
-        case KindGreaterThanEqualsToken:
-        case KindInstanceOfKeyword:
-        case KindInKeyword:
-        case KindAsKeyword:
+        case KindLessThanToken: case KindGreaterThanToken: case KindLessThanEqualsToken:
+        case KindGreaterThanEqualsToken: case KindInstanceOfKeyword: case KindInKeyword: case KindAsKeyword:
         case KindSatisfiesKeyword: return OperatorPrecedenceRelational;
-        case KindLessThanLessThanToken:
-        case KindGreaterThanGreaterThanToken:
+        case KindLessThanLessThanToken: case KindGreaterThanGreaterThanToken:
         case KindGreaterThanGreaterThanGreaterThanToken: return OperatorPrecedenceShift;
-        case KindPlusToken:
-        case KindMinusToken: return OperatorPrecedenceAdditive;
-        case KindAsteriskToken:
-        case KindSlashToken:
-        case KindPercentToken: return OperatorPrecedenceMultiplicative;
+        case KindPlusToken: case KindMinusToken: return OperatorPrecedenceAdditive;
+        case KindAsteriskToken: case KindSlashToken: case KindPercentToken: return OperatorPrecedenceMultiplicative;
         case KindAsteriskAsteriskToken: return OperatorPrecedenceExponentiation;
     }
     return OperatorPrecedenceInvalid;
@@ -47,11 +35,8 @@ Node* get_leftmost_expression(Node* node, bool stop_at_call_expressions) {
             case KindCallExpression:
                 if (stop_at_call_expressions) return node;
                 [[fallthrough]];
-            case KindAsExpression:
-            case KindElementAccessExpression:
-            case KindPropertyAccessExpression:
-            case KindNonNullExpression:
-            case KindPartiallyEmittedExpression:
+            case KindAsExpression: case KindElementAccessExpression: case KindPropertyAccessExpression:
+            case KindNonNullExpression: case KindPartiallyEmittedExpression:
             case KindSatisfiesExpression: node = node->expression(); continue;
         }
         return node;
@@ -61,48 +46,23 @@ Node* get_leftmost_expression(Node* node, bool stop_at_call_expressions) {
 TypePrecedence get_type_node_precedence(Node* n) {
     switch (n->kind) {
         case KindConditionalType: return TypePrecedenceConditional;
-        case KindJSDocOptionalType:
-        case KindJSDocVariadicType: return TypePrecedenceJSDoc;
-        case KindFunctionType:
-        case KindConstructorType: return TypePrecedenceFunction;
-        case KindUnionType: return TypePrecedenceUnion;
-        case KindIntersectionType: return TypePrecedenceIntersection;
+        case KindJSDocOptionalType: case KindJSDocVariadicType: return TypePrecedenceJSDoc;
+        case KindFunctionType: case KindConstructorType: return TypePrecedenceFunction;
+        case KindUnionType: return TypePrecedenceUnion; case KindIntersectionType: return TypePrecedenceIntersection;
         case KindTypeOperator: return TypePrecedenceTypeOperator;
         case KindInferType:
             if (n->as_infer_type_node()->type_parameter->as_type_parameter_declaration()->constraint)
                 return TypePrecedenceFunction;
             return TypePrecedenceTypeOperator;
-        case KindIndexedAccessType:
-        case KindArrayType:
-        case KindOptionalType: return TypePrecedencePostfix;
+        case KindIndexedAccessType: case KindArrayType: case KindOptionalType: return TypePrecedencePostfix;
         case KindTypeQuery: return TypePrecedenceTypeOperator;
-        case KindAnyKeyword:
-        case KindUnknownKeyword:
-        case KindStringKeyword:
-        case KindNumberKeyword:
-        case KindBigIntKeyword:
-        case KindSymbolKeyword:
-        case KindBooleanKeyword:
-        case KindUndefinedKeyword:
-        case KindNeverKeyword:
-        case KindObjectKeyword:
-        case KindIntrinsicKeyword:
-        case KindVoidKeyword:
-        case KindJSDocAllType:
-        case KindJSDocNullableType:
-        case KindJSDocNonNullableType:
-        case KindLiteralType:
-        case KindTypePredicate:
-        case KindTypeReference:
-        case KindTypeLiteral:
-        case KindTupleType:
-        case KindRestType:
-        case KindParenthesizedType:
-        case KindThisType:
-        case KindMappedType:
-        case KindNamedTupleMember:
-        case KindTemplateLiteralType:
-        case KindImportType: return TypePrecedenceNonArray;
+        case KindAnyKeyword: case KindUnknownKeyword: case KindStringKeyword: case KindNumberKeyword:
+        case KindBigIntKeyword: case KindSymbolKeyword: case KindBooleanKeyword: case KindUndefinedKeyword:
+        case KindNeverKeyword: case KindObjectKeyword: case KindIntrinsicKeyword: case KindVoidKeyword:
+        case KindJSDocAllType: case KindJSDocNullableType: case KindJSDocNonNullableType: case KindLiteralType:
+        case KindTypePredicate: case KindTypeReference: case KindTypeLiteral: case KindTupleType: case KindRestType:
+        case KindParenthesizedType: case KindThisType: case KindMappedType: case KindNamedTupleMember:
+        case KindTemplateLiteralType: case KindImportType: return TypePrecedenceNonArray;
         default: panic(Fmt::sprintf("unhandled TypeNode: %v", Args(n->kind)));
     }
 }

@@ -4,25 +4,24 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace Ast {
-ExternalModuleIndicatorOptions get_external_module_indicator_options(TsPath::RootedFilePath file_name,
-                                                                     Core::CompilerOptions* options,
+ExternalModuleIndicatorOptions get_external_module_indicator_options(RootedFilePath file_name, CompilerOptions* options,
                                                                      SourceFileMetaData metadata) {
     if (file_name.is_declaration_file()) return ExternalModuleIndicatorOptions{};
     switch (options->get_emit_module_detection_kind()) {
-        case Core::ModuleDetectionKindForce: return ExternalModuleIndicatorOptions{.force = true};
-        case Core::ModuleDetectionKindLegacy: return ExternalModuleIndicatorOptions{};
-        case Core::ModuleDetectionKindAuto:
+        case ModuleDetectionKindForce: return ExternalModuleIndicatorOptions{.force = true};
+        case ModuleDetectionKindLegacy: return ExternalModuleIndicatorOptions{};
+        case ModuleDetectionKindAuto:
             return ExternalModuleIndicatorOptions{
-                .jsx = options->jsx == Core::JsxEmitReactJSX || options->jsx == Core::JsxEmitReactJSXDev,
+                .jsx = options->jsx == JsxEmitReactJSX || options->jsx == JsxEmitReactJSXDev,
                 .force = is_file_forced_to_be_module_by_format(file_name, options, metadata)};
         default: return ExternalModuleIndicatorOptions{};
     }
 }
 
-bool is_file_forced_to_be_module_by_format(TsPath::RootedFilePath file_name, Core::CompilerOptions* options,
+bool is_file_forced_to_be_module_by_format(RootedFilePath file_name, CompilerOptions* options,
                                            SourceFileMetaData metadata) {
     if (get_implied_node_format_for_emit_worker(file_name, options->get_emit_module_kind(), metadata)
-            == Core::ModuleKindESNext
+            == ModuleKindESNext
         || file_name.extension_is_one_of(is_file_forced_to_be_module_by_format_extensions)) {
         return true;
     }
@@ -34,7 +33,7 @@ void set_external_module_indicator(SourceFile* file, ExternalModuleIndicatorOpti
 }
 
 Node* get_external_module_indicator(SourceFile* file, ExternalModuleIndicatorOptions opts) {
-    if (file->script_kind == Core::ScriptKindJSON) return nullptr;
+    if (file->script_kind == ScriptKindJSON) return nullptr;
     if (auto node = is_file_probably_external_module(file); node) return node;
     if (file->is_declaration_file) return nullptr;
     if (opts.jsx) {
