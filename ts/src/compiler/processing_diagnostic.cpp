@@ -4,26 +4,26 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace Compiler {
-Ast::Diagnostic* ProcessingDiagnostic::to_diagnostic(Program* program) {
+Diagnostic* ProcessingDiagnostic::to_diagnostic(Program* program) {
     return message ? create_diagnostic_explaining_file(program) : explain_unknown_reference(program);
 }
 
-Ast::Diagnostic* ProcessingDiagnostic::explain_unknown_reference(Program* program) {
+Diagnostic* ProcessingDiagnostic::explain_unknown_reference(Program* program) {
     auto loc = diagnostic_reason->get_referenced_location(program);
     if (diagnostic_reason->kind == file_include_kind_type_reference_directive)
-        return loc->diagnostic_at(Diagnostics::Cannot_find_type_definition_file_for_0, Args(loc->ref->file_name));
-    auto lib_name = TsPath::to_file_name_lower_case(loc->ref->file_name);
+        return loc->diagnostic_at(Cannot_find_type_definition_file_for_0, Args(loc->ref->file_name));
+    auto lib_name = to_file_name_lower_case(loc->ref->file_name);
     auto unqualified_lib_name = Strings::trim_suffix(Strings::trim_prefix(lib_name, "lib."), ".d.ts");
-    auto suggestion = Core::get_spelling_suggestion_for_strings(unqualified_lib_name, Slices::values(TsOptions::libs));
-    return loc->diagnostic_at(suggestion != "" ? Diagnostics::Cannot_find_lib_definition_for_0_Did_you_mean_1
-                                               : Diagnostics::Cannot_find_lib_definition_for_0,
-                              Args(lib_name, suggestion));
+    auto suggestion = get_spelling_suggestion_for_strings(unqualified_lib_name, Slices::values(TsOptions::libs));
+    return loc->diagnostic_at(
+        suggestion != "" ? Cannot_find_lib_definition_for_0_Did_you_mean_1 : Cannot_find_lib_definition_for_0,
+        Args(lib_name, suggestion));
 }
 
-Ast::Diagnostic* ProcessingDiagnostic::create_diagnostic_explaining_file(Program* program) {
-    Slice<Ast::Diagnostic*> include_details{};
-    Slice<Ast::Diagnostic*> related_info{};
-    Slice<Ast::Diagnostic*> redirect_info{};
+Diagnostic* ProcessingDiagnostic::create_diagnostic_explaining_file(Program* program) {
+    Slice<Diagnostic*> include_details{};
+    Slice<Diagnostic*> related_info{};
+    Slice<Diagnostic*> redirect_info{};
     FileIncludeReason* preferred_location{};
     Collections::Set<FileIncludeReason*> seen_reasons{};
     if (FileIncludeReason::is_referenced_file(diagnostic_reason)
@@ -46,25 +46,25 @@ Ast::Diagnostic* ProcessingDiagnostic::create_diagnostic_explaining_file(Program
     };
     if (file != "") {
         auto reasons = program->include_reasons(file);
-        include_details = make_slice<Ast::Diagnostic*>(0, len(reasons));
+        include_details = make_slice<Diagnostic*>(0, len(reasons));
         for (auto reason : reasons) process_include(reason);
         redirect_info = program->include_processor.explain_redirect_and_implied_format(
-            program, file, [&](TsPath::RootedFilePath file_name) -> Str { return file_name.as_string(); });
+            program, file, [&](RootedFilePath file_name) -> Str { return file_name.as_string(); });
     }
     if (diagnostic_reason) process_include(diagnostic_reason);
-    Slice<Ast::Diagnostic*> chain{};
+    Slice<Diagnostic*> chain{};
     if (include_details != nullptr && (!preferred_location || len(seen_reasons.m) != 1)) {
-        auto file_reason = Ast::new_compiler_diagnostic(Diagnostics::The_file_is_in_the_program_because_Colon, nullptr);
+        auto file_reason = new_compiler_diagnostic(The_file_is_in_the_program_because_Colon, nullptr);
         file_reason->set_message_chain(include_details);
-        chain = slice_of<Ast::Diagnostic*>(file_reason);
+        chain = slice_of<Diagnostic*>(file_reason);
     }
     if (redirect_info != nullptr) chain.push_all(redirect_info);
-    Ast::Diagnostic* result{};
+    Diagnostic* result{};
     auto message_args = Core::map<Str, Any>(args, [&](Str arg) -> Any { return Any(arg); });
     if (preferred_location)
         result = program->include_processor.get_reference_location(preferred_location, program)
                      ->diagnostic_at(message, message_args);
-    if (!result) result = Ast::new_compiler_diagnostic(message, message_args);
+    if (!result) result = new_compiler_diagnostic(message, message_args);
     if (chain != nullptr) result->set_message_chain(chain);
     if (related_info != nullptr) result->set_related_info(related_info);
     return result;

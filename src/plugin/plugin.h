@@ -3,6 +3,7 @@
 
 #pragma once
 #include "support/common.h"
+#include "plugin/hooks.h"
 
 namespace Ftl::Plugin {
 
@@ -303,6 +304,9 @@ struct Plugin {
     const char* entries[8] = {};
     const char* uses[4] = {};
     const void* userdata = nullptr;
+#ifdef FTLC_PLUGINS
+    const Hooks* hooks = nullptr;
+#endif
 };
 
 inline constexpr usize registry_max = 64;
@@ -312,6 +316,9 @@ struct Registrar {
     explicit Registrar(const Plugin& p) noexcept { add(p); }
     static void add(const Plugin& p) noexcept {
         if (registry_count == registry_max) __builtin_trap();
+#ifdef FTLC_PLUGINS
+        if (p.hooks && std::exchange(hooks, p.hooks)) __builtin_trap();
+#endif
         usize i = registry_count++;
         auto before = [](const char* a, const char* b) {
             while (*a && *a == *b) ++a, ++b;

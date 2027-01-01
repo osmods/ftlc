@@ -31,7 +31,6 @@ constexpr int comparison_equal = 0;
 constexpr int comparison_greater_than = 1;
 bool is_white_space_single_line(rune ch);
 bool is_line_break(rune ch);
-bool is_surrogate(rune ch);
 Tup2<Str, bool> change_ascii_case(Str str, char from);
 bool is_final_sigma_context(bool cased_before, Str str, int after_offset);
 bool has_sigma_cased_after(Str str, int start);

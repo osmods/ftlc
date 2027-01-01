@@ -273,7 +273,7 @@ struct Emitter {
     const vector<int>& order;
     bool counting;
     vector<u8> out;
-    vector<char> is_long;
+    vector<char> is_short, fits;
     u64 here() const { return new_code + out.size(); }
     void put(const void* p, usize n) {
         out.insert(out.end(), static_cast<const u8*>(p), static_cast<const u8*>(p) + n);
@@ -286,8 +286,8 @@ struct Emitter {
     void jump(int condition, u64 old, usize which) {
         u64 to = moved(old);
         auto far = i64(to - (here() + 2));
-        if (far < -128 || far > 127) is_long[which] = true;
-        if (!is_long[which]) {
+        fits[which] = far >= -128 && far <= 127;
+        if (is_short[which]) {
             u8 b[] = {u8(condition < 0 ? 0xeb : 0x70 | condition), u8(far)};
             return put(b, 2);
         }
@@ -337,7 +337,7 @@ struct Emitter {
         }
     }
     void all() {
-        is_long.resize(blocks.size() * 2);
+        is_short.resize(blocks.size() * 2), fits = is_short;
         for (int b : order) blocks[b].moves = true, blocks[b].to = new_code;
         for (bool settled = false; !settled;) {
             settled = true;
@@ -347,6 +347,7 @@ struct Emitter {
                 if (b.to != here()) settled = false, b.to = here();
                 block(order[k], k + 1 < order.size() ? order[k + 1] : -1);
             }
+            if (settled && fits != is_short) settled = false, is_short = fits;
         }
     }
 };
@@ -475,6 +476,7 @@ static vector<int> best() {
     for (auto& e : edges) {
         int a = chain_of[e.from], b = chain_of[e.to];
         if (a == b || chains[a].back() != e.from || chains[b].front() != e.to) continue;
+        if (e.n * 10 < std::max(blocks[e.from].count, blocks[e.to].count) * 3) continue;
         for (int x : chains[b]) chain_of[x] = a;
         chains[a].insert(chains[a].end(), chains[b].begin(), chains[b].end());
         chains[b].clear();

@@ -50,14 +50,11 @@ InferenceInfo* new_inference_info(Type* type_parameter) {
 }
 
 InferenceInfo* clone_inference_info(InferenceInfo* info) {
-    return create(InferenceInfo{.type_parameter = info->type_parameter,
-                                .candidates = Slices::clone(info->candidates),
-                                .contra_candidates = Slices::clone(info->contra_candidates),
-                                .inferred_type = info->inferred_type,
-                                .priority = info->priority,
-                                .top_level = info->top_level,
-                                .is_fixed = info->is_fixed,
-                                .implied_arity = info->implied_arity});
+    return create(InferenceInfo{
+        .type_parameter = info->type_parameter, .candidates = Slices::clone(info->candidates),
+        .contra_candidates = Slices::clone(info->contra_candidates), .inferred_type = info->inferred_type,
+        .priority = info->priority, .top_level = info->top_level, .is_fixed = info->is_fixed,
+        .implied_arity = info->implied_arity});
 }
 
 void clear_cached_inferences(Slice<InferenceInfo*> inferences) {
@@ -76,7 +73,7 @@ bool has_inference_candidates_or_default(InferenceInfo* info) {
 bool has_type_parameter_default(Type* tp) {
     if (tp->symbol_) {
         for (auto d : tp->symbol_->declarations())
-            if (Ast::is_type_parameter_declaration(d) && d->as_type_parameter_declaration()->default_type) return true;
+            if (is_type_parameter_declaration(d) && d->as_type_parameter_declaration()->default_type) return true;
     }
     return false;
 }

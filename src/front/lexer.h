@@ -45,7 +45,7 @@ enum class Tok : u8 {
     X(final, 0) X(_Float128, SE) X(__float128, SE) X(_Float16, SE) X(_Float32, SE) X(_Float32x, SE) X(_Float64, SE)  \
     X(_Float64x, SE) X(friend, S) X(__ftl_ld, 0) X(__ftl_f128, 0) X(__ftl_f16, 0) X(__ftl_bf16, 0)                     \
     X(__ftl_cleanup, S) X(__ftl_cplx, 0) X(__ftl_cplxf, 0) X(__ftl_cplxf128, 0) X(__ftl_cplxf16, 0)     \
-    X(__ftl_cplxbf16, 0) SYS_FN(X(__ftl_cplxld, 0) X(__ftl_cplxf32, 0) X(__ftl_cplxf64, 0)) X(__ftl_gvec, 0)                    \
+    X(__ftl_cplxbf16, 0) X(__ftl_gvec, 0)                    \
     X(__ftl_gvec_size, S) X(__ftl_i128, 0) X(__ftl_mode, S) X(__ftl_no_unique_address, 0)       \
     X(__ftl_packed, S) X(__ftl_packed_field, S) X(__ftl_u128, 0)           \
     X(__ftl_vector_size, S) X(function, SE) X(get, 0) X(hooks, 0) X(__imag__, 0) X(_Imaginary, S)   \
@@ -57,7 +57,7 @@ enum class Tok : u8 {
     X(size_t, F) X(_Static_assert, T) X(static_assert, T) X(static_cast, 0) X(std, 0) X(strong_ordering, S)        \
     X(this, 0) X(__thread, S) X(_Thread_local, S) X(thread_local, S) X(throw, E) X(to, 0) X(try, T) X(__typeof, S) \
     X(__typeof__, S) X(typeof, S) X(typeof_unqual, S) X(__uint128_t, SE) X(uint16_t, F) X(uint32_t, F)             \
-    X(uint64_t, F) X(uint8_t, F) X(__underlying_type, S) X(__remove_cv, S) X(__remove_reference, S) X(__remove_cvref, S) X(__remove_pointer, S) X(union, S) X(value, 0) X(views, E) X(virtual, S)         \
+    X(uint64_t, F) X(uint8_t, F) X(__underlying_type, S) X(__remove_cv, S) X(__remove_reference, S) X(__remove_cvref, S) X(__remove_pointer, S) X(__remove_extent, S) X(__remove_all_extents, S) X(__add_lvalue_reference, S) X(__add_rvalue_reference, S) X(__add_pointer, S) X(union, S) X(value, 0) X(views, E) X(virtual, S)         \
     X(__volatile__, 0) X(weak_ordering, S) K(dtor, "~") K(operator_call, "operator()") K(assign, "operator=")
 enum : u8 { NameSpec = 2, NameExpr = 4, NameStmt = 8, NameFixedInt = 16, NameBuiltin = 32, NameBuiltinKnown = 64 };
 enum : u8 { NameCls_0 = 0, NameCls_S = NameSpec, NameCls_E = NameExpr, NameCls_SE = NameSpec | NameExpr,
@@ -225,6 +225,7 @@ struct LexResult {
         u32 init_fn[2] = {};
         u64 nonnull = 0;
         u64 isa = 0;
+        FTLC_HOOK(u32 plugin = 0;)  // what Hooks::attribute made of a plugin's attribute
     };
     Vec<AttrRec> attrs;
     Vec<String> attr_texts;

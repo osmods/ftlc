@@ -6,10 +6,8 @@
 namespace Diagnostics {
 Str category_name(Category category) {
     switch (category) {
-        case CategoryWarning: return "warning";
-        case CategoryError: return "error";
-        case CategorySuggestion: return "suggestion";
-        case CategoryMessage: return "message";
+        case CategoryWarning: return "warning"; case CategoryError: return "error";
+        case CategorySuggestion: return "suggestion"; case CategoryMessage: return "message";
     }
     panic(Str("Unhandled diagnostic category"));
 }

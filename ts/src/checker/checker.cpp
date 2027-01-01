@@ -12,7 +12,7 @@ FAR_CALL(void, resolve_members_far, (Checker * c, Type* t), c->resolve_members(t
 
 FAR_CALL(Type*, instantiate_type_slow_far, (Checker * c, Type* t, TypeMapper* m, TypeAlias* a),
          c->instantiate_type_slow(t, m, a))
-FAR_CALL(Type*, get_type_of_symbol_slow_far, (Checker * c, Ast::Symbol* s), c->get_type_of_symbol_slow(s))
+FAR_CALL(Type*, get_type_of_symbol_slow_far, (Checker * c, Symbol* s), c->get_type_of_symbol_slow(s))
 
 FAR_CALL(bool, mapped_type_is_generic_far, (Checker * c, Type* t), c->mapped_type_is_generic(t))
 
@@ -22,7 +22,7 @@ FAR_CALL(bool, some_maybe_of_kind_far, (Checker * c, Type* t, TypeFlags kind), c
 
 FAR_CALL(Type*, get_regular_union_type_far, (Checker * c, Type* t), c->get_regular_union_type(t))
 
-FAR_CALL(Type*, instantiate_single_generic_call_signature_far, (Checker * c, Ast::Node* node, Type* t, CheckMode mode),
+FAR_CALL(Type*, instantiate_single_generic_call_signature_far, (Checker * c, Node* node, Type* t, CheckMode mode),
          c->instantiate_single_generic_call_signature(node, t, mode))
 FAR_CALL(Type*, remove_type_far, (Checker * c, Type* t, Type* target), c->remove_type(t, target))
 
@@ -39,15 +39,13 @@ Checker* new_checker(Compiler::Program* program) {
     c->program = program;
     c->compiler_options = program->options();
     c->files = program->source_files();
-    c->compare_symbols =
-        own([=](Ast::Symbol* a0, Ast::Symbol* a1) mutable -> int { return c->compare_symbols_worker(a0, a1); });
-    c->compare_symbol_chains = own([=](Slice<Ast::Symbol*> a0, Slice<Ast::Symbol*> a1) mutable -> int {
-        return c->compare_symbol_chains_worker(a0, a1);
-    });
+    c->compare_symbols = own([=](Symbol* a0, Symbol* a1) mutable -> int { return c->compare_symbols_worker(a0, a1); });
+    c->compare_symbol_chains = own(
+        [=](Slice<Symbol*> a0, Slice<Symbol*> a1) mutable -> int { return c->compare_symbol_chains_worker(a0, a1); });
     c->language_version = c->compiler_options->get_emit_script_target();
     c->module_kind = c->compiler_options->get_emit_module_kind();
     c->module_resolution_kind = c->compiler_options->get_module_resolution_kind();
-    c->legacy_decorators = c->compiler_options->experimental_decorators == Core::TSTrue;
+    c->legacy_decorators = c->compiler_options->experimental_decorators == TSTrue;
     c->emit_standard_class_fields = c->compiler_options->get_emit_standard_class_fields();
     c->strict_null_checks = c->compiler_options->get_strict_option_value(c->compiler_options->strict_null_checks);
     c->strict_function_types = c->compiler_options->get_strict_option_value(c->compiler_options->strict_function_types);
@@ -61,27 +59,28 @@ Checker* new_checker(Compiler::Program* program) {
     c->no_implicit_this = c->compiler_options->get_strict_option_value(c->compiler_options->no_implicit_this);
     c->use_unknown_in_catch_variables =
         c->compiler_options->get_strict_option_value(c->compiler_options->use_unknown_in_catch_variables);
-    c->exact_optional_property_types = c->compiler_options->exact_optional_property_types == Core::TSTrue;
-    c->can_collect_symbol_alias_accessibility_data = c->compiler_options->verbatim_module_syntax != Core::TSTrue;
+    c->exact_optional_property_types = c->compiler_options->exact_optional_property_types == TSTrue;
+    c->can_collect_symbol_alias_accessibility_data = c->compiler_options->verbatim_module_syntax != TSTrue;
     c->array_variances = slice_of<VarianceFlags>(VarianceFlagsCovariant);
-    c->globals = Ast::new_symbol_table_with_capacity(count_global_symbols(c->files));
+    c->globals = new_symbol_table_with_capacity(count_global_symbols(c->files));
     c->evaluate = Evaluator::new_evaluator(
-        own([=](Ast::Node* a0, Ast::Node* a1) mutable -> Evaluator::Result { return c->evaluate_entity(a0, a1); }),
-        Ast::OEKParentheses);
-    c->undefined_symbol = c->new_symbol(Ast::SymbolFlagsProperty, "undefined");
-    c->arguments_symbol = c->new_symbol(Ast::SymbolFlagsProperty, "arguments");
-    c->require_symbol = c->new_symbol(Ast::SymbolFlagsProperty, "require");
-    c->unknown_symbol = c->new_symbol(Ast::SymbolFlagsProperty, "unknown");
-    c->global_this_symbol = c->new_symbol_ex(Ast::SymbolFlagsModule, "globalThis", Ast::CheckFlagsReadonly);
+        own([=](Node* a0, Node* a1) mutable -> Evaluator::Result { return c->evaluate_entity(a0, a1); }),
+        OEKParentheses);
+    c->undefined_symbol = c->new_symbol(SymbolFlagsProperty, "undefined");
+    c->arguments_symbol = c->new_symbol(SymbolFlagsProperty, "arguments");
+    c->require_symbol = c->new_symbol(SymbolFlagsProperty, "require");
+    c->unknown_symbol = c->new_symbol(SymbolFlagsProperty, "unknown");
+    c->global_this_symbol = c->new_symbol_ex(SymbolFlagsModule, "globalThis", CheckFlagsReadonly);
     c->global_this_symbol->set_exports(c->globals, &c->symbol_extra_arena);
     c->globals->set(c->global_this_symbol->name(), c->global_this_symbol);
-    c->resolve_name = own([r_ = c->create_name_resolver()](
-                              Ast::Node* a0, Str a1, Ast::SymbolFlags a2, Diagnostics::Message* a3, bool a4,
-                              bool a5) mutable -> Ast::Symbol* { return r_->resolve(a0, a1, a2, a3, a4, a5); });
+    c->resolve_name = own(
+        [r_ = c->create_name_resolver()](Node* a0, Str a1, SymbolFlags a2, Message* a3, bool a4,
+                                         bool a5) mutable -> Symbol* { return r_->resolve(a0, a1, a2, a3, a4, a5); });
     c->resolve_name_for_symbol_suggestion =
-        own([r_ = c->create_name_resolver_for_suggestion()](
-                Ast::Node* a0, Str a1, Ast::SymbolFlags a2, Diagnostics::Message* a3, bool a4,
-                bool a5) mutable -> Ast::Symbol* { return r_->resolve(a0, a1, a2, a3, a4, a5); });
+        own([r_ = c->create_name_resolver_for_suggestion()](Node* a0, Str a1, SymbolFlags a2, Message* a3, bool a4,
+                                                            bool a5) mutable -> Symbol* {
+            return r_->resolve(a0, a1, a2, a3, a4, a5);
+        });
     c->any_type = c->new_intrinsic_type(TypeFlagsAny, "any");
     c->auto_type = c->new_intrinsic_type_ex(TypeFlagsAny, "any", ObjectFlagsNonInferrableType);
     c->wildcard_type = c->new_intrinsic_type(TypeFlagsAny, "any");
@@ -137,8 +136,8 @@ Checker* new_checker(Compiler::Program* program) {
     c->empty_object_type = c->new_anonymous_type(nullptr, nullptr, nullptr, nullptr, nullptr);
     c->empty_jsx_object_type = c->new_anonymous_type(nullptr, nullptr, nullptr, nullptr, nullptr);
     c->empty_fresh_jsx_object_type = c->new_anonymous_type(nullptr, nullptr, nullptr, nullptr, nullptr);
-    c->empty_type_literal_type = c->new_anonymous_type(
-        c->new_symbol(Ast::SymbolFlagsTypeLiteral, Ast::internal_symbol_name_type), nullptr, nullptr, nullptr, nullptr);
+    c->empty_type_literal_type = c->new_anonymous_type(c->new_symbol(SymbolFlagsTypeLiteral, internal_symbol_name_type),
+                                                       nullptr, nullptr, nullptr, nullptr);
     c->unknown_empty_object_type = c->new_anonymous_type(nullptr, nullptr, nullptr, nullptr, nullptr);
     c->unknown_union_type = c->create_unknown_union_type();
     c->empty_generic_type = c->new_anonymous_type(nullptr, nullptr, nullptr, nullptr, nullptr);
@@ -183,31 +182,28 @@ Checker* new_checker(Compiler::Program* program) {
 }
 
 Func<Type*()> Checker::get_global_type_resolver(Str name, int arity, bool report_errors) {
-    return Core::memoize<Type*>(
-        own([=, this]() mutable -> Type* { return get_global_type(name, arity, report_errors); }));
+    return memoize<Type*>(own([=, this]() mutable -> Type* { return get_global_type(name, arity, report_errors); }));
 }
 
-Func<Ast::Symbol*()> Checker::get_global_type_alias_resolver(Str name, int arity, bool report_errors) {
-    return Core::memoize<Ast::Symbol*>(
-        own([=, this]() mutable -> Ast::Symbol* { return get_global_type_alias_symbol(name, arity, report_errors); }));
+Func<Symbol*()> Checker::get_global_type_alias_resolver(Str name, int arity, bool report_errors) {
+    return memoize<Symbol*>(
+        own([=, this]() mutable -> Symbol* { return get_global_type_alias_symbol(name, arity, report_errors); }));
 }
 
-Func<Ast::Symbol*()> Checker::get_global_value_symbol_resolver(Str name, bool report_errors) {
-    return Core::memoize<Ast::Symbol*>(own([=, this]() mutable -> Ast::Symbol* {
-        return get_global_symbol(name, Ast::SymbolFlagsValue,
-                                 report_errors ? Diagnostics::Cannot_find_global_value_0 : nullptr);
+Func<Symbol*()> Checker::get_global_value_symbol_resolver(Str name, bool report_errors) {
+    return memoize<Symbol*>(own([=, this]() mutable -> Symbol* {
+        return get_global_symbol(name, SymbolFlagsValue, report_errors ? Cannot_find_global_value_0 : nullptr);
     }));
 }
 
-Func<Ast::Symbol*()> Checker::get_global_type_symbol_resolver(Str name, bool report_errors) {
-    return Core::memoize<Ast::Symbol*>(own([=, this]() mutable -> Ast::Symbol* {
-        return get_global_symbol(name, Ast::SymbolFlagsType,
-                                 report_errors ? Diagnostics::Cannot_find_global_type_0 : nullptr);
+Func<Symbol*()> Checker::get_global_type_symbol_resolver(Str name, bool report_errors) {
+    return memoize<Symbol*>(own([=, this]() mutable -> Symbol* {
+        return get_global_symbol(name, SymbolFlagsType, report_errors ? Cannot_find_global_type_0 : nullptr);
     }));
 }
 
 Func<Slice<Type*>()> Checker::get_global_types_resolver(Slice<Str> names, int arity, bool report_errors) {
-    return Core::memoize<Slice<Type*>>(own([=, this]() mutable -> Slice<Type*> {
+    return memoize<Slice<Type*>>(own([=, this]() mutable -> Slice<Type*> {
         return Core::map<Str, Type*>(names,
                                      [&](Str name) -> Type* { return get_global_type(name, arity, report_errors); });
     }));
@@ -215,12 +211,10 @@ Func<Slice<Type*>()> Checker::get_global_types_resolver(Slice<Str> names, int ar
 
 IterationTypes IterationTypesResolver::get_resolved_iteration_types(Type* yield_type, Type* return_type,
                                                                     Type* next_type) {
-    return IterationTypes{.yield_type = Core::or_else(resolve_iteration_type(yield_type, nullptr), yield_type),
-                          .return_type = Core::or_else(resolve_iteration_type(return_type, nullptr), return_type),
+    return IterationTypes{.yield_type = or_else(resolve_iteration_type(yield_type, nullptr), yield_type),
+                          .return_type = or_else(resolve_iteration_type(return_type, nullptr), return_type),
                           .next_type = next_type};
 }
-
-bool IterationTypes::has_types() { return yield_type || return_type || next_type; }
 
 Type* IterationTypes::get_type(IterationTypeKind type_kind) {
     switch (type_kind) {
@@ -317,9 +311,9 @@ struct TupleNormalizer {
                     auto spread_types = c->get_element_types(t);
                     if (len(spread_types) + len(this->types) >= 10000) {
                         if (c->current_node) {
-                            auto message = Ast::is_part_of_type_node(c->current_node)
-                                ? Diagnostics::Type_produces_a_tuple_type_that_is_too_large_to_represent
-                                : Diagnostics::Expression_produces_a_tuple_type_that_is_too_large_to_represent;
+                            auto message = is_part_of_type_node(c->current_node)
+                                ? Type_produces_a_tuple_type_that_is_too_large_to_represent
+                                : Expression_produces_a_tuple_type_that_is_too_large_to_represent;
                             c->error(c->current_node, message, nullptr);
                         }
                         return false;
@@ -363,8 +357,8 @@ struct TupleNormalizer {
 
 struct ObjectLiteralDiscriminator : Discriminator {
     P<Checker> c{};
-    Slice<Ast::Node*> props{};
-    Slice<Ast::Symbol*> members{};
+    Slice<Node*> props{};
+    Slice<Symbol*> members{};
     int len_() { return len(props) + len(members); }
 
     Str name(int index) {
@@ -376,7 +370,7 @@ struct ObjectLiteralDiscriminator : Discriminator {
         Type* prop_type{};
         if (index < len(props)) {
             auto prop = props[index];
-            if (Ast::is_property_assignment(prop) || Ast::is_jsx_attribute(prop))
+            if (is_property_assignment(prop) || is_jsx_attribute(prop))
                 if (auto initializer = prop->initializer())
                     prop_type = c->get_context_free_type_of_expression(prop->initializer());
                 else prop_type = c->true_type;

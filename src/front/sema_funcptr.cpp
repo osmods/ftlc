@@ -142,7 +142,7 @@ Expr* Parser::func_address(Func* f, SrcLoc loc) {
             if (!g) {
                 g = new_global("__ftl_weak." + String(interner().name(f->name)) + "." + std::to_string(id), long_type);
                 std::memcpy(g->data().data(), &id, 8);
-                FNP_FN(if (Ftlx::marks_fn()) ftlx_put_fn(g, 0, id);)
+                FTLC_HOOK(if (Plugin::fn_addresses) Plugin::hooks->put_function(*this, g, 0, id);)
                 g->has_init = true;
                 prog_.weak_addrs.push_back({f, g});
             }
@@ -316,6 +316,7 @@ Type* Parser::member_ptr_type(Type* cls, Type* member, bool const_fn) {
         *t = *ptr(func(member->base, std::move(ps), member->variadic));
         t->base->nx = member->nx;
         t->base->count = member->count;
+        FTLC_HOOK(if (Plugin::itanium) t->size = 16;)
     } else {
         *t = *long_type;
         t->base = member;
@@ -766,6 +767,7 @@ Expr* Parser::apply_member_ptr(Expr* obj, bool via_ptr, Expr* pm, SrcLoc loc) {
         Expr* b = mk(ExprKind::Comma, bt, loc);
         b->a = cast(op, ptr(mt->mem_of));
         b->b = pm;
+        FTLC_HOOK(if (Plugin::itanium) Plugin::hooks->member_call(*this, b, mt);)
         return b;
     }
     Type* et = mt->base;
@@ -791,6 +793,7 @@ Expr* Parser::member_ptr_conversion(Expr* e, Type* to) {
     if (is_base_of(from_cls, to_cls, &off) && !vbase_path(from_cls, to_cls, &vo)) delta = off;
     else if (is_base_of(to_cls, from_cls, &off) && !vbase_path(to_cls, from_cls, &vo)) delta = -i64(off);
     else return nullptr;
+    FTLC_HOOK(if (Plugin::itanium && to->kind == TypeKind::Ptr && delta) return Plugin::hooks->member_cast(*this, e, to, delta);)
     if (to->kind == TypeKind::Ptr) {
         auto& v = mfp_bases_[sig_key(to->base)];
         String bs = sig_key(e->ty->base);
@@ -1128,9 +1131,7 @@ Expr* Parser::call_through_pointer(Expr* fp, Type* fty, Vec<Expr*>& args, SrcLoc
     if (args.size() < fty->params.size() || (args.size() > fty->params.size() && !fty->variadic))
         fatal(loc, "too {} arguments to function of type '{}'", args.size() < fty->params.size() ? "few" : "many",
               Types::display(fty));
-#ifdef FTLC_EXT_FNPTR
-    if (Ftlx::real_fnptr && fty->variadic) return ftlx_call_variadic(fp, fty, args, loc);
-#endif
+    FTLC_HOOK(if (Plugin::fn_addresses && fty->variadic) return Plugin::hooks->call_variadic(*this, fp, fty, args, loc);)
     if (fty->variadic && !in_runtime())
         if (Expr* r = call_variadic_pointer(fp, fty, args, loc)) return r;
     Expr* r = call_dispatcher(dispatcher_for(fty, false), fp, args, loc);
@@ -1271,8 +1272,8 @@ Expr* Parser::assign_function(Expr* obj, Expr* c, SrcLoc loc, Expr* made) {
         }
         if (is_rvalue(c)) c->xvalue = true;
         id = int_lit(-cid, long_type, loc);
-#ifdef FTLC_EXT_CXX
-        if (Ftlx::tables) id = ftlx_callable(cls, fty, cid);
+#ifdef FTLC_PLUGINS
+        if (Plugin::class_tables) id = Plugin::hooks->callable(*this, cls, fty, cid);
 #endif
         if (inline_bits) {
             Var* tmp = new_temp(array(long_type, 2), loc);
@@ -1488,8 +1489,8 @@ bool Parser::build_callable_manager() {
     sw->body = body;
     Stmt* top = block_of({sw}, loc);
     top->list().push_back(return_of(int_lit(0, ptr(void_type), loc), loc));
-#ifdef FTLC_EXT_CXX
-    if (Ftlx::tables) ftlx_callable_entry(d, top, 0);
+#ifdef FTLC_PLUGINS
+    if (Plugin::class_tables) Plugin::hooks->callable_entry(*this, d, top, 0);
 #endif
     d->body = top;
     return true;
@@ -1802,9 +1803,7 @@ bool Parser::fp_served(Type* from, Type* to) {
 }
 
 void Parser::warn_fp_casts() {
-#ifdef FTLC_EXT_FNPTR
-    if (Ftlx::real_fnptr) return;
-#endif
+    FTLC_HOOK(if (Plugin::fn_addresses) return;)
     for (FpCastSite& s : fp_cast_sites_) {
         String tk = sig_key(s.to);
         auto d = fp_dispatchers_.find("P:" + tk);
@@ -1842,7 +1841,7 @@ void Parser::warn_fp_casts() {
 
 bool Parser::build_fn_dispatchers() {
     bool changed = build_callable_manager();
-    FNP_NOTE( changed |= ftlx_prepare())
+    FTLC_HOOK(if (Plugin::hooks) changed |= Plugin::hooks->finish(*this);)
     auto bare = [&](Type* t) {
         Override c_enums(c_enum_keys_, true);
         String k = sig_key(t);
@@ -1933,12 +1932,9 @@ bool Parser::build_fn_dispatchers() {
                         }
             }
         }
-#ifdef FTLC_EXT_FNPTR
-        if (Ftlx::real_fnptr && !info.wrapper) {
-            Vec<Func*> likely = open ? Vec<Func*>() : ftlx_likely(info.fty, sk);
-            if (info.built_fns == via_base.size() && info.built_cls == likely.size()) continue;
-            info.built_fns = via_base.size(), info.built_cls = likely.size(), changed = true;
-            ftlx_dispatcher(info.fn, info.fty, via_base, likely);
+#ifdef FTLC_PLUGINS
+        if (Plugin::fn_addresses && !info.wrapper) {
+            changed |= Plugin::hooks->dispatcher(*this, info.fn, info.fty, sk, open, via_base);
             continue;
         }
 #endif
@@ -2194,8 +2190,8 @@ bool Parser::build_fn_dispatchers() {
             return t;
         };
         if (table) d->rare.own().fp_table.push_back({0, arm_of(nullptr)});
-#ifdef FTLC_EXT_FNPTR
-        if (Ftlx::real_fnptr) {
+#ifdef FTLC_PLUGINS
+        if (Plugin::fn_addresses) {
             Type* own = arena().make<Type>(plain());
             sw->expr = cond_of({long_type, bin(ExprKind::Gt, int_type, id_e, int_lit(0, long_type, loc)),
                                 int_lit(1, long_type, loc), var_node(idv, long_type, loc)}, loc);
@@ -2265,8 +2261,8 @@ bool Parser::build_fn_dispatchers() {
                 expr_stmt(cast(lib_call(HookId::lib_throw_bad_function_call, {}, loc), void_type), loc)
             );
         no_function(outer);
-#ifdef FTLC_EXT_CXX
-        if (Ftlx::tables && info.wrapper) ftlx_callable_entry(d, outer, 1);
+#ifdef FTLC_PLUGINS
+        if (Plugin::class_tables && info.wrapper) Plugin::hooks->callable_entry(*this, d, outer, 1);
 #endif
         d->body = outer;
     }

@@ -5,9 +5,6 @@
 
 namespace TsPath {
 SourceMapLocation to_source_map_location(Str path) { return SourceMapLocation(normalize_slashes(path)); }
-Str FileSpec::as_string() { return Str(*this); }
-Str PathPattern::as_string() { return Str(*this); }
-
 bool contains_ignored_path(Str path) {
     for (auto pattern : ignored_paths)
         if (Strings::contains(path, pattern)) return true;
@@ -15,11 +12,8 @@ bool contains_ignored_path(Str path) {
 }
 
 bool contains_ignored_path_key(PathKey path) { return contains_ignored_path(path.as_string()); }
-Str ModuleSpecifier::as_string() { return Str(*this); }
 bool ModuleSpecifier::is_absolute() { return path_is_absolute(Str(*this)); }
 bool ModuleSpecifier::is_relative() { return path_is_relative(Str(*this)); }
-bool ModuleSpecifier::contains(Str substring) { return Strings::contains(Str(*this), substring); }
-
 ModuleSpecifier ModuleSpecifier::resolve(Slice<Str> parts) {
     return ModuleSpecifier(resolve_path_without_trailing_directory_separator(Str(*this), parts));
 }
@@ -539,9 +533,6 @@ bool file_extension_is(Str path, Str extension) {
 
 bool has_extension(Str file_name) { return Strings::contains(get_base_file_name(file_name), "."); }
 PathKey to_path_key(Str path) { return PathKey(path.hashed()); }
-Str PathKey::as_string() { return Str(*this); }
-PathKey PathKey::parent() { return PathKey(get_directory_path_from_normalized(Str(*this))); }
-bool PathKey::extension_is_one_of(Slice<Str> extensions) { return file_extension_is_one_of(Str(*this), extensions); }
 bool PathKey::has_js_file_extension() { return TsPath::has_js_file_extension(Str(*this)); }
 PathKey PathKey::case_insensitive_key() { return PathKey(to_file_name_lower_case(Str(*this))); }
 
@@ -566,8 +557,6 @@ RelativePath relative_path_from_normalized(Str path) {
     return RelativePath(path);
 }
 
-Str RelativePath::as_string() { return Str(*this); }
-
 ModuleSpecifier RelativePath::as_module_specifier() {
     return ModuleSpecifier(ensure_path_is_non_module_name(Str(*this)));
 }
@@ -578,7 +567,6 @@ RelativePath RelativePath::change_extension(Str extension) {
 }
 
 Str RelativePath::base_name() { return get_base_file_name_from_normalized(Str(*this)); }
-bool RelativePath::is_parent_relative() { return (*this) == ".." || Strings::has_prefix(Str(*this), "../"); }
 bool RelativePath::has_trailing_directory_separator() { return TsPath::has_trailing_directory_separator(Str(*this)); }
 
 RelativePath RelativePath::without_trailing_directory_separator() {
