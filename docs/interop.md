@@ -1,0 +1,266 @@
+# Working with other compilers' code
+
+The plugin `plugins/interop` lets programs built with FTLC work together with code from gcc, g++ and clang. It is for x86-64 Linux.
+FTLC's own way to open a library while a program runs, `-fdlopen`, is described in [shared libraries](shared-libraries.md). It can't be
+combined with the options here; the compiler says so.
+
+Build a compiler with it ([plugins](plugins.md) has more on that):
+
+```sh
+echo '#include "interop/interop.cpp"' > plugins/ftlc_plugins.inc
+sh plugins/build.sh
+```
+
+The examples below call it `ftlc-plugins`. Without the options on this page it compiles as `ftlc` does.
+
+| Option | What it does |
+|---|---|
+| `-freal-function-pointers` | Function pointers are code addresses |
+| `-shared` | Writes a shared library |
+| `libX.so`, `-lX` | Links with a shared library |
+| `-rdynamic` | Offers the program's functions to libraries it opens with `dlopen` |
+| `-fvisibility=hidden`, `-Wl,-soname,NAME`, `-Wl,-rpath,DIR` | As with gcc |
+| `--libc=system` | Uses the system's C library (glibc) |
+| `--own=NAMES` | With `--libc=system`: these functions stay FTLC's |
+| `-nostdlib` | No C library and no startup code |
+| `-ffreestanding` | `__STDC_HOSTED__` is 0 |
+| `-fclass-tables` | C++ classes and exceptions that other files of FTLC's can use; on by itself where needed |
+| `-fabi=gnu` | C++ classes and names as g++ and clang have them |
+| `-stdlib=libstdc++` | The C++ library of the installed g++ |
+| `X.o`, `libX.a` | Links files made by other compilers |
+
+## Function pointers
+
+In FTLC a function pointer is normally a number that only FTLC's own code understands. With `-freal-function-pointers` it is the address of
+the function's code, so any code can call it, also from inside a struct or a table.
+
+```c
+// twice.c
+#include <stdio.h>
+int twice(int x) { return 2 * x; }
+int main(void) {
+    int (*f)(int) = twice;
+    printf("%s, %d\n", (unsigned long)f > 4096 ? "an address" : "a number", f(21));
+}
+```
+
+```sh
+ftlc-plugins -freal-function-pointers twice.c -o twice && ./twice     # an address, 42
+```
+
+- A `va_list` can't be passed between FTLC's code and other compilers' code, except to the C library's own functions. Functions that take
+  `...` work in both directions.
+- The option is on by itself in shared libraries and in programs that link with one.
+
+## Shared libraries
+
+`-shared` writes a library, `-lX` or the file's name links with one. A program brings its own loader, so it doesn't need glibc.
+
+```c
+// greet.c
+#include <stdio.h>
+void greet(const char* (*name)(void)) { printf("hello %s\n", name()); }
+```
+
+```c
+// greeting.c
+void greet(const char* (*name)(void));
+const char* world(void) { return "world"; }
+int main(void) { greet(world); }
+```
+
+```sh
+ftlc-plugins -shared greet.c -o libgreet.so
+ftlc-plugins greeting.c -L. -lgreet -Wl,-rpath,. -o greeting && ./greeting     # hello world
+```
+
+- To open libraries only with `dlopen`, build the program with `-freal-function-pointers -rdynamic`.
+- A library has no C library of its own; it uses the program's, so both share one `malloc` and one `stdout`. Both must come from the same
+  version of FTLC, unless the library uses no function of the C library.
+- `dlclose` unloads nothing. `#pragma GCC visibility` has no effect; the attribute does.
+- A library can replace most functions of the C library for the program, but not `malloc` and its family.
+
+## The C library
+
+With `--libc=system` the code uses glibc instead of FTLC's C library. A library built that way can be used by programs of gcc:
+
+```c
+// sum.c
+#include <stdio.h>
+void print_sum(int n, const int* v) {
+    int s = 0;
+    for (int i = 0; i < n; i++) s += v[i];
+    printf("sum %d\n", s);
+}
+```
+
+```c
+// use_sum.c
+void print_sum(int n, const int* v);
+int main(void) { print_sum(3, (int[]){1, 2, 3}); }
+```
+
+```sh
+ftlc-plugins --libc=system -shared sum.c -o libsum.so
+gcc use_sum.c ./libsum.so -o use_sum && ./use_sum     # sum 6
+```
+
+Which one for a shared library?
+
+- Used by programs of other compilers: `--libc=system`.
+- Used only by FTLC's programs: the default, which uses the C library inside the program.
+- It only computes: `-nostdlib` works everywhere.
+
+Keeping some of FTLC's functions with `--libc=system`:
+
+- `--own=printf,strtod` keeps these two. Their text is written through glibc, so the order of the output stays right. The locale's decimal
+  point isn't used.
+- `--own=memory` keeps `malloc` and its family, for the whole program. Not with `-shared`. A thread started by other code that only frees
+  memory keeps up to 0.5 MB per block size when it ends.
+- Functions that share data with others (files, threads, locale) are refused with a message.
+
+Limits: `-nostdlib` can't be combined with libraries on the command line or with `-pie`. With `--libc=system`, `std::cin` may hold one
+character that `scanf` or `getchar` then miss.
+
+## C++ across files
+
+Classes with virtual functions, `dynamic_cast`, exceptions, `std::function`, static variables of templates and `thread_local` variables
+work between a program and its libraries as if they had been compiled together. This needs `-fclass-tables`, which is on by itself with
+`-shared`, `-rdynamic` and C++ libraries; `-fno-class-tables` turns it off.
+
+```cpp
+// shape.h
+struct Shape { virtual double area() const = 0; virtual ~Shape() {} };
+struct Bad { int code; };
+Shape* square(double side);   // throws Bad
+```
+
+```cpp
+// shape.cpp
+#include "shape.h"
+struct Square : Shape { double s; Square(double s) : s(s) {} double area() const override { return s * s; } };
+Shape* square(double side) { if (side < 0) throw Bad{7}; return new Square(side); }
+```
+
+```cpp
+// area.cpp
+#include <cstdio>
+#include "shape.h"
+int main() {
+    Shape* s = square(3);
+    std::printf("%g\n", s->area());
+    delete s;
+    try { square(-1); } catch (const Bad& b) { std::printf("Bad %d\n", b.code); }
+}
+```
+
+```sh
+ftlc-plugins -shared shape.cpp -o libshape.so
+ftlc-plugins area.cpp ./libshape.so -o area && ./area     # 9, then Bad 7
+```
+
+- All files must come from the same version of FTLC.
+
+## C++ of g++ and clang
+
+With `-fabi=gnu` FTLC follows the Itanium C++ ABI, as g++ and clang do: class layout, virtual tables, type information, pointers to members
+and the names of functions. Either side can call the other's functions, derive from its classes and override its virtual functions.
+
+```cpp
+// animal.h
+struct Animal { virtual const char* says() const; virtual ~Animal(); int legs = 4; };
+void hear(const Animal& a);
+```
+
+```cpp
+// animal.cpp
+#include <cstdio>
+#include "animal.h"
+const char* Animal::says() const { return "..."; }
+Animal::~Animal() {}
+void hear(const Animal& a) { std::printf("%s from %d legs\n", a.says(), a.legs); }
+```
+
+```cpp
+// duck.cpp
+#include "animal.h"
+struct Duck : Animal { Duck() { legs = 2; } const char* says() const override { return "quack"; } };
+int main() { hear(Duck()); }
+```
+
+```sh
+g++ -shared -fPIC animal.cpp -o libanimal.so
+ftlc-plugins -fabi=gnu --libc=system duck.cpp ./libanimal.so -o duck && ./duck     # quack from 2 legs
+```
+
+- All C++ files of a program need the same `-fabi`. `-fabi=ftlc` is the default.
+- Types of the C++ library and exceptions cross only with `-stdlib=libstdc++`, the next section.
+
+## g++'s C++ library
+
+With `-stdlib=libstdc++` FTLC uses the headers and the library of the installed g++ instead of its own. Strings, containers, smart pointers,
+streams and coroutines can then be passed to and from g++'s code, and an exception thrown on one side can be caught on the other. It turns
+on `-fabi=gnu` and `--libc=system`. `-stdlib=ftlc` is the default.
+
+```cpp
+// words.cpp
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+std::vector<std::string> words(const std::string& text) {
+    if (text.empty()) throw std::invalid_argument("no text");
+    std::istringstream in(text);
+    std::vector<std::string> out;
+    for (std::string w; in >> w;) out.push_back(w);
+    return out;
+}
+```
+
+```cpp
+// count.cpp
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+std::vector<std::string> words(const std::string& text);
+int main() {
+    std::cout << words("made by g++").size() << " words\n";
+    try { words(""); } catch (const std::exception& e) { std::cout << "caught: " << e.what() << "\n"; }
+}
+```
+
+```sh
+g++ -shared -fPIC words.cpp -o libwords.so
+ftlc-plugins -stdlib=libstdc++ count.cpp ./libwords.so -o count && ./count     # 3 words, then caught: no text
+```
+
+- Exceptions of types aligned to more than 16 bytes aren't supported. `pthread_cancel` and `pthread_exit` run no destructors of FTLC's functions.
+- A virtual call takes about twice as long as in g++'s own code, as an exception may come out of it from either side.
+- `std::uncaught_exceptions()` is 1 while a suspended coroutine is destroyed.
+
+## .o and .a files of other compilers
+
+Files of gcc, g++ and clang can be given on the command line beside FTLC's sources. C++ files need `-fabi=gnu` or `-stdlib=libstdc++`, as
+above.
+
+```c
+// hypot3.c
+#include <math.h>
+double hypot3(double a, double b, double c) { return sqrt(a * a + b * b + c * c); }
+```
+
+```c
+// length.c
+#include <stdio.h>
+double hypot3(double, double, double);
+int main(void) { printf("%g\n", hypot3(2, 3, 6)); }
+```
+
+```sh
+gcc -O2 -c hypot3.c -o hypot3.o
+ftlc-plugins length.c hypot3.o -o length && ./length     # 7
+```
+
+- `main` has to be in a source file that FTLC compiles.
+- Files compiled with `-flto` and 32-bit files are refused. For `-pie`, the files must be compiled for it too.
