@@ -20,15 +20,6 @@ void __ftl_co_rethrow(void* p);
   strong_ordering operator<=>(const coroutine_handle& o) const { return (unsigned long)__p <=> (unsigned long)o.__p; }
 template <class P>
 inline constexpr unsigned long __ftl_co_poff = (sizeof(__ftl_co_hdr) + alignof(P) - 1) / alignof(P) * alignof(P);
-// With another std a handle's address is g++'s: two words in front of the promise, the functions that resume and
-// destroy (none to resume: it is done), then the promise at the next multiple of its alignment. The header is before them.
-template <class P>
-inline constexpr unsigned long __ftl_co_words = __builtin_ftl_other_std() ? alignof(P) > 16 ? alignof(P) : 16 : 0;
-template <unsigned long N> void __ftl_co_resume_at(void* p) {
-  __ftl_co_resume((char*)p - N, 0);
-  if (__ftl_co_escaped) __ftl_co_rethrow((char*)p - N);
-}
-template <unsigned long N> void __ftl_co_destroy_at(void* p) { __ftl_co_destroy((char*)p - N); }
 template <class P = void> struct coroutine_handle {
   void* __p = nullptr;
   coroutine_handle() noexcept {}
@@ -90,11 +81,11 @@ struct suspend_never {
 };
 template <class P, class L> struct __ftl_co_frame {
   __ftl_co_hdr __h;
-  alignas(P) unsigned char __prs[sizeof(P) + __ftl_co_words<P>];
+  alignas(P) unsigned char __prs[sizeof(P)];
   L __body;
   template <class M> __ftl_co_frame(M& mk) : __h(), __body(mk()) {}
   ~__ftl_co_frame() { __promise().~P(); }
-  P& __promise() { return *(P*)(__prs + __ftl_co_words<P>); }
+  P& __promise() { return *(P*)__prs; }
 };
 template <class P, class... A> void __ftl_co_make_promise(P& pr, A&... a) {
   if constexpr (requires { P(a...); }) ::new (&pr) P(a...);
@@ -112,13 +103,8 @@ inline void __ftl_co_suspend_rethrow(__ftl_co_hdr* h) {
   __ftl_co_suspend_exc = nullptr;
   rethrow_exception(e);
 }
-template <class P, bool = __ftl_co_words<P> != 0> struct __ftl_co_std { using handle = coroutine_handle<P>; };
-template <class P> struct __ftl_co_std<P, true> {
-  using handle = remove_reference_t<decltype(__builtin_ftl_std_handle<P>())>;
-};
 template <class P, class A> void* __ftl_co_suspend_call(__ftl_co_hdr* hp) {
-  using H = typename __ftl_co_std<P>::handle;
-  H h = H::from_address((char*)hp + (__ftl_co_words<P> ? __ftl_co_poff<P> : 0));
+  coroutine_handle<P> h = coroutine_handle<P>::from_address(hp);
   A& aw = *(A*)hp->req_aw;
   using S = decltype(aw.await_suspend(h));
   try {
@@ -129,12 +115,6 @@ template <class P, class A> void* __ftl_co_suspend_call(__ftl_co_hdr* hp) {
       return aw.await_suspend(h) ? nullptr : hp;
     } else {
       void* n = aw.await_suspend(h).address();
-      if constexpr (__ftl_co_words<P>) {
-        if (!n) return nullptr;
-        if (*(void**)n == (void*)&__ftl_co_resume_at<sizeof(__ftl_co_hdr)>) return (char*)n - sizeof(__ftl_co_hdr);
-        (*(void (**)(void*))n)(n);
-        return nullptr;
-      }
       return n && !((__ftl_co_hdr*)n)->noop ? n : nullptr;
     }
   } catch (...) {
@@ -230,14 +210,13 @@ template <class P> int __ftl_co_initial(void* hp, P& pr) {
 }
 template <class P, class L> void __ftl_co_entry(void* hp) {
   __ftl_co_frame<P, L>* f = (__ftl_co_frame<P, L>*)hp;
-  P& pr = f->__promise();
+  P& pr = *(P*)f->__prs;
   int st = ((__ftl_co_hdr*)hp)->spare == 1 ? 0 : __ftl_co_initial<P>(hp, pr);
   if (st == 1) return;
   if (st == 0) f->__body(pr, (__ftl_co_hdr*)hp);
   if (((__ftl_co_hdr*)hp)->spare == 1 || ((__ftl_co_hdr*)hp)->spare == 2) return;
   if (__ftl_co_escaped) {
     ((__ftl_co_hdr*)hp)->done = 1;
-    if constexpr (__ftl_co_words<P>) *(void**)f->__prs = nullptr;
     if (st == 4 && __ftl_co_ramp == hp) __ftl_co_escaped = 2;
     return;
   }
@@ -245,7 +224,6 @@ template <class P, class L> void __ftl_co_entry(void* hp) {
     auto&& fin0 = pr.final_suspend();
     auto&& fin = __ftl_co_op(static_cast<decltype(fin0)&&>(fin0));
     ((__ftl_co_hdr*)hp)->done = 1;
-    if constexpr (__ftl_co_words<P>) *(void**)f->__prs = nullptr;
     ((__ftl_co_hdr*)hp)->spare = 3;
     if (fin.await_ready() || !__ftl_co_wait<P>(hp, fin)) fin.await_resume();
   }
@@ -319,10 +297,6 @@ template <class R, class P, class M, class... A> R __ftl_co_run(M&& mk, A&... __
   f->__h.resume = &__ftl_co_entry<P, B>;
   f->__h.release = &__ftl_co_free<P, B>;
   f->__h.dtor = &__ftl_co_dtor<P, B>;
-  if constexpr (__ftl_co_words<P>) {
-    ((void (**)(void*))f->__prs)[0] = &__ftl_co_resume_at<__ftl_co_poff<P>>;
-    ((void (**)(void*))f->__prs)[1] = &__ftl_co_destroy_at<__ftl_co_poff<P>>;
-  }
   try {
     if constexpr (sizeof...(A) && requires { P(__a...); }) {
       f->__h.spare = 1;

@@ -14,7 +14,7 @@ int main() {
     z = f;
     printf("%g %g\n", __real__ z, __imag__ z);
 }
-//: --stop=complex_types.is:Pair
+//: --hook=complex_types.is:Pair
 //= complex_types.is struct Pair
 struct Pair {
     int a, b;

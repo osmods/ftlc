@@ -610,7 +610,7 @@ struct Expr {
 #endif
     bool direct_list() const { return kind == ExprKind::InitList && bit_offset == 1; }
     static constexpr u8 reinterpreting = 2;
-    static constexpr u8 musttail_call = 1;
+    static constexpr u8 musttail_call = 1, never_inline_call = 3;  // bit_offset of a Call (the second: with Plugin::calls)
 
   private:
     static Vec<Expr*>* copy_list(const Vec<Expr*>& v);

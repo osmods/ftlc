@@ -2045,7 +2045,7 @@ struct ConstEval {
         }
         if (k == NatMalloc || k == NatNew) {
             if (v.size() != 1 && !(v.size() == 2 && k == NatNew)) return fail();
-            // (at a place: std::construct_at of the other library)
+            // (placement new, as the other library's std::construct_at has it)
             if (Plugin::library.on && v.size() == 2 && f->ty->params.size() == 2 && f->ty->params[1]->is_ptr()) return *out = v[1], true;
             if (v[0] < 0) return limit("an allocation of a negative size");
             *out = ptr_of(new_heap_block(usize(v[0])), 0);
@@ -3094,7 +3094,7 @@ bool Parser::image_relocs(ConstEval& ev, u32 b, Type* t, Var* self, const Vec<u3
         i64 idx = s == str_of.end() ? -1 : s->second;
         Var* target = nullptr;
         if (auto g = global_of.find(blk); idx < 0 && g != global_of.end()) target = g->second;
-        if (Plugin::abi.on && blk == b && self->global && !self->tls) target = self;  // (std::string points into itself)
+        if (Plugin::abi.on && blk == b && self->global && !self->tls) target = self;  // (g++'s std::string points into itself, and is a constant)
         if (i64 id = Plugin::function_pointers.on && idx < 0 && !target ? ev.fn_number(ptr) : 0)
             target = Plugin::function_pointers.variable(*this, id);
         if (idx < 0 && !target) return false;
