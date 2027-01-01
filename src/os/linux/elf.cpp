@@ -517,7 +517,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         if (v != i32(v)) fatal("{} too large for 32-bit addressing", what);
         patch32(at, u32(v));
     };
-    const u64 tp = glibc_bridge ? GlibcBridge::thread_pointer(tls_start, tls_align, tcb_addr) : tcb_addr;
+    const u64 tp = glibc_bridge || Plugin::whole.system_threads ? GlibcBridge::thread_pointer(tls_start, tls_align, tcb_addr) : tcb_addr;
     for (const Reloc& r : img.relocs) {
         switch (r.kind) {
             case RelocKind::A64Call26: {
@@ -703,7 +703,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     if (Plugin::whole.on)
         Plugin::whole.image(img, m, {.head = out, .tail = tail, .tail_off = data_off + data.size(), .data_off = data_off,
                                      .image_base = image_base, .text_off = text_off, .at = glob_addr, .live = glob_live,
-                                     .tls_start = tls_start, .tls_size = tls_size, .tls_init = tls_init, .tls_align = tls_align,
+                                     .tls_start = tls_start, .tls_size = tls_size, .tls_init = tls_init, .tls_align = tls_align, .thread_pointer = tp,
                                      .data_addr = data_addr, .end = data_addr + max<usize>(bss, max<usize>(data.size(), 1)),
                                      .align = segment_align}, image_at);
     const u8 pad[16] = {};

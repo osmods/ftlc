@@ -833,7 +833,8 @@ Expr* Parser::cplx_const(f64 re, f64 im, bool f, SrcLoc loc) {
 }
 
 bool Parser::cplx_const(Expr* e, f64* re, f64* im) {
-    if (Plugin::complex_types.on && is_cplx(e->ty) && is_ld(cplx_part(e->ty))) return false;
+    if (Plugin::complex_types.on && is_cplx(e->ty))
+        if (Type* p = cplx_part(e->ty); is_ld(p) || (e->kind == ExprKind::Var && !is_sf(p) && p->size == 16)) return false;
     if (e->kind == ExprKind::InitList && is_cplx(e->ty) && e->args().size() == 2
         && e->args()[0]->kind == ExprKind::Float && e->args()[1]->kind == ExprKind::Float) {
         *re = e->args()[0]->fval;
