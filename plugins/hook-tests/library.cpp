@@ -12,7 +12,9 @@
 //: --on=shared --hook=shared.thread_local_call
 //= shared.thread_local_call
 //= 3
-//: --on=objects -c --stop=objects.write
+//: --on=objects --hook=objects.write
+//= 3
+//: --on=objects -c --hook=objects.write
 //= objects.write out
 extern "C" int printf(const char*, ...);
 int global = 1;

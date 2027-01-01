@@ -424,7 +424,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
             const auto& g = m.globals[i];
             if (g.zero || !glob_live[i]) continue;
             for (auto& r : g.relocs) {
-                // (filled in when it is loaded)
+                // (a negative number is a function of another file: the loader writes its address here)
                 if (Plugin::function_pointers.on && r.global_index < 0 && r.string_index < 0 && r.addend < 0) continue;
                 at.push_back(glob_addr[i] + r.offset);
                 if (g.tls) at.push_back(at.back() + tls_init + 64);
@@ -701,9 +701,11 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
                         ro.size(), ro_addr, relro_off, relro.size(), relro_addr, dynamic_size, &glob_addr, &glob_live});
 #endif
     if (Plugin::whole.on)
-        Plugin::whole.image(img, m, {out, tail, data_off + data.size(), data_off, image_base, text_off, glob_addr, glob_live,
-                                      tls_start, tls_size, tls_init, tls_align, data_addr,
-                                      data_addr + max<usize>(bss, max<usize>(data.size(), 1)), segment_align}, image_at);
+        Plugin::whole.image(img, m, {.head = out, .tail = tail, .tail_off = data_off + data.size(), .data_off = data_off,
+                                     .image_base = image_base, .text_off = text_off, .at = glob_addr, .live = glob_live,
+                                     .tls_start = tls_start, .tls_size = tls_size, .tls_init = tls_init, .tls_align = tls_align,
+                                     .data_addr = data_addr, .end = data_addr + max<usize>(bss, max<usize>(data.size(), 1)),
+                                     .align = segment_align}, image_at);
     const u8 pad[16] = {};
     auto bytes = [](const void* p, usize n) { return StringView(static_cast<const char*>(p), n); };
 #if FTLC_CUDA

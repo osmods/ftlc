@@ -708,7 +708,7 @@ class Parser : TokenCursor, ParseState, SoftState {
                 peek_lim_ = 0;
             }
             if (has_coro_) has_exc_ = true, prog_.has_handlers = true;
-            // (one of another file may pass through this one)
+            // (an exception of another file may pass through this one)
             if (Plugin::exceptions.on && Plugin::shared.on) has_exc_ = true;
             if (has_coro_) coro_room = 2 * (toks_.size() - user_start) + 512 * co_words;
             sym_co_await_ = sym_aw;
@@ -6493,7 +6493,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         if (sym >= builtin_class_.size()) builtin_class_.resize(usize(sym) + 1 + sym / 4, 0);
         u8& c = builtin_class_[sym];
         if (!c) c = NameBuiltinKnown | (builtin_call_name(interner().name(sym)) ? NameBuiltin : 0);
-        // (the headers' functions)
+        // (with another library, names like strlen are its headers' functions, not builtins)
         if (Plugin::library.on && cxx() && (c & NameBuiltin) && interner().name(sym)[0] != '_' && !in_runtime())
             return false;
         return c & NameBuiltin;
