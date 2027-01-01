@@ -922,6 +922,18 @@ void Parser::skip_requires_clause() {
     }
 }
 
+// Is the identifier at toks_[k] the type in T (f(T)), not the name of the template td?
+bool Parser::type_before_parens(const TemplateDef* td, usize k) {
+    if (toks_[k + 1].kind != Tok::LParen) return false;
+    usize name = k + 2;
+    while (toks_[name].kind == Tok::Ident && toks_[name + 1].kind == Tok::ColonColon) name += 2;
+    if (toks_[name].kind != Tok::Ident || toks_[name + 1].kind != Tok::LParen) return false;
+    const Tok before = k > pos_ ? toks_[k - 1].kind : Tok::KwStatic;
+    return (before == Tok::KwStatic || before == Tok::KwInline || before == Tok::KwConstexpr || before == Tok::KwConst)
+        && closer(name + 1) + 1 == closer(k + 1)
+        && (is_type_start(k - pos_) || std::ranges::any_of(td->params, [&](auto& p) { return p.sym == toks_[k].sym; }));
+}
+
 bool Parser::var_template_decl(TemplateDef* td) {
     int ang = 0;
     auto past = [&](usize k, int& d) {
@@ -1526,6 +1538,10 @@ void Parser::member_template(Type* cls, TemplateDef* pre) {
         if (t.kind == Tok::Ident && toks_[k + 1].kind == Tok::LParen && toks_[k + 2].kind == Tok::Ident
             && ((toks_[k + 3].kind == Tok::RParen && toks_[k + 4].kind == Tok::LParen)
                 || toks_[k + 2].sym == S_operator)) {
+            first = false;
+            continue;
+        }
+        if (t.kind == Tok::Ident && t.sym != ctor_name && type_before_parens(td, k)) {
             first = false;
             continue;
         }
@@ -3423,6 +3439,7 @@ void Parser::template_decl(TemplateDef* pre) {
             && toks_[k + 3].kind == Tok::RParen && toks_[k + 4].kind == Tok::LParen && angles == 0)
 #endif
             continue;
+        if (t.kind == Tok::Ident && !owner && type_before_parens(td, k)) continue;
         if (t.kind == Tok::Ident && toks_[k + 1].kind == Tok::LParen && angles == 0 && parenthesized_member(k + 1)) continue;
         if (t.kind == Tok::Ident && toks_[k + 1].kind == Tok::LParen && angles == 0
             && (toks_[k + 2].kind == Tok::Star

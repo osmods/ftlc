@@ -2104,6 +2104,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         return interner().intern("operator " + Types::str(conv_cv_ ? Types::qual(to, conv_cv_) : to));
     }
     bool param_declarator_ = false;
+    bool in_parens_ = false;  // the declarator stands in parentheses: function_in_parens
     bool param_spec_ = false;
     bool primary_parens_ = false;
     u32 field_init_depth_ = 0;
@@ -4571,7 +4572,9 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool vector_size_marker(usize k) const;
     int member_names_type(usize from, usize colon, u32 m);
     bool base_names_type(Type* cls, u32 name);
-    bool list_is_parameter_decls(usize k);
+    bool list_is_parameter_decls(usize k, bool inner = false);
+    bool function_in_parens(usize k, bool in_block);
+    bool type_before_parens(const TemplateDef* td, usize k);
     bool an_arg_is_member_value(usize k);
     bool later_arg_is_value(usize k) const;
     bool later_arg_is_cast(usize k);
