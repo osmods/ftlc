@@ -12260,6 +12260,21 @@ bool Parser::nothrow_special(Type* t, int which, bool base) {
     }
     for (const BaseSpec& b : sd->bases)
         if (!nothrow_special(b.ty, which, true)) return false;
+    // A member's default value is known as an expression only: its conversion to the member's type can throw too.
+    auto converts = [](const Field& f) { return (f.init || f.init_pos) && (f.uses_this || !f.ty->is_scalar()); };
+    if (bool nx = true; which == 0 && sd->user_class && any_of(sd->fields, converts)) {
+        trait_probe('i', {t}, [&] {
+            Expr* seq = int_lit(0, int_type);
+            for (const Field& f : sd->fields) {
+                if (!converts(f)) continue;
+                Expr* obj = lvalue_of(t);
+                Expr* e = f.uses_this ? field_init_on(f, t, obj, seq, SrcLoc{}) : field_init(f, t);
+                if (e) seq = comma(seq, f.ty->is_scalar() ? e : init_member(lvalue_of(f.ty), e, SrcLoc{}));
+            }
+            return seq;
+        }, &nx);
+        if (!nx) return false;
+    }
     const Field* checked = nullptr;
     for (const Field& f : sd->fields) {
         if (which == 0 && (f.init_throws || (f.init && !no_throw(f.init)))) return false;
