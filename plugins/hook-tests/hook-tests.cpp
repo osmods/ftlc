@@ -344,7 +344,7 @@ bool hook_option(Options&, int, char** argv, int& i) {
         {"callables", &Plugin::callables.on}, {"exceptions", &Plugin::exceptions.on}, {"abi", &Plugin::abi.on},
         {"member_pointers", &Plugin::member_pointers.on}, {"library", &Plugin::library.on}, {"library_exceptions", &Plugin::library_exceptions.on},
         {"float128", &Plugin::float128.on},
-        {"whole.other_malloc", &Plugin::whole.other_malloc},
+        {"whole.other_malloc", &Plugin::whole.other_malloc}, {"whole.system_threads", &Plugin::whole.system_threads},
     };
     for (const auto& [name, on] : topics)
         if (a.substr(5) == name) *on = true;
