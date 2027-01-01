@@ -1,7 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
+//@cuda
+//@section cmath math.h complex random valarray
+//@else
 //@section cmath math.h
+//@end-cuda
 template <class A, class B> using __ftl_fp2_t = decltype(conditional_t<is_integral_v<A>, double, A>() + conditional_t<is_integral_v<B>, double, B>());
 template <class R> using __ftl_std_fp_t = conditional_t<is_same_v<R, _Float32> || is_same_v<R, _Float16> || is_same_v<R, __bf16>,
                                                 float, conditional_t<is_same_v<R, _Float64>, double, R>>;
@@ -14,7 +18,11 @@ using bfloat16_t = __bf16;
 using float128_t = _Float128;
 using float32_t = _Float32;
 using float64_t = _Float64;
+//@cuda
+//@section cmath math.h complex random valarray
+//@else
 //@section cmath math.h
+//@end-cuda
 template <class T> requires is_floating_point_v<T> constexpr T lerp(T a, T b, T t) {
   if ((a <= 0 && b >= 0) || (a >= 0 && b <= 0)) return t * b + (1 - t) * a;
   if (t == 1) return b;
@@ -113,16 +121,36 @@ __ftl_fp2_t<__ftl_fp2_t<A, B>, C> hypot(A x, B y, C z) {
   return __ftl_hypot3((R)x, (R)y, (R)z);
 }
 inline float fmin(float x, float y) { return fminf(x, y); }
+//@cuda
+inline double fmin(double x, double y) { return fmin<double, double>(x, y); }
+//@else
 inline double fmin(double x, double y) { return x < y || y != y ? x : y; }
+//@end-cuda
 template <class A, class B> requires(is_arithmetic_v<A> && is_arithmetic_v<B>) __ftl_fp2_t<A, B> fmin(A x, B y) {
   __ftl_fp2_t<A, B> a = x, b = y;
+//@cuda
+  if (__builtin_ftl_device()) return __builtin_fmin(a, b);
+  if (b != b) return a;
+  return a < b ? a : b;
+//@else
   return a < b || b != b ? a : b;
+//@end-cuda
 }
 inline float fmax(float x, float y) { return fmaxf(x, y); }
+//@cuda
+inline double fmax(double x, double y) { return fmax<double, double>(x, y); }
+//@else
 inline double fmax(double x, double y) { return x > y || y != y ? x : y; }
+//@end-cuda
 template <class A, class B> requires(is_arithmetic_v<A> && is_arithmetic_v<B>) __ftl_fp2_t<A, B> fmax(A x, B y) {
   __ftl_fp2_t<A, B> a = x, b = y;
+//@cuda
+  if (__builtin_ftl_device()) return __builtin_fmax(a, b);
+  if (b != b) return a;
+  return a > b ? a : b;
+//@else
   return a > b || b != b ? a : b;
+//@end-cuda
 }
 inline float nexttoward(float x, long double y) { return nexttowardf(x, y); }
 template <class T> requires is_integral_v<T> double nexttoward(T x, long double y) { return nexttoward((double)x, y); }
@@ -796,6 +824,10 @@ template <class T> class complex {
   T __re, __im;
   constexpr complex(const T& r = T(), const T& i = T()) : __re(r), __im(i) {}
   template <class U> constexpr explicit(sizeof(U) > sizeof(T)) complex(const complex<U>& o) : __re((T)o.real()), __im((T)o.imag()) {}
+//@cuda
+  template <class U> requires(is_same_v<U, __ftl_cplx> || is_same_v<U, __ftl_cplxf>)
+  constexpr complex(const U& z) : __re((T)z.re), __im((T)z.im) {}
+//@end-cuda
   constexpr T real() const { return __re; }
   constexpr T imag() const { return __im; }
   constexpr void real(T v) { __re = v; }
@@ -814,10 +846,27 @@ template <class T> class complex {
   constexpr complex& operator-=(const T& x) { __re -= x; return *this; }
   constexpr complex& operator*=(const T& x) { __re *= x; __im *= x; return *this; }
   constexpr complex& operator/=(const T& x) { __re /= x; __im /= x; return *this; }
+//@cuda
+  template <class X> constexpr complex& operator+=(const complex<X>& z) {
+    __re += z.real(); __im += z.imag(); return *this;
+  }
+  template <class X> constexpr complex& operator-=(const complex<X>& z) {
+    __re -= z.real(); __im -= z.imag(); return *this;
+  }
+  template <class X> constexpr complex& operator*=(const complex<X>& z) {
+    using C = complex<decltype(T() * X())>;
+    return *this = C(*this) *= C(z);
+  }
+  template <class X> constexpr complex& operator/=(const complex<X>& z) {
+    using C = complex<decltype(T() * X())>;
+    return *this = C(*this) /= C(z);
+  }
+//@else
   template <class X> requires(!is_same_v<X, T>) constexpr complex& operator+=(const complex<X>& z) { __re += (T)z.real(), __im += (T)z.imag(); return *this; }
   template <class X> requires(!is_same_v<X, T>) constexpr complex& operator-=(const complex<X>& z) { __re -= (T)z.real(), __im -= (T)z.imag(); return *this; }
   template <class X> requires(!is_same_v<X, T>) constexpr complex& operator*=(const complex<X>& z) { return *this *= complex((T)z.real(), (T)z.imag()); }
   template <class X> requires(!is_same_v<X, T>) constexpr complex& operator/=(const complex<X>& z) { return *this /= complex((T)z.real(), (T)z.imag()); }
+//@end-cuda
   constexpr complex& operator+=(const complex& z) { __re += z.__re; __im += z.__im; return *this; }
   constexpr complex& operator-=(const complex& z) { __re -= z.__re; __im -= z.__im; return *this; }
   constexpr complex& operator*=(const complex& z) {
@@ -870,7 +919,11 @@ template <class T> class complex {
       return complex((p + q * r) / t, (q - p * r) / t);
     }
     T ab = fa(a) < fa(b) || a != a ? fa(b) : fa(a), cd = fa(c) < fa(d) || c != c ? fa(d) : fa(c);
+//@cuda
+    int e = 0, k, bexp = lg(be);
+//@else
     int e = 0, k, bexp = 2 * L::digits + 1;
+//@end-cuda
     if (ab >= half) p /= 2, q /= 2, ab /= 2, e = 1;
     if (cd >= half) g /= 2, h /= 2, cd /= 2, e -= 1;
     if (ab <= low) p *= be, q *= be, ab *= be, e -= bexp;

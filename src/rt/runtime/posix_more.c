@@ -443,10 +443,18 @@ static char* __ftl_re_fold_range(char* q, int lo, int hi) {
   }
   return q;
 }
+//@cuda
+#define __FTL_RE_PLAIN_ESC 16
+#define __FTL_RE_NL_ALT 32
+//@end-cuda
 static char* __ftl_re_posix(const char* p, int cf, int* err) {
   char* o = (char*)malloc(strlen(p) * 8 + 32);
   char* q = o;
+//@cuda
+  int ere = cf & 1, nl = cf & 4, plain = cf & __FTL_RE_PLAIN_ESC, start = 1, lead = 1, quant = 0, depth = 0, r;
+//@else
   int ere = cf & 1, nl = cf & 4, start = 1, lead = 1, quant = 0, depth = 0, r;
+//@end-cuda
   for (; *p; p++) {
     int c = (unsigned char)*p, st = 0, ld = 0, was = quant;
     quant = 0;
@@ -510,10 +518,18 @@ static char* __ftl_re_posix(const char* p, int cf, int* err) {
         st = ld = k == '(' || k == '|';
         quant = k == '+' || k == '?';
       }
+//@cuda
+      else if (!plain && strchr("<>`'", k)) {
+//@else
       else if (strchr("<>`'", k)) {
+//@end-cuda
         *q++ = '\\', *q++ = (char)k;
         st = 1;
+//@cuda
+      } else if ((k >= '1' && k <= '9' && !(plain && ere)) || (!plain && strchr("wWsSbB", k))) {
+//@else
       } else if ((k >= '1' && k <= '9') || strchr("wWsSbB", k)) {
+//@end-cuda
         *q++ = '\\', *q++ = (char)k;
         st = k == 'b' || k == 'B';
         if (k <= '9' && p[1] >= '0' && p[1] <= '9') memcpy(q, "(?:)", 4), q += 4;
@@ -522,7 +538,12 @@ static char* __ftl_re_posix(const char* p, int cf, int* err) {
         if (strchr("^$\\.*+?()[]{}|/-", k)) *q++ = '\\';
         *q++ = (char)k;
       }
+//@cuda
+    } else if (c == '\n' && (cf & __FTL_RE_NL_ALT)) { *q++ = '|'; st = ld = 1; }
+    else if (c == '.') {
+//@else
     } else if (c == '.') {
+//@end-cuda
       const char* a = nl ? "[^\\n]" : "[\\s\\S]";
       while (*a) *q++ = *a++;
     } else if (ere && start && strchr("*+?{", c)) { *err = 13; free(o); return 0; }
@@ -553,14 +574,32 @@ static char* __ftl_re_posix(const char* p, int cf, int* err) {
   *q = 0;
   return o;
 }
+//@cuda
+int __ftl_rx_compile_posix(const char* pat, int cf, void** out, int* ngroups) {
+  int err = 0;
+//@else
 int regcomp(regex_t* re, const char* pat, int cf) {
   int err = 0, ng = 0;
+//@end-cuda
   char* t = __ftl_re_posix(pat, cf, &err);
   if (!t) return err;
+//@cuda
+  int e = __ftl_rx_compile(t, (long)strlen(t), ((cf & 2) ? 1 : 0) | ((cf & 4) ? 2 : 0) | 4, out, ngroups);
+  free(t);
+  return !e ? 0 : e == 1 ? 4 : e + 2;
+}
+int regcomp(regex_t* re, const char* pat, int cf) {
+  int ng = 0;
+//@end-cuda
   void* prog = 0;
+//@cuda
+  int e = __ftl_rx_compile_posix(pat, cf & 15, &prog, &ng);
+  if (e) return e;
+//@else
   int e = __ftl_rx_compile(t, (long)strlen(t), ((cf & 2) ? 1 : 0) | ((cf & 4) ? 2 : 0) | 4, &prog, &ng);
   free(t);
   if (e) return e == 1 ? 4 : e + 2;
+//@end-cuda
   memset(re, 0, sizeof(regex_t));
   re->__prog = prog;
   re->re_nsub = (unsigned long)(ng - 1);
