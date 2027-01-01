@@ -678,6 +678,10 @@ struct IncludePlan : Ftl::ProgramFiles {
     }
     i32 target_of(u32 f, StringView name, bool angle, bool next, bool closed, int* dir_at, String* found) {
         *found = !closed || name.empty() ? String() : search(f).resolve_include(name, angle, dir(f), next_from(f, next), dir_at);
+#ifdef FTLC_PLUGINS
+        // (gcc's need gcc's own builtins)
+        if (Ftl::Plugin::other_std && name.ends_with("intrin.h") && Ftl::builtin_header(name, true, angle)) return found->clear(), Builtin;
+#endif
         if (!found->empty()) return 0;
         if (name.empty() && !angle && closed) return EmptyName;
         if (Ftl::builtin_header(name, search_cxx[search_of[f]], angle)) return Builtin;

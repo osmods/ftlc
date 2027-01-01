@@ -190,14 +190,16 @@ inline fs::path library_source(const fs::path& rt, StringView name, StringView e
     return fs::is_directory(rt / name, error) ? rt / name : rt / (String(name) + String(ext));
 }
 
-inline String runtime_text(const fs::path& runtime, StringView arch, StringView os) {
+inline String runtime_text(const fs::path& runtime, StringView arch, StringView os, const std::vector<fs::path>& more) {
     fs::path rt = runtime.parent_path();
     String family(arch.starts_with("wasm") ? "wasm" : arch);
     auto part = [](const fs::path& path) {
         std::error_code error;
         return fs::is_regular_file(path, error) ? read(path) : String();
     };
-    return part(rt / "os" / (String(os) + "_sys.h")) + library_text(runtime, os) + part(rt / "arch" / (family + ".c"))
+    String plugins;
+    for (const fs::path& p : more) plugins += library_text(p, os);
+    return part(rt / "os" / (String(os) + "_sys.h")) + library_text(runtime, os) + plugins + part(rt / "arch" / (family + ".c"))
            + (os != "linux" && os != "wasi" ? part(rt / "os" / "linux.c") : String())
            + part(rt / "os" / (String(os) + ".c"));
 }
@@ -246,7 +248,7 @@ inline String strip_comments(StringView s) {
     return out;
 }
 
-inline String runtime_embed(const fs::path& rt, StringView target) {
+inline String runtime_embed(const fs::path& rt, StringView target, const std::vector<fs::path>& more = {}) {
     StringView arch = target.substr(0, target.find('-')), os = target.substr(target.find('-') + 1);
     String text = "namespace Ftl {\n";
     u64 hash = 1469598103934665603ull;
@@ -254,7 +256,7 @@ inline String runtime_embed(const fs::path& rt, StringView target) {
     for (StringView name : {"runtime_source", "prelude_source"}) {
         bool runtime = name == "runtime_source";
         fs::path path = library_source(rt, runtime ? "runtime" : "prelude", runtime ? ".c" : ".hpp");
-        String source = strip_comments(expand_marked_macros(runtime ? runtime_text(path, arch, os) : library_text(path, os)));
+        String source = strip_comments(expand_marked_macros(runtime ? runtime_text(path, arch, os, more) : library_text(path, os)));
         if (source.find(")FTLRT\"") != String::npos) throw std::runtime_error(path.string() + " contains the raw-string terminator");
         if (!runtime) hash *= prime;
         for (char c : source) hash = (hash ^ static_cast<u8>(c)) * prime;

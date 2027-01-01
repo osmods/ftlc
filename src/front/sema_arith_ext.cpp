@@ -18,6 +18,7 @@ Type* Parser::sf_type(u32 sym) {
 }
 
 Type* Parser::floatn_type(u32 sym) {
+    FTLC_HOOK(if (Plugin::itanium && sym == S___float128 && cxx() && !in_runtime()) return Plugin::hooks->float128_type(*this);)
     switch (sym) {
         case S__Float32: return float32_type;
         case S__Float64: return float64_type;
@@ -31,6 +32,8 @@ Type* Parser::floatn_type(u32 sym) {
 }
 
 Expr* Parser::sf_call(const Type* t, StringView op, Vec<Expr*> args, SrcLoc loc) {
+    FTLC_HOOK(if (Plugin::is_float128(t))
+        return Plugin::hooks->retyped(*this, rt128(String(sf_prefix(t)) + String(op), std::move(args), loc), Plugin::float128);)
     return rt128(String(sf_prefix(t)) + String(op), std::move(args), loc);
 }
 
@@ -238,6 +241,9 @@ Expr* Parser::to_sf(Expr* e, Type* t) {
     }
     e = rvalue(e);
     if (same_sf(e->ty, t)) return e;
+    // (__float128 and _Float128)
+    FTLC_HOOK(if (is_sf(e->ty) && e->ty->sd->name == t->sd->name)
+        return Plugin::hooks->retyped(*this, e, t);)
     if (is_cplx(e->ty)) return to_sf(cplx_part(e, 0), t);
     if (e->ty->is_enum) check_scoped_from(e, t);
     SrcLoc loc = e->loc;
@@ -270,6 +276,7 @@ Expr* Parser::to_sf(Expr* e, Type* t) {
         if (e->ty->size == 2) return to_sf(from_sf(e, double_type), t);
         Type* q = sf_type(S___ftl_f128);
         if (is_ld(e->ty)) e = sf_call(q, "from_ld", {e}, loc);
+        FTLC_HOOK(if (Plugin::is_float128(t)) return Plugin::hooks->retyped(*this, e, t);)
         static const char* const fns[] = {"to_ld", nullptr, "to_f16", "to_bf16"};
         return same_sf(t, q) ? e : sf_call(q, fns[sf_index(t)], {e}, loc);
     }
@@ -760,6 +767,7 @@ Expr* Parser::i128_to_scalar(Expr* e, Type* to) {
 }
 
 Type* Parser::cplx_type(Type* part) {
+    FTLC_HOOK(if (Type* t = Plugin::hooks ? Plugin::hooks->complex_type(*this, part) : nullptr) return t;)
     static const char* const sf[] = {"__ftl_cplx", "__ftl_cplxf128", "__ftl_cplxf16", "__ftl_cplxbf16"};
     const char* name = is_sf(part) ? sf[sf_index(part)] : part->kind == TypeKind::Float ? "__ftl_cplxf" : sf[0];
     auto it = tags_.find(interner().intern(name));
@@ -774,6 +782,7 @@ Type* Parser::cplx_common(Type* a, Type* b) {
 }
 
 Expr* Parser::cplx_make(Type* t, Expr* re, Expr* im, SrcLoc loc) {
+    FTLC_HOOK(if (Expr* e = Plugin::hooks ? Plugin::hooks->complex_make(*this, t, re, im, loc) : nullptr) return e;)
     Type* part = cplx_part(t);
     if (is_sf(part)) re = to_sf(re, part), im = to_sf(im, part);
     SfBits b;
@@ -818,6 +827,7 @@ Expr* Parser::cplx_const(f64 re, f64 im, bool f, SrcLoc loc) {
 }
 
 bool Parser::cplx_const(Expr* e, f64* re, f64* im) {
+    FTLC_HOOK(if (is_cplx(e->ty) && is_ld(cplx_part(e->ty))) return false;)
     if (e->kind == ExprKind::InitList && is_cplx(e->ty) && e->args().size() == 2
         && e->args()[0]->kind == ExprKind::Float && e->args()[1]->kind == ExprKind::Float) {
         *re = e->args()[0]->fval;
@@ -871,6 +881,7 @@ Expr* Parser::to_cplx(Expr* e, Type* t) {
     f64 cr, ci;
     if (fold_wide() && !is_sf(cplx_part(t)) && cplx_const(e, &cr, &ci)) return cplx_lit(cr, ci, t, loc);
     if (is_cplx(e->ty) && e->ty->sd == t->sd) return reinterpret128(e, t);
+    FTLC_HOOK(if (Expr* c = Plugin::hooks ? Plugin::hooks->to_complex(*this, e, t) : nullptr) return c;)
     Type* part = cplx_part(t);
     if (is_cplx(e->ty) && (is_sf(part) || is_sf(cplx_part(e->ty)))) {
         if (e->kind == ExprKind::InitList) return cplx_make(t, e->args()[0], e->args()[1], loc);
@@ -952,7 +963,8 @@ Expr* Parser::cplx_binary(ExprKind op, Expr* l, Expr* r, SrcLoc loc) {
         if (consts) return cplx_lit(x, y, R, loc);
     }
     if (f32 && op == ExprKind::Mul)
-        return rt128("__ftl_cmulf", {to_cplx(l, cplx_type(float_type)), to_cplx(r, cplx_type(float_type))}, loc);
+        return FTLC_HOOK(to_cplx)(
+            rt128("__ftl_cmulf", {to_cplx(l, cplx_type(float_type)), to_cplx(r, cplx_type(float_type))}, loc) FTLC_HOOK(, R));
     return to_cplx(rt128(fn, {a, b}, loc), R);
 }
 
@@ -1216,6 +1228,8 @@ Expr* Parser::cast_full(Expr* e, Type* to, bool expl) {
 }
 
 Expr* Parser::scalar_cast(Expr* e, Type* to) {
+    FTLC_HOOK(if (Plugin::fn_addresses && e->kind == ExprKind::Int && e->ival && Plugin::to_function(e->ty) != Plugin::to_function(to))
+        return un(ExprKind::Cast, to, e);)
     if (e->kind == ExprKind::Int && to->is_integer() && !(e->ty->is_ptr() && e->ty->base->kind == TypeKind::Func))
         return int_lit(wrap_int(e->ival, to), to, e->loc);
     if (e->kind == ExprKind::Int && to->kind == TypeKind::Ptr) return int_lit(e->ival, to, e->loc);

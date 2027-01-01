@@ -38,9 +38,6 @@
 #include "plugin/collect.cpp"
 #include "plugin/load.cpp"
 #include "plugin/emit.cpp"
-#if defined(FTLC_PLUGINS)
-#include "ftlc_plugins.inc"
-#endif
 #include "front/explain_std.cpp"
 #include "front/diagnose.cpp"
 #include "front/type_display.cpp"
@@ -137,6 +134,9 @@
 #include "driver/vscode.cpp"
 #include "driver/upgrade.cpp"
 #include "driver/main.cpp"
+#if defined(FTLC_PLUGINS)
+#include "ftlc_plugins.inc"
+#endif
 #include "runtime_embed.cpp"
 #include "libimage_embed.cpp"
 static_assert(Ftl::lib_image_layout == Ftl::layout_hash);

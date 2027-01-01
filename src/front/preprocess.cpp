@@ -2456,6 +2456,7 @@ struct Preprocessor {
         return x87_long_double ? 1 : 2;
     }
     void predefine_flags() {
+        FTLC_HOOK(if (Plugin::other_std && lex_options.cxx) Plugin::hooks->predefined(*this);)
         if (x87_long_double) int_macro("__FTL_X87_LONG_DOUBLE", 1);
         if (!lex_options.cxx && gnu89_inline) {
             macros.erase(interner().intern("__GNUC_STDC_INLINE__"));

@@ -945,6 +945,7 @@ void Parser::define_forward_template(TemplateDef* old, ThinVec<TParamDef> params
             waits |= e->kind == EntryKind::Template && static_cast<TemplateDef*>(e->p)->class_fwd;
     bool quiet = old->runtime && !waits;
     waits |= quiet;
+    FTLC_HOOK(waits |= Plugin::other_std && !old->runtime;)  // (an explicit specialization can follow)
     for (Type* st : pending) {
         for (usize i = 0; i < st->sd->bindings.size() && i < old->params.size(); ++i)
             st->sd->bindings[i].first = old->params[i].sym;
@@ -1384,6 +1385,8 @@ bool Parser::member_specialization(Type* own) {
                 if (!best && m->name == conv && !m->params.empty() && m->params[0].is_type)
                     best = m, best_args = {{to, 0}};
         if (!best) return false;
+        FTLC_HOOK(if (Plugin::class_tables && Plugin::hooks->instantiate_template(*this, best, template_args(best, best_args), true))
+            return true;)
         best->member_specs.push_back({targ_key(template_args(best, best_args)), at});
         skip_declaration();
         return true;
@@ -1495,6 +1498,7 @@ bool Parser::member_specialization(Type* own) {
         }
     }
     auto add_spec = [&](TemplateDef* m, const Vec<TArg>& args) {
+        FTLC_HOOK(if (Plugin::class_tables && Plugin::hooks->instantiate_template(*this, m, args, true)) return true;)
         String key = targ_key(args);
         if (!deleted) {
             if (has_body || none_of(m->member_specs, [&](const auto& sp) { return sp.first == key; }))
@@ -1521,6 +1525,9 @@ bool Parser::member_specialization(Type* own) {
                     nf->queued = true, lazy_queue_.push_back(nf);
                 pos_ = sv;
             }
+#ifdef FTLC_PLUGINS
+            else if (Plugin::class_tables && !old && has_body) Plugin::hooks->instantiate_template(*this, m, args, false);
+#endif
         } else if (!in_runtime()) deleted_member_specs_[m].push_back({std::move(key), reason}), deleted_templates_ = true;
         if (m->is_ctor && has_body) skip_method_body();
         else skip_declaration();
@@ -3167,6 +3174,7 @@ void Parser::type_key_to(Type* t, String& k) {
         type_key_to(plain.kind == TypeKind::Long ? plain.base : &plain, k);
         return;
     }
+    FTLC_HOOK(if (t->kind == TypeKind::Struct && Plugin::is_float128(t)) return k += "__float128", void();)
     if (c_enum_keys_ && (t->is_enum || t->kind == TypeKind::UInt) && !t->chr && !scoped_enum(t)) [[unlikely]]
         if (const char* s = t->kind == TypeKind::Int || t->kind == TypeKind::UInt ? "int" : Types::scalar_str(t)) {
             k += s;
@@ -3644,6 +3652,7 @@ Vec<TArg> Parser::parse_template_arg_list(TemplateDef* td_in, const Vec<Template
                     Type* t = static_cast<Type*>(e->p);
                     if (t->kind == TypeKind::TParam && t->pack && !t->ntv) tpk = t;
                 }
+            FTLC_HOOK(if (Plugin::naming && !tt_param && Plugin::hooks->exact_value(*this, v, type_param)) continue;)
             if (tpk) {
                 pos_ += 2;
                 if (tpk->count == Type::unknown_count) {
@@ -5340,6 +5349,10 @@ Type* Parser::instantiate_class(TemplateDef* td, Vec<TArg> args) {
                        || (!a.ty && !a.tt() && !a.obj() && a.vph == 2) || (a.tt() && a.tt()->ttp_index >= 0);
                });
     if (dep) {
+#ifdef FTLC_PLUGINS
+        if (Plugin::naming && !td->runtime && td->ttp_index < 0 && args.size() < td->params.size() && !td->params.back().is_pack)
+            args = template_args(td, std::move(args));
+#endif
         Type* t = dep_type();
         t->tmpl = td;
         for (const TArg& a : args) {
@@ -6852,9 +6865,12 @@ Func* Parser::instantiate_func(TemplateDef* td, const Vec<TArg>& args) {
         if (td->deleted && interner().name(f->method).starts_with("operator ")) deleted_convs_.insert(f);
         f->inst_depth = inst_depth;
         td->func_inst.emplace(std::move(key), f), ++td->func_epoch;
+        FTLC_HOOK(if (Plugin::class_tables) Plugin::hooks->instance(*this, f, nullptr, td, args);)
         f->on_placeholders = pattern_undo.v && any_dependent(args);
         f->tmpl_inst = true;
         f->inst_of = td;
+        FTLC_HOOK(if (Plugin::class_tables && member_spec)
+            Plugin::hooks->specialized(*this, nullptr, f, nullptr, 0, is_inline || is_constexpr || is_consteval);)
         return leave(f);
     }
     decl_types_lazy_ = !td->runtime;
@@ -6941,6 +6957,7 @@ Func* Parser::instantiate_func(TemplateDef* td, const Vec<TArg>& args) {
     prog_.funcs.push_back(f);
     f->inst_depth = inst_depth;
     td->func_inst.emplace(std::move(key), f), ++td->func_epoch;
+    FTLC_HOOK(if (Plugin::class_tables) Plugin::hooks->instance(*this, f, nullptr, td, args);)
     f->on_placeholders = pattern_undo.v && any_dependent(args);
     f->inst_of = td;
     pop_scope();
@@ -7157,8 +7174,10 @@ void Parser::build_pattern(TemplateDef* td) {
             ds.ty = dep_type();
         }
         u32 name;
+        FTLC_HOOK(if (Plugin::naming == td && ds.is_auto) ds.ty = Plugin::hooks->exact_auto(*this, ds.ty, ds.cv, ds.decltype_auto);)
         td->pattern = declarator(ds, &name, &params);
     }
+    FTLC_HOOK(if (Plugin::naming == td) Plugin::hooks->exact_constraints(*this, td);)
     in_pattern_ = sv_pat;
     sfinae_fail_ = sv_fail;
     for (Var* p : params) td->pattern_defaults.push_back(p->dflt_pos != 0);
@@ -7522,7 +7541,8 @@ int Parser::deduce_call_list(Deduction& d, TemplateDef* td, Type* bp, Expr* e, D
     const Vec<Expr*>& il = e->args();
     if (il.empty()) return -1;
     static const u32 il_sym = interner().intern("initializer_list");
-    if (bp->kind == TypeKind::Dep && bp->tmpl && bp->tmpl->runtime && bp->tmpl->name == il_sym && !bp->params.empty()
+    if (bp->kind == TypeKind::Dep && bp->tmpl && (bp->tmpl->runtime FTLC_HOOK(|| bp->tmpl->ns == Plugin::std_ns))
+        && bp->tmpl->name == il_sym && !bp->params.empty()
         && bp->params[0]) {
         for (Expr* x : il)
             if (deduce_call_arg(d, td, bp->params[0], x, why) == 0) return 0;

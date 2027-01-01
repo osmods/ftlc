@@ -188,6 +188,7 @@ struct SymbolData {
             work.push_back(r.index);
         }
     }
+    FTLC_HOOK(if (Plugin::dynamic_image) Plugin::hooks->live(m, glob_live, work);)
     while (!work.empty()) {
         i32 g = take_back(work);
         for (auto& r : m.globals[g].relocs) {
@@ -225,14 +226,15 @@ StartFixups start_fixups(const LinkImage& img, const IR::Module& m) {
 }
 
 usize text_start(const LinkImage& img) {
-    usize align = max<usize>(img.code_align, 16), headers = (img.pie ? 8 : 4) + 3 * glibc_bridge;
+    usize align = max<usize>(img.code_align, 16), headers = (img.pie ? 8 : 4) + 3 * glibc_bridge FTLC_HOOK(+ Plugin::image_headers);
     return target_os_windows ? page : (64 + headers * 56 + align - 1) & ~(align - 1);
 }
 
 void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     const u64 image_base = img.pie ? 0 : fixed_image_base;
     const StartFixups need = start_fixups(img, m);
-    [[maybe_unused]] const u16 headers = u16(4 + 3 * glibc_bridge + img.pie + need.relocates() + 2 * need.relro);
+    [[maybe_unused]] const u16 headers =
+        u16(4 + 3 * glibc_bridge + img.pie + need.relocates() + 2 * need.relro FTLC_HOOK(+ Plugin::image_headers));
     usize text_off = text_start(img);
     usize text_end = text_off + img.code_size;
     const u64 segment_align = img.pie ? need.image_align() : page;
@@ -340,6 +342,9 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
             const auto& g = m.globals[i];
             if (g.zero || !glob_live[i]) continue;
             for (auto& r : g.relocs) {
+                // (filled in when it is loaded)
+                FTLC_HOOK(if (Plugin::hooks && r.global_index < 0 && r.string_index < 0 && r.addend < 0)
+                    continue;)
                 at.push_back(glob_addr[i] + r.offset);
                 if (g.tls) at.push_back(at.back() + tls_init + 64);
             }
@@ -365,6 +370,14 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         const auto& g = m.globals[i];
         if (g.zero || !glob_live[i]) continue;
         for (auto& r : g.relocs) {
+#ifdef FTLC_PLUGINS
+            if (Plugin::hooks && r.global_index < 0 && r.string_index < 0) {
+                const i64 pos = Plugin::hooks->function_at(m, r.addend);
+                const u64 at = pos >= 0 ? image_base + text_off + u64(pos) : 0;
+                std::memcpy(image_at(glob_addr[i]) + r.offset, &at, 8);
+                continue;
+            }
+#endif
             u64 v = (r.global_index >= 0 ? glob_addr[r.global_index] : str_addr[r.string_index])
                 + u64(r.addend);
             std::memcpy(image_at(glob_addr[i]) + r.offset, &v, 8);
@@ -574,6 +587,12 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         append_symbols(out, tail, data_off + data.size(), img, m,
                        {image_base, text_off, data_off, data.size(), max<usize>(bss, data.size()), data_addr, ro_off,
                         ro.size(), ro_addr, relro_off, relro.size(), relro_addr, dynamic_size, &glob_addr, &glob_live});
+#ifdef FTLC_PLUGINS
+    if (Plugin::hooks)
+        Plugin::hooks->image(img, m, {out, tail, data_off + data.size(), data_off, image_base, text_off, glob_addr, glob_live,
+                                      tls_start, tls_size, tls_init, tls_align, data_addr,
+                                      data_addr + max<usize>(bss, max<usize>(data.size(), 1)), segment_align}, image_at);
+#endif
     const u8 pad[16] = {};
     auto bytes = [](const void* p, usize n) { return StringView(static_cast<const char*>(p), n); };
     write_output_file(path,

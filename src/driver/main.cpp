@@ -224,6 +224,9 @@ struct LinkFlags {
     bool common = false;
     bool frame_pointer = false;
     bool pie = false;
+#ifdef FTLC_PLUGINS
+    bool fn_addresses = false;
+#endif
 };
 
 struct Options {
@@ -916,6 +919,7 @@ Options parse_args(int argc, char** argv) {
     bool stack_size = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strncmp(argv[i], "--std=", 6) == 0) ++argv[i];
+        FTLC_HOOK(if (Ftl::Plugin::hooks && Ftl::Plugin::hooks->option(o, argc, argv, i)) continue;)
         if (argv[i][0] != '-') {
             o.inputs.push_back(argv[i]), o.input_langs.push_back(o.lang);
             continue;
@@ -1289,6 +1293,8 @@ Options parse_args(int argc, char** argv) {
         }
         else o.inputs.push_back(argv[i]), o.input_langs.push_back(o.lang);
     }
+    FTLC_HOOK(Ftl::Plugin::cxx_year = cxx_year;)
+    FTLC_HOOK(if (Ftl::Plugin::hooks) Ftl::Plugin::hooks->options(o);)
     if (o.link.wrapv) Ftl::sanitize.checks &= ~(Ftl::SanSignedOverflow | Ftl::SanShiftBase);
     else if (trapv) Ftl::sanitize.checks |= Ftl::SanSignedOverflow, Ftl::sanitize.abort |= Ftl::SanSignedOverflow;
     if (o.link.hardened && !ssp_given) o.link.ssp_strong = true;
@@ -1298,7 +1304,7 @@ Options parse_args(int argc, char** argv) {
         note_no_effect(pie_flag + " has no effect with -fdlopen: the program loads at a fixed address");
     if (o.link.glibc_bridge && !static_flag.empty())
         note_no_effect("-static has no effect with -fdlopen: the program is a dynamic executable that glibc's loader starts");
-    if (!pic_option.empty() && !o.link.pie && !Ftl::target_os_macos)
+    if (!pic_option.empty() FTLC_HOOK(&& !(Ftl::Plugin::hooks && o.compile_only)) && !o.link.pie && !Ftl::target_os_macos)
         note_no_effect(pic_option + (Ftl::target_can_pie ? " only defines its macros: -pie makes a position-independent executable"
                                                          : " has no effect: FTLC's executables load at a fixed address"));
     if (o.link.hardened && !ssp_given && !Ftl::target_has_stack_protector)
@@ -1953,6 +1959,9 @@ constexpr LinkFlagField link_flag_fields[] = {
     {"sspall", &LinkFlags::ssp_all, false},      {"hardened", &LinkFlags::hardened, false},
     {"common", &LinkFlags::common, false},       {"glibcbridge", &LinkFlags::glibc_bridge, false},
     {"fp", &LinkFlags::frame_pointer, false},
+#ifdef FTLC_PLUGINS
+    {"fnaddr", &LinkFlags::fn_addresses, false},
+#endif
 };
 
 void code_flags(const Options& opt) {
@@ -1962,6 +1971,7 @@ void code_flags(const Options& opt) {
     Ftl::plain_char_signed = !l.unsigned_char, Ftl::signed_wrap = l.wrapv;
     Ftl::rounding_math = l.rounding_math;
     Ftl::glibc_bridge = l.glibc_bridge;
+    FTLC_HOOK(if (Ftl::Plugin::hooks) Ftl::Plugin::hooks->flags(l);)
 }
 
 bool runtime_library(StringView n) {
@@ -2151,6 +2161,7 @@ Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* d
         u.src = asm_as_c(lang == Options::Lang::Asm ? u.src
                                                     : asm_main_lines(asm_preprocess(opt, path, u.src, true), path));
     if (opt.strict_ansi & (u.cxx ? 2 : 1)) u.predefs.insert(0, "#define __STRICT_ANSI__ 1\n");
+    FTLC_HOOK(if (Ftl::Plugin::other_std) Ftl::Plugin::hooks->unit(u.cxx, opt.strict_ansi & (u.cxx ? 2 : 1), &u.include_dirs, u.predefs);)
     u.c_stdc_version = opt.c_stdc_version, u.c_before_c23 = opt.c_before_c23, u.gnu89_inline = opt.gnu89_inline;
     u.x87_long_double = i8(opt.x87_long_double), u.zmm = opt.zmm, u.macro_prefix_map = opt.macro_prefix_map;
     u.strict_std = opt.strict_std;
@@ -3160,6 +3171,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     } else {
         cxx = input_lang(opt, opt.input) == Options::Lang::Cxx;
         if (opt.strict_ansi & (cxx ? 2 : 1)) opt.predefs.insert(0, "#define __STRICT_ANSI__ 1\n");
+        FTLC_HOOK(if (Plugin::other_std) Plugin::hooks->unit(cxx, opt.strict_ansi & (cxx ? 2 : 1), nullptr, opt.predefs);)
         String head = opt.predefs, isa_lines;
         const u64 head_isa = opt.isa;
         if constexpr (Ftl::target_is_x64) isa_lines = isa_predefs(head_isa), head.insert(0, isa_lines);
@@ -3221,6 +3233,10 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     auto [img, img_size] = library_image();
     const char* lib_from = Ftl::debug_env().libimage ? "image (FTLC_LIBIMAGE)" : "image (embedded)";
     LibraryLoad load;
+#ifdef FTLC_PLUGINS
+    // (g++'s header doesn't ask for it; read when a coroutine needs it)
+    if (Plugin::other_std && cxx && !contains(sel.headers, StringView("coroutine"))) sel.headers.push_back("coroutine");
+#endif
     bool from_image = load_library_image(img, img_size, cxx, opt.strict_std, sel.headers, sel.all, lx, load,
                                          !Ftl::debug_env().libimage);
     if (!from_image) {
@@ -3406,7 +3422,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         diag_summary();
         return 0;
     }
-    if (object) {
+    if (object FTLC_HOOK(&& !Plugin::objects)) {
         Unit& u = (*units)[0];
         UnorderedSet<StringView> seen;
         char hex[24];
@@ -3558,7 +3574,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     if (facts) IR::Facts::on = true, IR::Facts::begin(mod);
     String kept;
     bool same_program = false;
-    if (cache_session && !opt.emit_ir && undefined_uses.empty() && !co.debug && !inline_notes
+    if (cache_session && !opt.emit_ir FTLC_HOOK(&& !Ftl::Plugin::fn_addresses) && undefined_uses.empty() && !co.debug && !inline_notes
         && IR::module_key(mod, cache_session->program)) {
         Hasher h;
         h.field("ftlc program 1").field(cache_session->funcs.salt);
@@ -3636,6 +3652,17 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     }
     if (cache_session) cache_session->inputs_done();
     String exe_bytes;
+#ifdef FTLC_PLUGINS
+    if (Plugin::objects) {
+        if (cache_session) Ftl::output_copy = &exe_bytes;
+        Plugin::hooks->object(exe, object, opt.opt_level);
+        Ftl::output_copy = nullptr;
+        if (cache_session) cache_session->wrote('f', object, std::move(exe_bytes));
+        if (opt.deps) object_deps();
+        diag_summary();
+        return 0;
+    }
+#endif
     if (reuse_program) {
         Ftl::write_output_file(opt.output.c_str(), {StringView(kept)}, true);
         exe_bytes = std::move(kept);
@@ -3849,6 +3876,7 @@ bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache:
         if (a.starts_with("-m") && a.ends_with("=native"))
             h.add_u64(isa_native()), p.add_u64(isa_native()), flags.add_u64(isa_native());
     }
+    FTLC_HOOK(if (Ftl::Plugin::hooks) Ftl::Plugin::hooks->key(h);)
     key = h.finish();
     pack = p.finish();
     if (related) (*related)[1] = flags.finish(), (*related)[0] = flags.field(cwd).finish();
@@ -4236,6 +4264,10 @@ int compile_main(Options& opt) {
         }
         return status;
     }
+#ifdef FTLC_PLUGINS
+    auto aside = [&](const char* what, const std::function<int()>& f) { return forked(what, f); };
+    if (int status = 0; Plugin::hooks && Plugin::hooks->link_objects(opt, aside, status)) return status;
+#endif
     Vec<Vec<Unit>> lib_units(opt.libs.size());
     Vec<String> lib_paths(opt.libs.size());
     bool libs_linked = false;

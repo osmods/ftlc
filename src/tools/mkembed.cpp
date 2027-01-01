@@ -38,10 +38,11 @@ int main(int argc, char** argv) {
             std::printf("rtmemo: %s\n", summary.c_str());
             return 0;
         }
-        if (argc < 3 || argc > 4) die("usage: mkembed SRC GEN [ARCH-OS] | mkembed --rtmemo RECORDS GEN");
+        if (argc < 3) die("usage: mkembed SRC GEN [ARCH-OS [PLUGIN-RUNTIME...]] | mkembed --rtmemo RECORDS GEN");
         fs::path src = argv[1], gen = argv[2];
         fs::create_directories(gen);
-        write_if_changed(gen / "runtime_embed.cpp", Embed::runtime_embed(src / "rt", argc == 4 ? argv[3] : "x64-linux"));
+        write_if_changed(gen / "runtime_embed.cpp",
+            Embed::runtime_embed(src / "rt", argc > 3 ? argv[3] : "x64-linux", {argv + std::min(argc, 4), argv + argc}));
         std::vector<fs::path> files;
         for (const auto& entry : fs::recursive_directory_iterator(src))
             if (entry.is_regular_file() && !entry.path().filename().string().contains(".extracted"))

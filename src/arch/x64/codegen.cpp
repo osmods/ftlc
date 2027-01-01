@@ -341,6 +341,7 @@ struct MemRef {
 #endif
 class FuncGen : public FuncAlloc<FuncGen> {
     friend class FuncAlloc<FuncGen>;
+    FTLC_HOOK(friend struct PluginFuncGen;)
 #ifdef FTL_CHECKED
 #include "arch/x64/codegen_check.h"
 #endif
@@ -1336,7 +1337,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
             Block* b = u.add->block;
             if (!before.empty() && before[0].first->block != b) flush();
             Inst* base;
-            bool anchored = !u.value && symbols[u.at].size() > own_bases && only_address(u.add);
+            // (no relocation of a .o file says how far data is from the program's start)
+            bool anchored = FTLC_HOOK(!Plugin::objects &&) !u.value && symbols[u.at].size() > own_bases && only_address(u.add);
             if (!anchored && u.at == b) continue;
             if (anchored) {
                 Inst* anchor = base_at(u.at, nullptr);
@@ -5408,6 +5410,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     bool tail_frame_ok(const Inst* c) const {
         const String& name = c->callee->name;
         if (f_.calls_setjmp || IR::returns_twice(name)) return false;
+        FTLC_HOOK(if (Plugin::dynamic_image && Plugin::hooks->stays_call(*this, c)) return false;)
         return !allocas_escape();
     }
     [[gnu::noinline]] static bool o0_tail(const Inst* c) { return c->musttail && !o0_dispatch(c); }
@@ -8222,6 +8225,14 @@ class FuncGen : public FuncAlloc<FuncGen> {
                         a_.push(R11);
                     }
                 }
+#ifdef FTLC_PLUGINS
+                if (Plugin::dynamic_image && Plugin::hooks->thread_local_call(*this, i)) {
+                    call_moves_ = std::move(moves);
+                    release_tmps();
+                    finish(i, RAX);
+                    return restore_after_call(i);
+                }
+#endif
                 parallel_move(moves);
                 call_moves_ = std::move(moves);
                 release_tmps();
@@ -9735,6 +9746,7 @@ Executable::CodeFacts Executable::code_facts(const IR::Function& f) {
 }
 
 void Executable::write(const char* path) {
+    FTLC_HOOK(if (Plugin::hooks) Plugin::hooks->link(*this);)
     IR::Module& m = *m_;
     Image& img = s_->img;
     usize code = img.a.code.size() + 512, relocs = img.link.relocs.size() + 16;
@@ -9778,6 +9790,7 @@ void Executable::write(const char* path) {
 #if defined(FTL_OS_WINDOWS)
     append_host_thunks(img, m);
 #endif
+    FTLC_HOOK(if (Plugin::hooks) Plugin::hooks->code(*this);)
     if (img.link.pie) emit_relocate(img);
     img.link.code = img.a.code.data(), img.link.code_size = img.a.code.size();
     write_executable(path, img.link, m);

@@ -898,6 +898,7 @@ struct Module {
     Vec<Pair<Function*, String>> host_exports;
     Vec<Pair<Function*, Function*>> callbacks;
     i64 fn_ids = 0;
+    FTLC_HOOK([[no_unique_address]] Plugin::State plugin;)
     Vec<i32> const_pool;
     UnorderedMap<u64, Vec<i32>> const_pool_index;
     Vec<DebugType> debug_types;

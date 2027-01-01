@@ -11,6 +11,8 @@
 #include "front/ldouble.h"
 #include "front/unsupported.h"
 #include "front/libimage.h"
+// of what a class's number, or the address of its table, is
+#define FTLC_CLASS_WORD (FTLC_HOOK(Plugin::class_tables ? long_type :) int_type)
 
 namespace Ftl {
 
@@ -571,6 +573,7 @@ static_assert(std::is_trivially_copyable_v<ParseState> && std::is_trivially_copy
 
 class Parser : TokenCursor, ParseState, SoftState {
     friend struct ConstEval;
+    friend struct PluginParser;
     friend struct Loader;
     friend struct ViewMaker;
 
@@ -642,6 +645,9 @@ class Parser : TokenCursor, ParseState, SoftState {
                 peek_lim_ = 0;
             }
             if (has_coro_) has_exc_ = true, prog_.has_handlers = true;
+            // (one of another file may pass through this one)
+            FTLC_HOOK(if (Plugin::class_tables && Plugin::dynamic_image)
+                has_exc_ = true;)
             if (has_coro_) coro_room = 2 * (toks_.size() - user_start) + 512 * co_words;
             sym_co_await_ = sym_aw;
             sym_co_yield_ = sym_y;
@@ -4485,9 +4491,12 @@ class Parser : TokenCursor, ParseState, SoftState {
     static bool same_sf(const Type* a, const Type* b) { return a->is_struct() && b->is_struct() && a->sd == b->sd; }
     bool is_number(Type* t) const { return t->is_arith() || is_i128(t) || is_sf(t); }
     static const SfFormat& sf_format(const Type* t) { return sf_formats[sf_index(t)]; }
+    FTLC_HOOK(Expr* order_in(Expr* e) { return Plugin::other_std ? Plugin::hooks->ordering_in(*this, e) : e; })
+    FTLC_HOOK(Expr* order_out(Expr* e, Type* as = nullptr) { return Plugin::other_std ? Plugin::hooks->ordering_out(*this, e, as) : e; })
     const char* sf_name(const Type* t) const {
         static const char* const names[] = {"long double", "_Float128", "_Float16", "__bf16"};
         static const char* const cxx_names[] = {"long double", "_Float128", "_Float16", "std::bfloat16_t"};
+        FTLC_HOOK(if (Plugin::is_float128(t)) return "__float128";)
         return (cxx() ? cxx_names : names)[sf_index(t)];
     }
     static const char* sf_prefix(const Type* t) {
@@ -4557,7 +4566,10 @@ class Parser : TokenCursor, ParseState, SoftState {
     static Expr* sf_excess(const Expr* e);
     Expr* sf_from_f32(Type* t, Expr* x, SrcLoc loc);
     Expr* sf_binary(ExprKind op, Expr* l, Expr* r, SrcLoc loc);
-    Expr* rt128(StringView name, Vec<Expr*> args, SrcLoc loc) { return call_func(rt(name), std::move(args), loc); }
+    Expr* rt128(StringView name, Vec<Expr*> args, SrcLoc loc) {
+        FTLC_HOOK(if (Plugin::hooks) name = Plugin::hooks->complex_function(*this, name, args);)
+        return call_func(rt(name), std::move(args), loc);
+    }
     Type* int128_type(bool uns);
     bool is_i128(Type* t) const { return t->is_struct() && (t->sd->name == S___ftl_u128 || t->sd->name == S___ftl_i128); }
     bool i128_unsigned(Type* t) const { return t->sd->name == S___ftl_u128; }
@@ -4594,8 +4606,12 @@ class Parser : TokenCursor, ParseState, SoftState {
     Expr* cplx_make(Type* t, Expr* re, Expr* im, SrcLoc loc);
     Expr* cplx_part(Expr* e, u32 i);
     Expr* cplx_unary(const char* op, Expr* a, SrcLoc loc);
-    [[gnu::always_inline]] bool is_cplx(Type* t) const { return t->is_struct() && t->sd->name - S___ftl_cplx < 5u; }
-    bool is_cplx_f(Type* t) const { return t->is_struct() && t->sd->name == S___ftl_cplxf; }
+    [[gnu::always_inline]] bool is_cplx(Type* t) const {
+        return t->is_struct() && (t->sd->name - S___ftl_cplx < 5u FTLC_HOOK(|| (Plugin::hooks && Plugin::hooks->complex(t))));
+    }
+    bool is_cplx_f(Type* t) const {
+        return t->is_struct() && (t->sd->name == S___ftl_cplxf FTLC_HOOK(|| (is_cplx(t) && t->sd->fields[0].ty->size == 4)));
+    }
     Expr* cplx_lit(f64 re, f64 im, Type* t, SrcLoc loc);
     Expr* cplx_const(f64 re, f64 im, bool f, SrcLoc loc);
     bool cplx_const(Expr* e, f64* re, f64* im);
@@ -5710,6 +5726,9 @@ class Parser : TokenCursor, ParseState, SoftState {
         if (sym >= builtin_class_.size()) builtin_class_.resize(usize(sym) + 1 + sym / 4, 0);
         u8& c = builtin_class_[sym];
         if (!c) c = NameBuiltinKnown | (builtin_call_name(interner().name(sym)) ? NameBuiltin : 0);
+        // (the headers' functions)
+        FTLC_HOOK(if (Plugin::other_std && cxx() && (c & NameBuiltin) && interner().name(sym)[0] != '_' && !in_runtime())
+            return false;)
         return c & NameBuiltin;
     }
     bool expr_name_at0() const { return peek().kind == Tok::Ident && (name_class(peek().sym) & NameExpr); }

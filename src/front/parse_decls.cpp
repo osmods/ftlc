@@ -321,14 +321,15 @@ bool Parser::owning_value_member(const Entry* e, usize k) const {
 Type* Parser::nested_type_full(Type* base) {
     if ((base->kind == TypeKind::TParam || (base->kind == TypeKind::Dep && base->count != Type::ctad_count))
         && is(Tok::ColonColon) && peek(1).kind == Tok::Ident) {
-        while (tree_mode_ && is(Tok::ColonColon) && peek(1).kind == Tok::Ident && peek(2).kind != Tok::Lt) {
+        while ((tree_mode_ FTLC_HOOK(|| Plugin::naming)) && is(Tok::ColonColon) && peek(1).kind == Tok::Ident && peek(2).kind != Tok::Lt) {
             auto* n = arena().make<DepNode>();
             n->op = DepOp::Member, n->sym = peek(1).sym, n->pos = u32(pos_), n->qual = base;
             base = dep_type();
             base->set_dep(n);
             pos_ += 2;
         }
-        if (tree_mode_ && !(is(Tok::ColonColon) && peek(1).kind == Tok::Ident)) return base;
+        if ((tree_mode_ FTLC_HOOK(|| Plugin::naming)) && !(is(Tok::ColonColon) && peek(1).kind == Tok::Ident)) return base;
+        FTLC_HOOK(Plugin::inexact = true;)
         tree_lossy_ |= tree_mode_;
         while (is(Tok::ColonColon) && peek(1).kind == Tok::Ident) {
             pos_ += 2;
@@ -1093,6 +1094,8 @@ DeclSpec Parser::decl_spec_impl(Type* base, bool is_const) {
                     pos_ += 4;
                     continue;
                 }
+                FTLC_HOOK(if (Plugin::naming && n == "decltype" && peek(1).kind == Tok::LParen)
+                    { base = Plugin::hooks->exact_decltype(*this); continue; })
                 if (n == "decltype" && cxx() && peek(1).kind == Tok::LParen && in_pattern_) {
                     next();
                     bool dep = false;
@@ -1708,6 +1711,7 @@ Type* Parser::struct_spec() {
             st->sd->deprecated |= (it->fn & FnAttr::Deprecated) != 0;
             st->sd->nodiscard |= (it->fn & FnAttr::NoDiscard) != 0;
             if (it->msg) class_msg_[st->sd] = &lx_.attr_texts[it->msg - 1];
+            FTLC_HOOK(if (it->plugin) Plugin::hooks->attributed(*this, nullptr, st->sd, 0, it->plugin);)
         }
     }
     if (Type* o = is(Tok::Semi) && cxx() && !anon && !st->sd->complete && !st->sd->lazy ? st->sd->outer : nullptr;
@@ -1983,9 +1987,11 @@ Type* Parser::enum_spec(StructDef* owner) {
     auto new_enum = [&](String key) {
         Type* t = arena().make<Type>();
         retype(t, underlying, true);
+        FTLC_HOOK(if (Plugin::class_tables && fn_ && !owner && !key.contains('#')) key += "#" + std::to_string(enum_count_);)
         enum_key_used_.insert(key);
         EnumDef& d = enums_[t];
         d.key = std::move(key), d.ns = owner ? owner->ns : cur_ns_, d.lib = in_runtime(), ++enum_count_;
+        FTLC_HOOK(if (Plugin::class_tables) Plugin::hooks->named(*this, t, owner, name, false);)
         for (Type* c : {cur_class_, body_class_})
             if (owner && !d.cls && c && c->is_struct() && c->sd == owner) d.cls = c;
         return t;
@@ -3233,6 +3239,8 @@ Type* Parser::array_suffix_slow(Type* base) {
             vdims.push_back(nullptr);
             continue;
         }
+        FTLC_HOOK(if (i64 n; Plugin::naming && Plugin::hooks->exact_size(*this, n))
+            { dims.push_back(n), vdims.push_back(nullptr), expect(Tok::RBrack); continue; })
         bool sv_ice = exchange(ice_, true);
         ice_ub_ = false;
         usize size_at = pos_;
@@ -6105,6 +6113,7 @@ void Parser::top_level() {
                 auto make = [&](auto& self, Type* c) -> void {
                     complete_lazy(c);
                     for (Func* m : c->sd->methods) {
+                        FTLC_HOOK(if (Plugin::class_tables && m->cls == c && !Plugin::hooks->instantiated(*this, m, true)) continue;)
                         if (m->cls != c || m->body || m->tmpl_inst || m->implicit || m->defaulted || m->req_unsat
                             || !deferred_constraint_holds(m))
                             continue;
@@ -6115,10 +6124,15 @@ void Parser::top_level() {
                     for (auto& [sym, n] : c->sd->nested)
                         if (n->is_struct() && n->sd && n->sd->outer == c) self(self, n);
                 };
-                if ((unit_base_files.size() > 1 || parse_setup.main_optional) && t->is_struct() && t->sd && t->sd->tmpl) make(make, t);
+                // template struct X<int>::Y;
+                FTLC_HOOK(if (Plugin::class_tables && t->is_struct() && t->sd && !t->sd->tmpl && t->sd->outer)
+                    make(make, t);)
+                if ((unit_base_files.size() > 1 || parse_setup.main_optional FTLC_HOOK(|| Plugin::class_tables))
+                    && t->is_struct() && t->sd && t->sd->tmpl) make(make, t);
             }
         } else if (k == 1 && !in_runtime()) {
             auto define = [&](Func* f) {
+                FTLC_HOOK(if (Plugin::class_tables && !deleted_instance(f)) Plugin::hooks->instantiated(*this, f, false);)
                 if (!deleted_instance(f)) use(f);
             };
             bool made = false;
@@ -6133,7 +6147,8 @@ void Parser::top_level() {
             usize ov_end = 0;
             for (usize j = pos_ + 1; toks_[j].kind != Tok::Semi && toks_[j].kind != Tok::Eof && toks_[j].kind != Tok::LParen; ++j) {
                 if (toks_[j].kind == Tok::Ident && toks_[j + 1].kind == Tok::Lt && toks_[j - 1].kind == Tok::ColonColon
-                    && toks_[j - 2].kind == Tok::Ident && (unit_base_files.size() > 1 || parse_setup.main_optional))
+                    && toks_[j - 2].kind == Tok::Ident
+                    && (unit_base_files.size() > 1 || parse_setup.main_optional FTLC_HOOK(|| Plugin::class_tables)))
                     if (Type* c = qualified_class_before(j - 2); c && c->is_struct() && c->sd && !c->sd->tmpl) {
                         TemplateDef* mt = nullptr;
                         lazy_named(c->sd, toks_[j].sym);
@@ -6186,7 +6201,7 @@ void Parser::top_level() {
                 for (TemplateDef* t = td; t; t = t->next) n += !t->fwd_decl || t->def;
                 for (TemplateDef* t = td; t && n == 1; t = t->next)
                     if (!t->fwd_decl || t->def) td = t;
-                if (n > 1 && (unit_base_files.size() > 1 || parse_setup.main_optional))
+                if (n > 1 && (unit_base_files.size() > 1 || parse_setup.main_optional FTLC_HOOK(|| Plugin::class_tables)))
                     softly([&] {
                         pos_ = j + 1;
                         overloaded_args = template_args(td, parse_template_arg_list(td));
@@ -6246,7 +6261,10 @@ void Parser::top_level() {
                         define(f), made = true;
                 }
             }
-            if (!made && (unit_base_files.size() > 1 || parse_setup.main_optional)) {
+#ifdef FTLC_PLUGINS
+            if (!made && Plugin::class_tables && Plugin::hooks->instantiate(*this, at + 1)) return;
+#endif
+            if (!made && (unit_base_files.size() > 1 || parse_setup.main_optional FTLC_HOOK(|| Plugin::class_tables))) {
                 pos_ = at + 1;
                 Vec<Pair<TemplateDef*, Vec<TArg>>> picks;
                 Type* ty = nullptr;
@@ -6396,6 +6414,9 @@ void Parser::top_level() {
                 nss_.push_back({n, cur_ns_, inl, false, {}, {}, toks_[pos_ - 1].loc()});
                 inline_nss_ |= inl;
                 u32 id = u32(nss_.size() - 1);
+                FTLC_HOOK(if (Plugin::other_std && n == Plugin::std_symbol && cur_ns_ == 0) Plugin::std_ns = id;)
+                FTLC_HOOK(if (Plugin::itanium && !in_runtime())
+                    if (const u32 v = attrs_in(pos_ - 1, pos_).plugin) Plugin::hooks->attributed(*this, nullptr, nullptr, id, v);)
                 if ((in_user_std || in_user_std_) && cur_ns_ == 0
                     && (interner().name(n) == "ranges" || interner().name(n) == "views"))
                     std_ranges_ns_.push_back(id);
@@ -6655,6 +6676,7 @@ void Parser::top_level() {
                 if (sym == name) g = v;
             if (!g)
                 fatal(dloc, "'{}' is not a static data member of '{}'", interner().name(name), Types::display(cls));
+            FTLC_HOOK(if (Plugin::instantiating) return g->referenced = true, expect(Tok::Semi), void();)
             if (cxx()) {
                 Type *dt = ty, *mt = g->ty;
                 if (Types::unqual(dt)->kind == TypeKind::Array && Types::unqual(mt)->kind == TypeKind::Array)
@@ -6675,6 +6697,8 @@ void Parser::top_level() {
             if (!g->spec_def && cls->sd->tmpl)
                 for (const LazyStatic& ls : lazy_statics_)
                     if (ls.var == g) ls.fn->body->list()[ls.index] = mk_stmt(StmtKind::Empty, g->loc);
+            FTLC_HOOK(const bool nested_special = Plugin::class_tables
+                && Plugin::hooks->specialized(*this, cls, nullptr, g, ds.from, false);)
             g->spec_def = true;
             if (cls->sd->tmpl && is(Tok::Semi) && ds.from >= 3 && toks_[ds.from - 1].kind == Tok::Gt
                 && toks_[ds.from - 2].kind == Tok::Lt && toks_[ds.from - 3].kind == Tok::KwTemplate) {
@@ -6683,6 +6707,7 @@ void Parser::top_level() {
                 next();
                 return;
             }
+            FTLC_HOOK(if (nested_special) return pop_scope(), cur_class_ = sv_cls, void(next());)
             if (ds.is_constinit) constinit_vars_.insert(g);
             g->align = u16(max<u32>(g->align, ds.align));
             LexResult::AttrRec attrs = in_runtime() || lx_.attrs.empty() ? LexResult::AttrRec{} : attrs_in(ds.from, pos_);
@@ -6699,6 +6724,7 @@ void Parser::top_level() {
             return;
         }
         if (ds.is_typedef) {
+            FTLC_HOOK(if (Plugin::class_tables) Plugin::hooks->named(*this, ty, nullptr, name, true);)
             if (ds.align && ds.align != ty->align && ty->kind != TypeKind::Void && ty->kind != TypeKind::Func) {
                 Type* plain = ty;
                 ty = aligned_type(ty, ds.align);
@@ -6776,6 +6802,7 @@ void Parser::top_level() {
                 deduce_spec_rest(spec_td_, spec_args_, ty);
                 if (!in_runtime()) decl_defaults(spec_td_, spec_args_, params);
             }
+            FTLC_HOOK(if (Plugin::class_tables && Plugin::hooks->instantiate_function(*this, nullptr, name, nullptr)) return;)
             add_sret_param(ty, params, ds.ty);
             u32 decl_name = name;
             if (spec_pending_ && spec_td_ && !spec_args_.empty())
@@ -6879,8 +6906,11 @@ void Parser::top_level() {
                     Func*& inst = td->func_inst[targ_key(template_args(td, spec_args_))];
                     if (inst && inst != f && !inst->body && !inst->lazy && !inst->link && inst->tmpl_inst) inst->link = f;
                     inst = f, ++td->func_epoch, forget_func_hits();
+                    FTLC_HOOK(if (Plugin::class_tables) Plugin::hooks->instance(*this, f, nullptr, td, template_args(td, spec_args_));)
                     f->tmpl_inst = true;
                     f->inst_of = td;
+                    FTLC_HOOK(if (Plugin::class_tables)
+                        Plugin::hooks->specialized(*this, nullptr, f, nullptr, 0, ds.is_inline || ds.is_constexpr || ds.is_consteval);)
                     if (td->deleted) kept_specs_.insert(f);
                     if (any_of(f->defaults, [](u32 d) { return d != 0; })) {
                         ThinVec<PlainPair<u32, TArg>> b;
@@ -7408,6 +7438,7 @@ Func* Parser::global_init_func() {
 }
 
 void Parser::static_member_definition(Var* g, SrcLoc dloc, bool lazy) {
+    FTLC_HOOK(if (Plugin::class_tables && g->undefined) Plugin::hooks->late_value(*this, g);)
     g->undefined = false;
     bool was_ref = g->referenced;
     usize n_objs = static_objs_.size();
@@ -7933,9 +7964,13 @@ void Parser::global_var_init(u32 name, Type* ty, DeclSpec& ds, SrcLoc loc) {
     if (lx_.sections) [[unlikely]]
         add_section(g, var_attrs_->section);
     if (ds.is_constinit) constinit_vars_.insert(g);
+    FTLC_HOOK(if (Plugin::class_tables && (g->undefined || ds.is_extern) && (!ds.is_extern || init || paren)
+                  && !ds.is_inline && !in_runtime())
+        Plugin::hooks->late_value(*this, g);)
     if (!ds.is_extern || init || paren) g->undefined = g->weak_undef = false;
     else if (fresh && !in_runtime()) (weak_definition() || pragma_weak(name) ? g->weak_undef : g->undefined) = true;
     else if (g->undefined && weak_definition()) g->undefined = false, g->weak_undef = true;
+    FTLC_HOOK(if (Plugin::dynamic_image) Plugin::hooks->declared(*this, g, cur_ns_, ds.is_inline, false);)
     if (weak_definition() || pragma_weak(name)) made_weak(g);
     if (tu_main_lines_ && ds.is_inline && cxx() && (!ds.is_extern || init || paren)) inline_var_defined_.insert(g);
     if (cxx() && ty->kind == TypeKind::Ref) {
@@ -9868,6 +9903,7 @@ Expr* Parser::new_expr(SrcLoc loc) {
                   loc
               )
           );
+    FTLC_HOOK(if (Plugin::itanium && zero) seq = comma(seq, Plugin::hooks->member_nulls(*this, deref(var_ref(p, loc), loc)));)
     Expr* made = comma(comma(seq, init), var_ref(p, loc));
     bool own_null = nothrow && !place;
     if ((alloc_fn && alloc_fn->is_noexcept) || null_ok || own_null) {
@@ -10016,6 +10052,11 @@ Expr* Parser::array_new(Type* t, Expr* n, SrcLoc loc, Expr* list, bool zero, boo
           )
         : rt_call(zero ? "__ftl_alloc" : "__ftl_alloc_raw", {bytes}, loc);
     alloc_mark(raw, 2);
+#ifdef FTLC_PLUGINS
+    if (Plugin::itanium && zero && Plugin::hooks->has_member_pointer(*this, t))
+        fatal(loc, "a new array of '{}' set to zero isn't possible with -fabi=gnu yet: it has a pointer to a data member",
+            Types::display(t));
+#endif
     Expr* al = align ? align : int_lit(t->align, ulong_type, loc);
     Expr* over = !align && t->align <= 16 ? nullptr
         : throws && !nothrow_new_
@@ -10249,10 +10290,10 @@ Expr* Parser::delete_expr(SrcLoc loc) {
     } else if (owning) {
         body = comma(destroy_any(deref(var_ref(pv, loc), loc)), release(var_ref(pv, loc)));
     } else if (vdtor) {
-        Var* cid = new_temp(int_type, loc);
-        Expr* get = assign(var_ref(cid, loc), member(deref(var_ref(pv, loc), loc), t->sd->cid_offset, int_type));
+        Var* cid = new_temp(FTLC_CLASS_WORD, loc);
+        Expr* get = assign(var_ref(cid, loc), member(deref(var_ref(pv, loc), loc), t->sd->cid_offset, FTLC_CLASS_WORD));
         if (alloc_ops_)
-            dyn_size = call(id_dispatch_func(dsize_funcs_, t, "::__dsize", ulong_type, {int_type}),
+            dyn_size = call(id_dispatch_func(dsize_funcs_, t, "::__dsize", ulong_type, {FTLC_CLASS_WORD}),
                             {var_ref(cid, loc)}, loc);
         Expr* off =
             call(dynamic_cast_offset_func(t, nullptr), {var_ref(cid, loc), cast(var_ref(pv, loc), long_type)}, loc);
@@ -10264,19 +10305,20 @@ Expr* Parser::delete_expr(SrcLoc loc) {
         Expr* rel = release(var_ref(topv, loc));
         if (alloc_ops_ && !global) {
             Expr* own = call(id_dispatch_func(mdel_funcs_, t, "::__mdel", int_type,
-                                              {int_type, ptr(void_type), ulong_type}),
+                                              {FTLC_CLASS_WORD, ptr(void_type), ulong_type}),
                              {var_ref(cid, loc), var_ref(topv, loc), dyn_size}, loc);
             rel = cond_of({void_type, binary(ExprKind::Ne, own, int_lit(0, int_type, loc), loc),
                 cast(int_lit(0, int_type, loc), void_type), cast(rel, void_type)}, loc);
         }
         body = comma(destroy_releasing(pv, topv, global, loc, alloc_ops_ && !global ? rel : nullptr), rel);
         if (alloc_ops_ && !global) {
-            Expr* own = call(id_dispatch_func(ddel_funcs_, t, "::__ddel", int_type, {int_type, ptr(void_type)}),
+            Expr* own = call(id_dispatch_func(ddel_funcs_, t, "::__ddel", int_type, {FTLC_CLASS_WORD, ptr(void_type)}),
                              {var_ref(cid, loc), var_ref(topv, loc)}, loc);
             body = cond_of({void_type, binary(ExprKind::Ne, own, int_lit(0, int_type, loc), loc),
                 cast(int_lit(0, int_type, loc), void_type), cast(body, void_type)}, loc);
         }
         body = comma(comma(get, set_top), body);
+        FTLC_HOOK(if (Plugin::itanium && !global) body = Plugin::hooks->delete_object(*this, t, pv, body, loc);)
     } else {
         body = comma(destroy_releasing(pv, nullptr, global, loc), release(var_ref(pv, loc)));
     }

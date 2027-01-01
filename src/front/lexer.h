@@ -225,6 +225,7 @@ struct LexResult {
         u32 init_fn[2] = {};
         u64 nonnull = 0;
         u64 isa = 0;
+        FTLC_HOOK(u32 plugin = 0;)  // what Hooks::attribute made of a plugin's attribute
     };
     Vec<AttrRec> attrs;
     Vec<String> attr_texts;
