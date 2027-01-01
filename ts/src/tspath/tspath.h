@@ -14,24 +14,24 @@ struct FileSpec : Str {
     using Str::Str;
     constexpr FileSpec() = default;
     constexpr FileSpec(Str s) : Str(s) {}
-    Str as_string();
+    Str as_string() { return Str(*this); }
 };
 
 struct PathPattern : Str {
     using Str::Str;
     constexpr PathPattern() = default;
     constexpr PathPattern(Str s) : Str(s) {}
-    Str as_string();
+    Str as_string() { return Str(*this); }
 };
 
 struct ModuleSpecifier : Str {
     using Str::Str;
     constexpr ModuleSpecifier() = default;
     constexpr ModuleSpecifier(Str s) : Str(s) {}
-    Str as_string();
+    Str as_string() { return Str(*this); }
     bool is_absolute();
     bool is_relative();
-    bool contains(Str substring);
+    bool contains(Str substring) { return Strings::contains(Str(*this), substring); }
     ModuleSpecifier resolve(Slice<Str> parts);
     ModuleSpecifier combine_relative(RelativePath path);
 };
@@ -40,9 +40,9 @@ struct PathKey : Str {
     using Str::Str;
     constexpr PathKey() = default;
     constexpr PathKey(Str s) : Str(s) {}
-    Str as_string();
-    PathKey parent();
-    bool extension_is_one_of(Slice<Str> extensions);
+    Str as_string() { return Str(*this); }
+    PathKey parent() { return PathKey(get_directory_path_from_normalized(Str(*this))); }
+    bool extension_is_one_of(Slice<Str> extensions) { return file_extension_is_one_of(Str(*this), extensions); }
     bool has_js_file_extension();
     PathKey case_insensitive_key();
     bool contains_path(PathKey child);
@@ -52,11 +52,11 @@ struct RelativePath : Str {
     using Str::Str;
     constexpr RelativePath() = default;
     constexpr RelativePath(Str s) : Str(s) {}
-    Str as_string();
+    Str as_string() { return Str(*this); }
     ModuleSpecifier as_module_specifier();
     RelativePath change_extension(Str extension);
     Str base_name();
-    bool is_parent_relative();
+    bool is_parent_relative() { return (*this) == ".." || Strings::has_prefix(Str(*this), "../"); }
     bool has_trailing_directory_separator();
     RelativePath without_trailing_directory_separator();
     RelativePath with_trailing_directory_separator();
@@ -67,7 +67,7 @@ struct RootedPath : Str {
     using Str::Str;
     constexpr RootedPath() = default;
     constexpr RootedPath(Str s) : Str(s) {}
-    Str as_string();
+    Str as_string() { return Str(*this); }
     RootedDirectoryPath directory();
     Str base_name();
     Tup2<RelativePath, bool> relative_to(RootedDirectoryPath directory);
@@ -77,17 +77,17 @@ struct RootedFilePath : Str {
     using Str::Str;
     constexpr RootedFilePath() = default;
     constexpr RootedFilePath(Str s) : Str(s) {}
-    Str as_string();
-    int compare(RootedFilePath other);
-    RootedPath as_path();
-    ModuleSpecifier as_module_specifier();
-    RootedDirectoryPath directory();
+    Str as_string() { return Str(*this); }
+    int compare(RootedFilePath other) { return Strings::compare(Str(*this), Str(other)); }
+    RootedPath as_path() { return RootedPath(*this); }
+    ModuleSpecifier as_module_specifier() { return ModuleSpecifier(*this); }
+    RootedDirectoryPath directory() { return as_path().directory(); }
     RootedFilePath append_suffix(Str suffix);
-    FileNameStem as_stem();
+    FileNameStem as_stem() { return FileNameStem(*this); }
     FileNameStem remove_file_extension();
     FileNameStem remove_extension(Str extension);
     RootedFilePath change_extension(Str extension);
-    Str base_name();
+    Str base_name() { return as_path().base_name(); }
     bool extension_is(Str extension);
     bool extension_is_one_of(Slice<Str> extensions);
     Str extension();
@@ -105,14 +105,14 @@ struct RootedFilePath : Str {
     Tup2<RelativePath, bool> relative_to(RootedDirectoryPath directory);
     bool contains_lowercase_directory_sequence(Str sequence);
     Tup3<RootedDirectoryPath, RootedDirectoryPath, bool> split_at_last_component(Str component);
-    int directory_separator_count();
+    int directory_separator_count() { return Strings::count(Str(*this), "/"); }
 };
 
 struct FileNameStem : Str {
     using Str::Str;
     constexpr FileNameStem() = default;
     constexpr FileNameStem(Str s) : Str(s) {}
-    Str as_string();
+    Str as_string() { return Str(*this); }
     RootedFilePath append_suffix(Str suffix);
 };
 
@@ -120,9 +120,9 @@ struct RootedDirectoryPath : Str {
     using Str::Str;
     constexpr RootedDirectoryPath() = default;
     constexpr RootedDirectoryPath(Str s) : Str(s) {}
-    Str as_string();
-    RootedPath as_path();
-    Str base_name();
+    Str as_string() { return Str(*this); }
+    RootedPath as_path() { return RootedPath(*this); }
+    Str base_name() { return as_path().base_name(); }
     bool contains_lowercase_directory_sequence(Str sequence);
     RootedFilePath resolve_file(Str path);
     RootedFilePath resolve_relative_file(RelativePath path);
@@ -148,7 +148,6 @@ constexpr Str url_scheme_separator = "://";
 bool is_declaration_file_name(Str file_name);
 Str get_declaration_file_extension(Str file_name);
 Str get_declaration_file_extension_from_normalized(Str file_name);
-bool contains_ignored_path(Str path);
 bool path_is_absolute(Str path);
 Str combine_paths(Str first_path, Slice<Str> paths);
 Slice<Str> path_components(Str path, int root_length);

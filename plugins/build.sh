@@ -22,7 +22,9 @@ sha256() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum
 
 # The generated sources, as in docs/build.md.
 mkdir -p build/gen
-"$ftlc" $flags src/tools/mkembed.cpp -o build/mkembed && build/mkembed src build/gen $target
+# A plugin may bring C functions for the runtime: plugins/NAME/rt.
+runtimes=$(sed -n 's/^#include "\([^"]*\)\/[^"]*"$/plugins\/\1\/rt/p' plugins/ftlc_plugins.inc | sort -u | while read -r d; do [ ! -d "$d" ] || echo "$d"; done)
+"$ftlc" $flags -DFTLC_PLUGINS src/tools/mkembed.cpp -o build/mkembed && build/mkembed src build/gen $target $runtimes
 "$ftlc" $flags -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage
 build/mkimage build/gen/libimage.bin build/gen/libimage_embed.cpp
 

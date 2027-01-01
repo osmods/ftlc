@@ -5,7 +5,7 @@
 namespace Snapshot {
 struct Entry {
     Str name;
-    Ast::SourceFile* file;
+    SourceFile* file;
 };
 
 struct Tail {
@@ -18,7 +18,7 @@ struct Tail {
 static constexpr u32 symbol_ids = u32(1) << 30;
 static constexpr u64 page_size = 1 << 16;
 static constexpr uptr room = uptr(64) << 20, base = (uptr(1) << 34) - room;
-static Atomic::Uint32* const counters[] = {&Ast::next_node_block_id, &Ast::next_node_id, &Ast::next_symbol_block_id};
+static Atomic::Uint32* const counters[] = {&next_node_block_id, &next_node_id, &next_symbol_block_id};
 static char* place() { return reinterpret_cast<char*>(base); }
 
 static int embed(const char* self, const char* to) {
@@ -32,11 +32,11 @@ static int embed(const char* self, const char* to) {
     tail.files = alloc_n<Entry>(usize(len(lib_files)));
     for (int i = 0; i < len(lib_files); ++i) {
         auto path = Str(lib_prefix) + "/" + lib_files[i].name;
-        Ast::SourceFileParseOptions o{.file_name = TsPath::RootedFilePath(path), .path_key = TsPath::to_path_key(path)};
-        tail.files[i] = {lib_files[i].name, Parser::parse_source_file(o, lib_files[i].text, Core::ScriptKindTS)};
+        SourceFileParseOptions o{.file_name = RootedFilePath(path), .path_key = to_path_key(path)};
+        tail.files[i] = {lib_files[i].name, Parser::parse_source_file(o, lib_files[i].text, ScriptKindTS)};
         tail.files[i].file->unchecked = true;
     }
-    Ast::next_symbol_id.store(symbol_ids);
+    next_symbol_id.store(symbol_ids);
     for (int i = 0; i < len(lib_files); ++i)
         Binder::bind_source_file(tail.files[i].file);
     for (int i = 0; i < 3; ++i) tail.ids[i] = counters[i]->load();
@@ -80,7 +80,7 @@ struct Libs : ReadyLibs {
     }
     void read() {
         constexpr u64 part = u64(2) << 20;
-        auto wg = Core::new_work_group(0);
+        auto wg = new_work_group(0);
         for (u64 at = 0; at < tail.size; at += part)
             wg->queue(own([this, at] {
                 auto n = min(part, tail.size - at);
@@ -92,11 +92,11 @@ struct Libs : ReadyLibs {
         is_loaded = true;
     }
     void start_loading() override {
-        if (Core::thread_count() < 6) return;
+        if (thread_count() < 6) return;
         find(false);
         if (is_found && !loader.start(own([this] { read(); }))) read();
     }
-    Ast::SourceFile* get(TsPath::RootedFilePath name) {
+    SourceFile* get(RootedFilePath name) {
         while (!is_loaded) std::this_thread::yield();
         for (int i = 0; i < len(lib_files) && !is_broken; ++i)
             if (tail.files[i].file->file_name() == name) return tail.files[i].file;
@@ -105,7 +105,7 @@ struct Libs : ReadyLibs {
     Compiler::CompilerHost* under(Compiler::CompilerHost* host) override {
         if (!is_found) find(true);
         if (!is_found) return host;
-        return create(LibHost(host, own([this](auto* host, auto& options) -> Ast::SourceFile* {
+        return create(LibHost(host, own([this](auto* host, auto& options) -> SourceFile* {
                                   auto file = get(options.file_name);
                                   return file ? file : host->get_source_file(options);
                               })));

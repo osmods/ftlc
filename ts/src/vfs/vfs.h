@@ -10,6 +10,6 @@ struct Entries {
     HashMap<Str, Unit> symlinks{};
 };
 
-inline void FS::exists(TsPath::RootedFilePath) {}
+inline void FS::exists(RootedFilePath) {}
 
 }

@@ -13,43 +13,40 @@ Result new_result(Any value, bool is_syntactically_string, bool resolved_other_f
 
 static Any evaluate_numbers(Ast::Kind op, JsNum::Number left, JsNum::Number right) {
     switch (op) {
-        case Ast::KindBarToken: return Any(JsNum::number_bitwise_or(left, right));
-        case Ast::KindAmpersandToken: return Any(JsNum::number_bitwise_and(left, right));
-        case Ast::KindGreaterThanGreaterThanToken: return Any(JsNum::number_signed_right_shift(left, right));
-        case Ast::KindGreaterThanGreaterThanGreaterThanToken:
-            return Any(JsNum::number_unsigned_right_shift(left, right));
-        case Ast::KindLessThanLessThanToken: return Any(JsNum::number_left_shift(left, right));
-        case Ast::KindCaretToken: return Any(JsNum::number_bitwise_xor(left, right));
-        case Ast::KindAsteriskToken: return Any(left * right);
-        case Ast::KindSlashToken: return Any(left / right);
-        case Ast::KindPlusToken: return Any(left + right);
-        case Ast::KindMinusToken: return Any(left - right);
-        case Ast::KindPercentToken: return Any(JsNum::number_remainder(left, right));
-        case Ast::KindAsteriskAsteriskToken: return Any(JsNum::number_exponentiate(left, right));
+        case KindBarToken: return Any(JsNum::number_bitwise_or(left, right));
+        case KindAmpersandToken: return Any(JsNum::number_bitwise_and(left, right));
+        case KindGreaterThanGreaterThanToken: return Any(JsNum::number_signed_right_shift(left, right));
+        case KindGreaterThanGreaterThanGreaterThanToken: return Any(JsNum::number_unsigned_right_shift(left, right));
+        case KindLessThanLessThanToken: return Any(JsNum::number_left_shift(left, right));
+        case KindCaretToken: return Any(JsNum::number_bitwise_xor(left, right));
+        case KindAsteriskToken: return Any(left * right); case KindSlashToken: return Any(left / right);
+        case KindPlusToken: return Any(left + right); case KindMinusToken: return Any(left - right);
+        case KindPercentToken: return Any(JsNum::number_remainder(left, right));
+        case KindAsteriskAsteriskToken: return Any(JsNum::number_exponentiate(left, right));
     }
     return nullptr;
 }
 
-Evaluator new_evaluator(Evaluator evaluate_entity, Ast::OuterExpressionKinds outer_expressions_to_skip) {
+Evaluator new_evaluator(Evaluator evaluate_entity, OuterExpressionKinds outer_expressions_to_skip) {
     Evaluator& evaluate = *create<Evaluator>();
-    evaluate = own([=, &evaluate](Ast::Node* expr, Ast::Node* location) mutable -> Result {
-        expr = Ast::skip_outer_expressions(expr, outer_expressions_to_skip | Ast::OEKParentheses);
+    evaluate = own([=, &evaluate](Node* expr, Node* location) mutable -> Result {
+        expr = skip_outer_expressions(expr, outer_expressions_to_skip | OEKParentheses);
         switch (expr->kind) {
-            case Ast::KindPrefixUnaryExpression: {
+            case KindPrefixUnaryExpression: {
                 auto result = evaluate(expr->as_prefix_unary_expression()->operand, location);
                 result.is_syntactically_string = false;
                 auto [value, ok] = as_ok<JsNum::Number>(result.value);
                 result.value = nullptr;
                 if (ok) {
                     switch (expr->as_prefix_unary_expression()->operator_) {
-                        case Ast::KindPlusToken: result.value = Any(value); break;
-                        case Ast::KindMinusToken: result.value = Any(-value); break;
-                        case Ast::KindTildeToken: result.value = Any(JsNum::number_bitwise_not(value)); break;
+                        case KindPlusToken: result.value = Any(value); break;
+                        case KindMinusToken: result.value = Any(-value); break;
+                        case KindTildeToken: result.value = Any(JsNum::number_bitwise_not(value)); break;
                     }
                 }
                 return result;
             }
-            case Ast::KindBinaryExpression: {
+            case KindBinaryExpression: {
                 auto left = evaluate(expr->as_binary_expression()->left, location);
                 auto right = evaluate(expr->as_binary_expression()->right, location);
                 auto op = expr->as_binary_expression()->operator_token->kind;
@@ -57,22 +54,21 @@ Evaluator new_evaluator(Evaluator evaluate_entity, Ast::OuterExpressionKinds out
                 auto [right_number, right_is_number] = as_ok<JsNum::Number>(right.value);
                 Any value{};
                 if (left_is_number && right_is_number) value = evaluate_numbers(op, left_number, right_number);
-                else if (op == Ast::KindPlusToken && (left_is_number || is<Str>(left.value))
+                else if (op == KindPlusToken && (left_is_number || is<Str>(left.value))
                          && (right_is_number || is<Str>(right.value)))
                     value = Any(any_to_string(left.value) + any_to_string(right.value));
                 return new_result(
-                    value, (left.is_syntactically_string || right.is_syntactically_string) && op == Ast::KindPlusToken,
+                    value, (left.is_syntactically_string || right.is_syntactically_string) && op == KindPlusToken,
                     left.resolved_other_files || right.resolved_other_files,
                     left.has_external_references || right.has_external_references);
             }
-            case Ast::KindStringLiteral:
-            case Ast::KindNoSubstitutionTemplateLiteral: return new_result(Any(expr->text()), true, false, false);
-            case Ast::KindTemplateExpression: return evaluate_template_expression(expr, location, evaluate);
-            case Ast::KindNumericLiteral: return new_result(Any(JsNum::from_string(expr->text())), false, false, false);
-            case Ast::KindIdentifier: return evaluate_entity(expr, location);
-            case Ast::KindElementAccessExpression:
-            case Ast::KindPropertyAccessExpression:
-                if (Ast::is_entity_name_expression(expr->expression())) return evaluate_entity(expr, location);
+            case KindStringLiteral:
+            case KindNoSubstitutionTemplateLiteral: return new_result(Any(expr->text()), true, false, false);
+            case KindTemplateExpression: return evaluate_template_expression(expr, location, evaluate);
+            case KindNumericLiteral: return new_result(Any(JsNum::from_string(expr->text())), false, false, false);
+            case KindIdentifier: return evaluate_entity(expr, location);
+            case KindElementAccessExpression: case KindPropertyAccessExpression:
+                if (is_entity_name_expression(expr->expression())) return evaluate_entity(expr, location);
                 break;
         }
         return Result{};
@@ -80,7 +76,7 @@ Evaluator new_evaluator(Evaluator evaluate_entity, Ast::OuterExpressionKinds out
     return evaluate;
 }
 
-Result evaluate_template_expression(Ast::Node* expr, Ast::Node* location, Evaluator evaluate) {
+Result evaluate_template_expression(Node* expr, Node* location, Evaluator evaluate) {
     Strings::Builder sb{};
     sb.write_string(expr->as_template_expression()->head->text());
     bool resolved_other_files = false;

@@ -691,8 +691,23 @@ void Parser::write_const(Var* g, Type* ty, Expr* e, u32 off) {
     if (ty->is_aggregate()) {
         u32 from = 0;
         const Expr* s = e;
-        for (; !cxx() && s->kind == ExprKind::Member && !s->bit_width; s = s->a) from += u32(s->ival);
-        if (s->kind == ExprKind::Var && s->var != g && s->var->global && s->var->const_agg
+        while (!cxx()) {
+            if (s->kind == ExprKind::Member && !s->bit_width) {
+                from += u32(s->ival), s = s->a;
+                continue;
+            }
+            // (an element of an array: *(array + i), with i in bytes)
+            Expr* at = s->kind == ExprKind::Deref ? s->a : nullptr;
+            i64 i = 0;
+            if (at && at->kind == ExprKind::Add) {
+                const ConstVal c = const_value(at->b);
+                i = c.kind == ConstVal::Int ? c.i : -1, at = at->a;
+            }
+            if (!at || at->kind != ExprKind::AddrOf || at->a->ty->kind != TypeKind::Array || i < 0 || i >= at->a->ty->size) break;
+            from += u32(i), s = at->a;
+        }
+        const Var* v = s->kind == ExprKind::Var ? s->var : nullptr;
+        if (v && v != g && v->global && (v->const_agg || (!cxx() && v->is_const && v->has_init && !v->ty->vol))
             && s->var->cdata().size() >= from + ty->size && same_type(e->ty, ty)) {
             copy_image(g, off, s->var, ty->size, from);
             return;
@@ -705,7 +720,7 @@ void Parser::write_const(Var* g, Type* ty, Expr* e, u32 off) {
             for (auto& [wf, wg] : prog_.weak_addrs)
                 if (wg == w->var) {
                     std::memcpy(g->data().data() + off, wg->data().data(), target_ptr_size);
-                    FNP_FN(if (Ftlx::marks_fn()) ftlx_put_fn(g, off, func_id(wf, visible_func_type(wf)));)
+                    FTLC_HOOK(if (Plugin::fn_addresses) Plugin::hooks->put_function(*this, g, off, func_id(wf, visible_func_type(wf)));)
                     prog_.weak_inits.push_back({g, off, wf});
                     return;
                 }
@@ -722,14 +737,16 @@ void Parser::write_const(Var* g, Type* ty, Expr* e, u32 off) {
 
 bool Parser::write_scalar(Var* g, Type* ty, Expr* e, u32 off) {
     u8* at = g->data().data() + off;
-    FNP_FN(if (Ftlx::names_fn(e)) return ty->size == 8 && !ty->is_float() && (ftlx_put_fn(g, off, e->ival), true);)
+    FTLC_HOOK(if (Plugin::is_member_function(ty) && e->kind == ExprKind::Int) return Plugin::hooks->member_data(*this, g, off, e), true;)
+    FTLC_HOOK(if (Plugin::names_function(e))
+        return ty->size == 8 && !ty->is_float() && (Plugin::hooks->put_function(*this, g, off, e->ival), true);)
     if (e->kind == ExprKind::Int && !ty->is_float()) return std::memcpy(at, &e->ival, ty->size), true;
     if (e->kind == ExprKind::Float) return write_float_const(at, ty->is_float() ? ty : e->ty, e->fval), true;
     ConstVal c = const_value(e);
     switch (c.kind) {
         case ConstVal::None: return false;
         case ConstVal::Sym: {
-            FNP_FN(if (c.i && c.var && prog_.ext.fn_vars.contains(c.var)) return false;)
+            FTLC_HOOK(if (Plugin::fn_addresses && c.i && Plugin::hooks->function_of(prog_, c.var)) return false;)
             if (ty->size < target_ptr_size || (ty->is_ptr() ? ty->size != target_ptr_size : !ty->is_integer() || ty->size > 8))
                 return false;
             Var::Reloc r{off, c.var ? -1 : i32(c.str)};

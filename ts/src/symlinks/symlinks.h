@@ -5,15 +5,13 @@
 
 namespace Symlinks {
 struct KnownSymlinks {
-    Collections::SyncSet<TsPath::PathKey> directories{};
-    Collections::SyncMap<TsPath::PathKey, Collections::SyncSet<TsPath::RootedDirectoryPath>*>
-        directories_by_realpath_{};
-    bool has_directory(TsPath::PathKey symlink_path);
-    Collections::SyncMap<TsPath::PathKey, Collections::SyncSet<TsPath::RootedDirectoryPath>*>*
-    directories_by_realpath();
-    void process_resolution(TsPath::RootedFilePath original_file_name, TsPath::RootedFilePath resolved_file_name);
-    Tup2<TsPath::RootedDirectoryPath, TsPath::RootedDirectoryPath> guess_directory_symlink_from_file_paths(
-        TsPath::RootedFilePath a, TsPath::RootedFilePath b);
+    Collections::SyncSet<PathKey> directories{};
+    Collections::SyncMap<PathKey, Collections::SyncSet<RootedDirectoryPath>*> directories_by_realpath_{};
+    bool has_directory(PathKey symlink_path) { return directories.m.load(symlink_path).b; }
+    Collections::SyncMap<PathKey, Collections::SyncSet<RootedDirectoryPath>*>* directories_by_realpath();
+    void process_resolution(RootedFilePath original_file_name, RootedFilePath resolved_file_name);
+    Tup2<RootedDirectoryPath, RootedDirectoryPath> guess_directory_symlink_from_file_paths(RootedFilePath a,
+                                                                                           RootedFilePath b);
     bool is_node_modules_or_scoped_package_directory(Str s);
 };
 

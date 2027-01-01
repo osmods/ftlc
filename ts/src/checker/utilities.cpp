@@ -9,8 +9,8 @@ int compare_types_with_equal_flags(Type* t1, Type* t2) {
     if (t1->flags_ & TypeFlagsObject) {
         if ((t1->object_flags_ & ObjectFlagsInstantiationExpressionType)
             && (t2->object_flags_ & ObjectFlagsInstantiationExpressionType)) {
-            auto declaration1 = t1->symbol_ ? Core::first_or_nil(t1->symbol_->declarations()) : nullptr;
-            auto declaration2 = t2->symbol_ ? Core::first_or_nil(t2->symbol_->declarations()) : nullptr;
+            auto declaration1 = t1->symbol_ ? first_or_nil(t1->symbol_->declarations()) : nullptr;
+            auto declaration2 = t2->symbol_ ? first_or_nil(t2->symbol_->declarations()) : nullptr;
             if (auto c = t1->checker->compare_nodes(declaration1, declaration2); c != 0) return c;
             if (auto c = t1->checker->compare_nodes(t1->as_instantiation_expression_type()->node,
                                                     t2->as_instantiation_expression_type()->node);
@@ -146,7 +146,7 @@ struct TemporaryPropertyCounts {
     Slice<PropertyCount> entries{};
     HashMap<Str, i32> indices{};
     P<TemporaryPropertyCounts> next{};
-    void add(Str name, Ast::Symbol* property) {
+    void add(Str name, Symbol* property) {
         if (auto [i, ok] = indices.find(name); ok) {
             ++entries[i].count;
             if (entries[i].property != property) entries[i].property = nullptr;
@@ -155,7 +155,7 @@ struct TemporaryPropertyCounts {
         add_new(name, property);
     }
 
-    void add_new(Str name, Ast::Symbol* property) {
+    void add_new(Str name, Symbol* property) {
         if (indices == nullptr) indices = make_map<Str, i32>();
         indices.set(name, i32(len(entries)));
         entries.push(PropertyCount{.name = name, .count = 1, .property = property});

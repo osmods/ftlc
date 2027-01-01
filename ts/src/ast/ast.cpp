@@ -7,7 +7,7 @@ namespace Ast {
 NodeFactory* new_node_factory(NodeFactoryHooks hooks) { return create(NodeFactory{.hooks = hooks}); }
 
 INLINE Node* new_node(Kind kind, Node* n, const NodeFactoryHooks& hooks) {
-    n->loc = Core::undefined_text_range();
+    n->loc = undefined_text_range();
     n->kind = kind;
     n->flags |= hooks.new_flags;
     return n;
@@ -35,13 +35,10 @@ Node* clone_node(Node* updated, Node* original, const NodeFactoryHooks& hooks) {
 
 NodeList* NodeFactory::new_node_list(Slice<Node*> nodes) {
     auto list = create<NodeList>();
-    list->loc = Core::undefined_text_range();
+    list->loc = undefined_text_range();
     list->nodes = nodes;
     return list;
 }
-
-int NodeList::pos() { return loc.pos(); }
-int NodeList::end() { return loc.end(); }
 
 bool NodeList::has_trailing_comma() {
     if (len(nodes) == 0) return false;
@@ -56,7 +53,7 @@ NodeList* NodeList::clone(NodeFactory* f) {
 
 ModifierList* NodeFactory::new_modifier_list(Slice<Node*> nodes) {
     auto list = create<ModifierList>();
-    list->loc = Core::undefined_text_range();
+    list->loc = undefined_text_range();
     list->nodes = nodes;
     list->modifier_flags = modifiers_to_flags(nodes);
     return list;
@@ -69,11 +66,6 @@ ModifierList* ModifierList::clone(NodeFactory* f) {
     res->modifier_flags = modifier_flags;
     return res;
 }
-
-int Node::pos() { return loc.pos(); }
-int Node::end() { return loc.end(); }
-NodeList* Node::parameter_list() { return function_like_data()->parameters; }
-Slice<Node*> Node::parameters() { return parameter_list()->nodes; }
 
 Slice<Node*> Node::decorators() {
     if (!modifiers()) return nullptr;
@@ -99,8 +91,6 @@ Node* Node::body() {
     if (auto data = body_data()) return data->body;
     return nullptr;
 }
-
-INLINE Str Node::text() { return kind == KindIdentifier ? Str(as_identifier()->text) : other_text(); }
 
 Str Node::other_text() {
     switch (kind) {
@@ -163,8 +153,7 @@ AccessKind access_kind(Node* node) {
     if (!parent) return AccessKindRead;
     switch (parent->kind) {
         case KindParenthesizedExpression: return access_kind(parent);
-        case KindPrefixUnaryExpression:
-        case KindPostfixUnaryExpression:
+        case KindPrefixUnaryExpression: case KindPostfixUnaryExpression:
             return is_increment_or_decrement(parent) ? AccessKindReadWrite : AccessKindRead;
         case KindBinaryExpression: {
             if (parent->as_binary_expression()->left == node) {
@@ -189,8 +178,7 @@ AccessKind access_kind(Node* node) {
                 return AccessKindRead;
             return access_kind(parent->parent);
         case KindArrayLiteralExpression: return access_kind(parent);
-        case KindForInStatement:
-        case KindForOfStatement:
+        case KindForInStatement: case KindForOfStatement:
             if (node == parent->as_for_in_or_of_statement()->initializer) return AccessKindWrite;
             return AccessKindRead;
         default: return AccessKindRead;
@@ -242,23 +230,22 @@ bool is_import_declaration_or_js_import_declaration(Node* node) {
     return node->kind == KindImportDeclaration || node->kind == KindJSImportDeclaration;
 }
 
-Tup2<Core::ModuleKind, bool> Node::get_resolution_mode_override(
-    Node* node, Func<bool(Node*, Diagnostics::Message*, Slice<Any>)> grammar_error_on_node) {
-    if (!node) return {Core::ResolutionModeNone, false};
+Tup2<ModuleKind, bool> Node::get_resolution_mode_override(
+    Node* node, Func<bool(Node*, Message*, Slice<Any>)> grammar_error_on_node) {
+    if (!node) return {ResolutionModeNone, false};
     auto attributes = node->as_import_attributes()->attributes;
     auto attribute2 = Core::find<Node*>(
         attributes->nodes, [&](Node* attribute) { return attribute->name()->text() == "resolution-mode"; });
-    if (!attribute2) return {Core::ResolutionModeNone, false};
+    if (!attribute2) return {ResolutionModeNone, false};
     auto elem = attribute2->as_import_attribute();
-    if (!is_string_literal_like(elem->value)) return {Core::ResolutionModeNone, false};
+    if (!is_string_literal_like(elem->value)) return {ResolutionModeNone, false};
     if (elem->value->text() != "import" && elem->value->text() != "require") {
         if (grammar_error_on_node != nullptr)
-            grammar_error_on_node(elem->value, Diagnostics::X_resolution_mode_should_be_either_require_or_import,
-                                  nullptr);
-        return {Core::ResolutionModeNone, false};
+            grammar_error_on_node(elem->value, X_resolution_mode_should_be_either_require_or_import, nullptr);
+        return {ResolutionModeNone, false};
     }
-    if (elem->value->text() == "import") return {Core::ResolutionModeESM, true};
-    else return {Core::ModuleKindCommonJS, true};
+    if (elem->value->text() == "import") return {ResolutionModeESM, true};
+    else return {ModuleKindCommonJS, true};
 }
 
 Node* NodeFactory::new_source_file(SourceFileParseOptions opts, Str text, NodeList* statements,
@@ -269,12 +256,6 @@ Node* NodeFactory::new_source_file(SourceFileParseOptions opts, Str text, NodeLi
     data->text_ = text;
     return data;
 }
-
-void SourceFile::set_diagnostics(Slice<Diagnostic*> diags) { diagnostics_ = diags; }
-void SourceFile::set_js_diagnostics(Slice<Diagnostic*> diags) { js_diagnostics_ = diags; }
-void SourceFile::set_jsdoc_diagnostics(Slice<Diagnostic*> diags) { jsdoc_diagnostics_ = diags; }
-void SourceFile::set_jsdoc_cache(HashMap<Node*, Slice<Node*>> cache) { jsdoc_cache = cache; }
-void SourceFile::set_has_lazy_jsdoc(bool lazy) { has_lazy_jsdoc = lazy; }
 
 Slice<Node*> SourceFile::resolve_jsdoc(Node* n) {
     jsdoc_mu.r_lock();
@@ -292,10 +273,7 @@ Slice<Node*> SourceFile::resolve_jsdoc(Node* n) {
     return jsdocs;
 }
 
-void SourceFile::set_bind_diagnostics(Slice<Diagnostic*> diags) { bind_diagnostics_ = diags; }
-bool SourceFile::is_js() { return is_source_file_js(this); }
-
-Slice<Core::TextPos> SourceFile::ecma_line_map() {
+Slice<TextPos> SourceFile::ecma_line_map() {
     Later unlock;
     ecma_line_map_mu.r_lock();
     auto line_map = ecma_line_map_;
@@ -305,14 +283,12 @@ Slice<Core::TextPos> SourceFile::ecma_line_map() {
         unlock.set([=, this]() mutable { ecma_line_map_mu.unlock(); });
         line_map = ecma_line_map_;
         if (line_map == nullptr) {
-            line_map = Core::compute_ecma_line_starts(text());
+            line_map = compute_ecma_line_starts(text());
             ecma_line_map_ = line_map;
         }
     }
     return line_map;
 }
-
-bool SourceFile::is_bound() { return is_bound_.load(); }
 
 void SourceFile::bind_once(Func<void()> bind) {
     bind_once_.run([&]() {
@@ -323,12 +299,10 @@ void SourceFile::bind_once(Func<void()> bind) {
 
 CommentRange NodeFactory::new_comment_range(Kind kind, int pos, int end) {
     return init<CommentRange>([&](CommentRange& o_) {
-        static_cast<Core::TextRange&>(o_) = Core::new_text_range(pos, end);
+        static_cast<TextRange&>(o_) = new_text_range(pos, end);
         o_.kind = kind;
     });
 }
-
-void NodeFactory::release_arenas() { (*this) = NodeFactory{.hooks = hooks, .node_count = node_count}; }
 
 Node* NodeFactory::new_token(Kind kind) {
     if (!is_token_kind(kind)) panic(Str("Invalid token kind"));
@@ -340,8 +314,6 @@ Node* NodeFactory::new_token(Kind kind) {
     }
 #undef N
 }
-
-INLINE Node* NodeFactory::new_identifier(Str text) { return make<Identifier>(text); }
 
 INLINE Node* NodeFactory::new_string_literal(Str text, TokenFlags token_flags) {
     return make<StringLiteral>(text, token_flags & TokenFlagsStringLiteralFlags);
@@ -447,7 +419,7 @@ struct NodeVisitor {
     }
 
     Slice<Node*> visit(Slice<Node*> nodes) {
-        return Core::same_map(nodes, [&](Node* n) -> Node* { return visit(n); });
+        return same_map(nodes, [&](Node* n) -> Node* { return visit(n); });
     }
 };
 
@@ -461,11 +433,11 @@ NodeVisitor* get_deep_clone_visitor(NodeFactory* f, bool synthetic_location) {
     visitor = new_node_visitor(
         own([=, &visitor](Node* node) mutable -> Node* {
             if (auto visited = visitor->visit_each_child(node); visited != node) {
-                if (synthetic_location) visited->loc = Core::new_text_range(-1, -1);
+                if (synthetic_location) visited->loc = new_text_range(-1, -1);
                 return visited;
             }
             auto c = node->clone(f);
-            if (synthetic_location) c->loc = Core::new_text_range(-1, -1);
+            if (synthetic_location) c->loc = new_text_range(-1, -1);
             return c;
         }),
         f,
@@ -474,9 +446,9 @@ NodeVisitor* get_deep_clone_visitor(NodeFactory* f, bool synthetic_location) {
                              auto visited = v->visit_nodes(nodes);
                              NodeList* new_list = visited != nodes ? visited : nodes->clone(v->factory);
                              if (synthetic_location) {
-                                 new_list->loc = Core::new_text_range(-1, -1);
+                                 new_list->loc = new_text_range(-1, -1);
                                  if (nodes->has_trailing_comma())
-                                     new_list->nodes[len(new_list->nodes) - 1]->loc = Core::new_text_range(-2, -2);
+                                     new_list->nodes[len(new_list->nodes) - 1]->loc = new_text_range(-2, -2);
                              }
                              return new_list;
                          }),
@@ -485,16 +457,14 @@ NodeVisitor* get_deep_clone_visitor(NodeFactory* f, bool synthetic_location) {
                              auto visited = v->visit_nodes(nodes);
                              ModifierList* new_list = visited != nodes ? visited : nodes->clone(v->factory);
                              if (synthetic_location) {
-                                 new_list->loc = Core::new_text_range(-1, -1);
+                                 new_list->loc = new_text_range(-1, -1);
                                  if (nodes->has_trailing_comma())
-                                     new_list->nodes[len(new_list->nodes) - 1]->loc = Core::new_text_range(-2, -2);
+                                     new_list->nodes[len(new_list->nodes) - 1]->loc = new_text_range(-2, -2);
                              }
                              return new_list;
                          })});
     return visitor;
 }
-
-Node* NodeFactory::deep_clone_node(Node* node) { return get_deep_clone_visitor(this, true)->visit_node(node); }
 
 Node* NodeFactory::deep_clone_reparse(Node* node) {
     if (node) {

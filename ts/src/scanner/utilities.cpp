@@ -4,27 +4,27 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace Scanner {
-bool token_is_identifier_or_keyword(Ast::Kind token) { return token >= Ast::KindIdentifier; }
-Ast::Kind identifier_to_keyword_kind(Ast::Identifier* node) { return lookup_keyword(node->text); }
+bool token_is_identifier_or_keyword(Ast::Kind token) { return token >= KindIdentifier; }
+Ast::Kind identifier_to_keyword_kind(Identifier* node) { return lookup_keyword(node->text); }
 
-Str get_source_text_of_node_from_source_file(Ast::SourceFile* source_file, Ast::Node* node, bool include_trivia) {
+Str get_source_text_of_node_from_source_file(SourceFile* source_file, Node* node, bool include_trivia) {
     return get_text_of_node_from_source_text(source_file->text(), node, include_trivia);
 }
 
-bool is_jsdoc_type_expression_or_child(Ast::Node* node) {
-    if (Ast::is_jsdoc_type_expression(node)) return true;
-    if (!(node->flags & (Ast::NodeFlagsJSDoc | Ast::NodeFlagsReparsed))) return false;
+bool is_jsdoc_type_expression_or_child(Node* node) {
+    if (is_jsdoc_type_expression(node)) return true;
+    if (!(node->flags & (NodeFlagsJSDoc | NodeFlagsReparsed))) return false;
     for (auto current = node; current; current = current->parent)
-        if (Ast::is_type_node(current)) return true;
+        if (is_type_node(current)) return true;
     return false;
 }
 
 Str normalize_jsdoc_type_source_text(Str text) {
-    auto line_starts = Core::compute_ecma_line_starts(text);
+    auto line_starts = compute_ecma_line_starts(text);
     if (len(line_starts) == 1) return strip_leading_jsdoc_comment(text);
     Strings::Builder result{};
     result.grow(len(text));
-    auto new_line = Core::new_line_kind_get_new_line_character(Core::NewLineKindLF);
+    auto new_line = new_line_kind_get_new_line_character(NewLineKindLF);
     for (auto [i, line_start] : enumerate(line_starts)) {
         if (i > 0) result.write_string(new_line);
         auto line_end = len(text);
@@ -41,17 +41,17 @@ Str strip_leading_jsdoc_comment(Str line) {
     return Strings::trim_left_func(line, StringUtil::is_white_space_like);
 }
 
-Str get_text_of_node_from_source_text(Str source_text, Ast::Node* node, bool include_trivia) {
-    if (Ast::node_is_missing(node)) return "";
+Str get_text_of_node_from_source_text(Str source_text, Node* node, bool include_trivia) {
+    if (node_is_missing(node)) return "";
     auto pos = node->pos();
     if (!include_trivia) pos = skip_trivia(source_text, pos);
     auto text = source_text.sub(pos, node->end());
     if (is_jsdoc_type_expression_or_child(node)) text = normalize_jsdoc_type_source_text(text);
-    if (node->flags & Ast::NodeFlagsReparserTransformedLiteral) {
-        if (Ast::is_string_literal(node)) {
-            if (node->as_string_literal()->token_flags & Ast::TokenFlagsSingleQuote) return Str("'") + text + "'";
+    if (node->flags & NodeFlagsReparserTransformedLiteral) {
+        if (is_string_literal(node)) {
+            if (node->as_string_literal()->token_flags & TokenFlagsSingleQuote) return Str("'") + text + "'";
             return Str("\"") + text + "\"";
-        } else if (Ast::is_identifier(node)) {
+        } else if (is_identifier(node)) {
             return node->text();
         }
         Debug::fail_bad_syntax_kind(Any(node), Args(Str("Unexpected reparser-transformed node kind")));
@@ -59,16 +59,16 @@ Str get_text_of_node_from_source_text(Str source_text, Ast::Node* node, bool inc
     return text;
 }
 
-Str get_text_of_node(Ast::Node* node) {
-    return get_source_text_of_node_from_source_file(Ast::get_source_file_of_node(node), node, false);
+Str get_text_of_node(Node* node) {
+    return get_source_text_of_node_from_source_file(get_source_file_of_node(node), node, false);
 }
 
-Str declaration_name_to_string(Ast::Node* name) {
+Str declaration_name_to_string(Node* name) {
     if (!name || name->pos() == name->end()) return "(Missing)";
     return get_text_of_node(name);
 }
 
-bool is_identifier_text(Str name, Core::LanguageVariant language_variant) {
+bool is_identifier_text(Str name, LanguageVariant language_variant) {
     auto [ch, size] = Utf8::decode_rune_in_string(name);
     if (!is_identifier_start(ch)) return false;
     for (auto i = size; i < len(name);) {

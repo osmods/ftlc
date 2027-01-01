@@ -13,7 +13,7 @@ struct Shared {
     char bytes[1];
 };
 
-static void status(Io::Writer& out, bool pretty, Diagnostics::Message* message, Slice<Any> args = nullptr) {
+static void status(Io::Writer& out, bool pretty, Message* message, Slice<Any> args = nullptr) {
     char now[32];
     time_t t = time(nullptr);
     strftime(now, sizeof now, "%I:%M:%S %p", localtime(&t));
@@ -29,7 +29,7 @@ struct Events {
     Collections::Set<int> listed;
     Collections::Set<Str> unfinished;
     void add(Str folder, Str name) {
-        for (;; name = TsPath::get_base_file_name(folder), folder = TsPath::get_directory_path(folder)) {
+        for (;; name = get_base_file_name(folder), folder = get_directory_path(folder)) {
             if (name.n) names.add(name);
             if (name.n && folders.has(folder)) return;
             folders.add(folder);
@@ -45,10 +45,10 @@ struct Events {
         char buf[PATH_MAX];
         for (auto& [question, path, _] : fs.asked) {
             if (question == Saved::Listing) add(path, "");
-            else add(TsPath::get_directory_path(path), TsPath::get_base_file_name(path));
+            else add(get_directory_path(path), get_base_file_name(path));
             if (question == Saved::Content && readlink(OsFS::z(path), buf, sizeof buf) > 0) {
-                Str target = fs.of.realpath(TsPath::RootedPath(path));
-                add(TsPath::get_directory_path(target), TsPath::get_base_file_name(target));
+                Str target = fs.of.realpath(RootedPath(path));
+                add(get_directory_path(target), get_base_file_name(target));
             }
         }
     }
@@ -88,13 +88,13 @@ static void wait(Events& events, int parent) {
     }
 }
 
-static int run(Vfs::FS& disk, FdWriter& out, Core::CompilerOptions* options, bool pretty, Func<int(Saved::FS&)> check) {
+static int run(Vfs::FS& disk, FdWriter& out, CompilerOptions* options, bool pretty, Func<int(Saved::FS&)> check) {
     auto shared = static_cast<Shared*>(
         mmap(nullptr, Shared::capacity, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
     int alive[2];
     if (shared == MAP_FAILED || pipe(alive)) fail("--watch: no memory or no files left");
-    bool clears = options->preserve_watch_output != Core::TSTrue && options->extended_diagnostics != Core::TSTrue
-        && options->diagnostics != Core::TSTrue;
+    bool clears = options->preserve_watch_output != TSTrue && options->extended_diagnostics != TSTrue
+        && options->diagnostics != TSTrue;
     auto cycle = [&] {
         Saved::FS fs(disk);
         bool is_first = !shared->size;
@@ -110,15 +110,15 @@ static int run(Vfs::FS& disk, FdWriter& out, Core::CompilerOptions* options, boo
         fs.is_watched = true;
         fs.on_start = own([&, is_first] {
             if (clears) out.write_string("\033[2J\033[3J\033[H");
-            status(out, pretty,
-                   is_first ? Diagnostics::Starting_compilation_in_watch_mode
-                            : Diagnostics::File_change_detected_Starting_incremental_compilation);
+            status(
+                out, pretty,
+                is_first ? Starting_compilation_in_watch_mode : File_change_detected_Starting_incremental_compilation);
             shared->size = 1;
         });
         int code = check(fs);
         if (!shared->size) return code;
-        if (fs.errors == 1) status(out, pretty, Diagnostics::Found_1_error_Watching_for_file_changes);
-        else status(out, pretty, Diagnostics::Found_0_errors_Watching_for_file_changes, Args(fs.errors));
+        if (fs.errors == 1) status(out, pretty, Found_1_error_Watching_for_file_changes);
+        else status(out, pretty, Found_0_errors_Watching_for_file_changes, Args(fs.errors));
         out.flush();
         fs.learn_all();
         auto bytes = fs.bytes();

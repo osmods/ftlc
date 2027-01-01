@@ -4,67 +4,25 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace Core {
+static HashMap<Str, bool> names(std::initializer_list<Str> list) {
+    auto result = make_map<Str, bool>(int(list.size()));
+    for (auto name : list) result.set(name, true);
+    return result;
+}
+
 Sync_::Pool levenshtein_buffers_pool =
     Sync_::Pool{.create = own([]() mutable -> Any { return Any(create<LevenshteinBuffers>()); })};
-HashMap<Str, bool> unprefixed_node_core_modules = map_of<Str, bool>({{"assert", true},
-                                                                     {"assert/strict", true},
-                                                                     {"async_hooks", true},
-                                                                     {"buffer", true},
-                                                                     {"child_process", true},
-                                                                     {"cluster", true},
-                                                                     {"console", true},
-                                                                     {"constants", true},
-                                                                     {"crypto", true},
-                                                                     {"dgram", true},
-                                                                     {"diagnostics_channel", true},
-                                                                     {"dns", true},
-                                                                     {"dns/promises", true},
-                                                                     {"domain", true},
-                                                                     {"events", true},
-                                                                     {"fs", true},
-                                                                     {"fs/promises", true},
-                                                                     {"http", true},
-                                                                     {"http2", true},
-                                                                     {"https", true},
-                                                                     {"inspector", true},
-                                                                     {"inspector/promises", true},
-                                                                     {"module", true},
-                                                                     {"net", true},
-                                                                     {"os", true},
-                                                                     {"path", true},
-                                                                     {"path/posix", true},
-                                                                     {"path/win32", true},
-                                                                     {"perf_hooks", true},
-                                                                     {"process", true},
-                                                                     {"punycode", true},
-                                                                     {"querystring", true},
-                                                                     {"readline", true},
-                                                                     {"readline/promises", true},
-                                                                     {"repl", true},
-                                                                     {"stream", true},
-                                                                     {"stream/consumers", true},
-                                                                     {"stream/promises", true},
-                                                                     {"stream/web", true},
-                                                                     {"string_decoder", true},
-                                                                     {"sys", true},
-                                                                     {"timers", true},
-                                                                     {"timers/promises", true},
-                                                                     {"tls", true},
-                                                                     {"trace_events", true},
-                                                                     {"tty", true},
-                                                                     {"url", true},
-                                                                     {"util", true},
-                                                                     {"util/types", true},
-                                                                     {"v8", true},
-                                                                     {"vm", true},
-                                                                     {"wasi", true},
-                                                                     {"worker_threads", true},
-                                                                     {"zlib", true}});
-HashMap<Str, bool> exclusively_prefixed_node_core_modules = map_of<Str, bool>({{"node:quic", true},
-                                                                               {"node:sea", true},
-                                                                               {"node:sqlite", true},
-                                                                               {"node:test", true},
-                                                                               {"node:test/reporters", true}});
+HashMap<Str, bool> unprefixed_node_core_modules = names({
+    "assert", "assert/strict", "async_hooks", "buffer", "child_process", "cluster", "console", "constants", "crypto",
+    "dgram", "diagnostics_channel", "dns", "dns/promises", "domain", "events", "fs", "fs/promises", "http", "http2",
+    "https", "inspector", "inspector/promises", "module", "net", "os", "path", "path/posix", "path/win32", "perf_hooks",
+    "process", "punycode", "querystring", "readline", "readline/promises", "repl", "stream", "stream/consumers",
+    "stream/promises", "stream/web", "string_decoder", "sys", "timers", "timers/promises", "tls", "trace_events", "tty",
+    "url", "util", "util/types", "v8", "vm", "wasi", "worker_threads", "zlib",
+});
+HashMap<Str, bool> exclusively_prefixed_node_core_modules = names({
+    "node:quic", "node:sea", "node:sqlite", "node:test", "node:test/reporters",
+});
 Func<HashMap<Str, bool>()> node_core_modules =
     Sync_::once_value<HashMap<Str, bool>>(own([]() mutable -> HashMap<Str, bool> {
         auto node_core_modules =

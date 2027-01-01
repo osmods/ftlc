@@ -31,7 +31,7 @@ Array<u16, 355> _kind_index = Array<u16, 355>{
      6161, 6181, 6203, 6225, 6243, 6262, 6283, 6303, 6323, 6343, 6363, 6384, 6402, 6418, 6434, 6454, 6473, 6488, 6508,
      6526, 6547, 6565, 6579, 6605, 6628, 6651, 6681, 6713, 6738, 6747, 6771, 6794}};
 Slice<Str> is_file_forced_to_be_module_by_format_extensions =
-    slice_of<Str>(TsPath::extension_cjs, TsPath::extension_cts, TsPath::extension_mjs, TsPath::extension_mts);
+    slice_of<Str>(extension_cjs, extension_cts, extension_mjs, extension_mts);
 Sync_::Pool set_parent_in_children_pool =
     Sync_::Pool{.create = own([]() mutable -> Any { return Any(new_parent_in_children_setter()); })};
 

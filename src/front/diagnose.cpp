@@ -678,6 +678,7 @@ void Parser::check_std_prefix(usize at) {
     if (!diag_source_at(t.loc(), name)) return;
     const Entry* e = lookup(t.sym);
     if (e ? !e->rt : !spec_name(t.sym)) return;
+    FTLC_HOOK(if (Plugin::other_std && (!e || e->member)) return;)
     String inst = "std::" + String(name) + "<";
     for (Type* c : {cur_class_, body_class_})
         for (Vec<Type*> todo{c}; c && c->is_struct() && !todo.empty();) {

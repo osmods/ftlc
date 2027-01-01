@@ -33,8 +33,8 @@ template <class C, class T> constexpr Value<C, T> val(T C::*p) { return {p}; }
     static constexpr enum Ast::Kind kind = K; \
     FIELDS(__VA_ARGS__)
 struct SourceFileParseOptions {
-    TsPath::RootedFilePath file_name{};
-    TsPath::PathKey path_key{};
+    RootedFilePath file_name{};
+    PathKey path_key{};
     ExternalModuleIndicatorOptions external_module_indicator_options{};
     bool lazy{};
 };
@@ -46,37 +46,37 @@ struct Symbol {
     P<SymbolData> data{};
     SymbolFlags flags() { return flags_; }
     CheckFlags check_flags() { return check_flags_; }
-    Str name();
+    Str name() { return data->name; }
     Slice<Node*> declarations();
     Node* value_declaration();
-    Symbol* parent();
+    Symbol* parent() { return data->parent; }
     SymbolMap* members();
     SymbolMap* exports();
     Symbol* export_symbol();
-    void set_flags(SymbolFlags value);
-    void set_check_flags(CheckFlags value);
+    void set_flags(SymbolFlags value) { flags_ = value | (flags_ & SymbolFlagsOwn); }
+    void set_check_flags(CheckFlags value) { check_flags_ = value; }
     void add_check_flags(CheckFlags more) {
         if (~check_flags_ & more) __atomic_fetch_or(reinterpret_cast<u32*>(&check_flags_), more, __ATOMIC_RELAXED);
     }
-    u32 name_hash();
-    void set_name(Str value);
+    INLINE u32 name_hash() { return data->name.a->h; }
+    void set_name(Str value) { data->name = value.hashed(); }
     void set_declarations(Slice<Node*> value);
     void set_declarations_of(Slice<Symbol*> symbols);
     COLD Slice<Node*> other_declarations();
     COLD Node* first_of_others();
     Node* first_declaration();
     Slice<Node*> known_declarations();
-    Node* known_value_declaration();
+    INLINE Node* known_value_declaration() { return data->value_declaration; }
     int count();
-    bool is_lazy();
+    INLINE bool is_lazy() { return count() < INT_MIN / 2; }
     void set_lazy();
-    void set_value_declaration(Node* value);
-    void set_parent(Symbol* value);
+    void set_value_declaration(Node* value) { data->value_declaration = value; }
+    void set_parent(Symbol* value) { data->parent = value; }
     SymbolExtra* ensure_extra(SymbolExtraArena* arena);
     void set_members(SymbolMap* value, SymbolExtraArena* arena);
     void set_exports(SymbolMap* value, SymbolExtraArena* arena);
     void set_export_symbol(Symbol* value, SymbolExtraArena* arena);
-    void set_symbol_data(Symbol* other);
+    void set_symbol_data(Symbol* other) { data = other->data; }
     bool is_external_module();
 };
 
@@ -102,7 +102,7 @@ struct SymbolExtra {
 };
 
 struct SymbolExtraArena {
-    Core::Arena<SymbolExtra> arena{};
+    Arena<SymbolExtra> arena{};
 };
 
 inline thread_local bool building =
@@ -113,76 +113,6 @@ struct SymbolWithData {
     Symbol s{};
     SymbolData d{};
     Symbol* initialize();
-};
-
-struct SymbolMap {
-    u64 filter = 0;
-    P<P<Symbol>> symbols;
-    P<u16> index;
-    int n = 0;
-    u8 room = 0, index_room = 0;
-    bool wide = false;
-    static constexpr int linear_max = 16, index_max = 65534, per_symbol = sizeof(P<Symbol>) + 1;
-    static u8 tag(u32 h) { return u8(h >> 24); }
-    u8* tags_end() { return reinterpret_cast<u8*>(symbols.get()) + (usize(1) << room); }
-    Symbol* raw(int i) { return symbols[i]; }
-    u32 slots() { return u32(1) << (index_room - (wide ? 2 : 1)); }
-    int indexed(u32 slot) { return wide ? int(reinterpret_cast<u32*>(index.get())[slot]) : index[slot]; }
-    Str key_at(int i);
-    Symbol* symbol_at(int i);
-    int search(Str key);
-    int confirm(Str key, int i);
-    COLD int compare(Str key, int i);
-    COLD int search_wide(Str key);
-    static u32 place(u32 h) { return h >> 7 & 63; }
-    static u64 bit(u32 h) { return u64(1) << place(h); }
-    bool may_have(Str hashed) { return (filter & bit(hashed.h)) != 0; }
-    INLINE static int find(SymbolMap* m, Str key) {
-        if (!m) return -1;
-        key = key.hashed();
-        return m->filter & bit(key.h) ? m->search(key) : -1;
-    }
-    static int len(SymbolMap* m) { return m ? m->n : 0; }
-    Symbol* get(Str key);
-    Tup2<Symbol*, bool> lookup(Str key);
-    void set(Str key, Symbol* symbol) { set_or_add(key, symbol, true); }
-    bool add_if_absent(Str key, Symbol* symbol) { return set_or_add(key, symbol, false); }
-    bool set_or_add(Str key, Symbol* symbol, bool replace);
-    void add(Str key, Symbol* symbol);
-    COLD void reserve(int want);
-    void append(Symbol* symbol);
-    COLD void grow(int want);
-    void insert_index(u32 hash, int i);
-    void build_index(int expected = 0);
-    void delete_(Str key);
-    template <bool with_names> struct Range {
-        SymbolMap* m;
-        int i, n;
-        Range begin() const { return *this; }
-        Range end() const { return {m, n, n}; }
-        bool operator!=(const Range& o) const { return i != o.i; }
-        void operator++() { i++; }
-        auto operator*() const {
-            if constexpr (with_names) return Tup2<Str, Symbol*>{m->key_at(i), m->symbol_at(i)};
-            else return m->symbol_at(i);
-        }
-    };
-    static Range<true> all(SymbolMap* m) { return {m, 0, m ? m->n : 0}; }
-    static Range<false> values(SymbolMap* m) { return {m, 0, m ? m->n : 0}; }
-    static Iter::Seq<Symbol*> seq(SymbolMap* m) {
-        return own([=](Func<bool(Symbol*)> yield) {
-            for (auto symbol : values(m))
-                if (!yield(symbol)) return;
-        });
-    }
-    static Slice<Symbol*> list(SymbolMap* m) {
-        Slice<Symbol*> r;
-        if (m)
-            for (int i = 0; i < m->n; ++i) r.push(m->symbol_at(i));
-        return r;
-    }
-    static SymbolMap* clone(SymbolMap*);
-    static void clear(SymbolMap*);
 };
 
 struct IdBlocks {
@@ -200,10 +130,10 @@ struct SymbolIdGenerator : IdBlocks {
 };
 
 struct HasFileNameImpl : HasFileName {
-    TsPath::RootedFilePath file_name_{};
-    TsPath::PathKey path{};
-    TsPath::RootedFilePath file_name() { return file_name_; }
-    TsPath::PathKey path_key() { return path; }
+    RootedFilePath file_name_{};
+    PathKey path{};
+    RootedFilePath file_name() { return file_name_; }
+    PathKey path_key() { return path; }
 };
 
 struct AllAccessorDeclarations {
@@ -220,10 +150,10 @@ struct NodeFactoryHooks {
 };
 
 struct NodeList {
-    Core::TextRange loc{};
+    TextRange loc{};
     Arr<Node*> nodes{};
-    int pos();
-    int end();
+    int pos() { return loc.pos(); }
+    int end() { return loc.end(); }
     bool has_trailing_comma();
     NodeList* clone(NodeFactory* f);
 };
@@ -316,20 +246,20 @@ struct Node {
 #undef AS
     Kind kind{};
     NodeFlags flags{};
-    Core::TextRange loc{};
+    TextRange loc{};
     Atomic::Uint32 id{};
     P<Node> parent{};
     Node* as_node() { return this; }
-    int pos();
-    int end();
-    NodeList* parameter_list();
-    Slice<Node*> parameters();
+    int pos() { return loc.pos(); }
+    int end() { return loc.end(); }
+    NodeList* parameter_list() { return function_like_data()->parameters; }
+    Slice<Node*> parameters() { return parameter_list()->nodes; }
     Slice<Node*> decorators();
     Symbol* symbol();
     Symbol* local_symbol();
     SymbolMap* locals();
     Node* body();
-    Str text();
+    INLINE Str text() { return kind == KindIdentifier ? Str(as_identifier()->text) : other_text(); }
     SLOW Str other_text();
     Node* expression();
     NodeList* argument_list();
@@ -370,8 +300,8 @@ struct Node {
     Node* class_name();
     Slice<Node*> jsdoc(SourceFile* file);
     Slice<Node*> eager_jsdoc(SourceFile* file);
-    static Tup2<Core::ModuleKind, bool> get_resolution_mode_override(
-        Node*, Func<bool(Node*, Diagnostics::Message*, Slice<Any>)> grammar_error_on_node);
+    static Tup2<ModuleKind, bool> get_resolution_mode_override(
+        Node*, Func<bool(Node*, Message*, Slice<Any>)> grammar_error_on_node);
     bool for_each_child(Visitor v);
     Node* visit_each_child(NodeVisitor* v);
     Node* clone(NodeFactory* f);
@@ -393,22 +323,22 @@ struct NodeDefault : Node {};
 struct NodeBase : NodeDefault {};
 
 struct PatternAmbientModule {
-    Core::Pattern pattern{};
+    Pattern pattern{};
     P<Symbol> symbol{};
 };
 
 struct CommentDirective {
-    Core::TextRange loc{};
+    TextRange loc{};
     CommentDirectiveKind kind{};
 };
 
 struct SourceFileMetaData {
     Str package_json_type{};
-    TsPath::RootedDirectoryPath package_json_directory{};
-    Core::ModuleKind implied_node_format{};
+    RootedDirectoryPath package_json_directory{};
+    ModuleKind implied_node_format{};
 };
 
-struct CommentRange : Core::TextRange {
+struct CommentRange : TextRange {
     Kind kind{};
 };
 
@@ -428,7 +358,7 @@ struct LocalsContainerBase {
 struct CompositeBase {};
 
 struct SourceFile : HasFileName, NodeBase, DeclarationBase, LocalsContainerBase, CompositeBase {
-    TsPath::RootedFilePath file_name_{};
+    RootedFilePath file_name_{};
     SourceFileParseOptions parse_options_{};
     Str text_{};
     P<NodeList> statements{};
@@ -437,15 +367,15 @@ struct SourceFile : HasFileName, NodeBase, DeclarationBase, LocalsContainerBase,
     Slice<Diagnostic*> diagnostics_{};
     Slice<Diagnostic*> js_diagnostics_{};
     Slice<Diagnostic*> jsdoc_diagnostics_{};
-    Core::LanguageVariant language_variant{};
-    Core::ScriptKind script_kind{};
+    LanguageVariant language_variant{};
+    ScriptKind script_kind{};
     bool is_declaration_file{};
     bool unchecked{};
     bool is_known{};
     Slice<Diagnostic*> errors{};
     bool is_checked{};
     bool known_declarations{};
-    Core::Tristate uses_uri_style_node_core_modules{};
+    Tristate uses_uri_style_node_core_modules{};
     Slice<Node*> imports_{};
     Slice<Node*> module_augmentations{};
     Slice<Str> ambient_module_names{};
@@ -472,37 +402,37 @@ struct SourceFile : HasFileName, NodeBase, DeclarationBase, LocalsContainerBase,
     Slice<PatternAmbientModule*> pattern_ambient_modules{};
     P<SymbolMap> global_exports{};
     Sync_::RWMutex ecma_line_map_mu{};
-    Slice<Core::TextPos> ecma_line_map_{};
+    Slice<TextPos> ecma_line_map_{};
     HashMap<Str, int> name_table{};
     SourceFileParseOptions parse_options() { return parse_options_; }
     Str text() { return text_; }
-    TsPath::RootedFilePath file_name() { return parse_options_.file_name; }
-    TsPath::PathKey path_key() { return parse_options_.path_key; }
+    RootedFilePath file_name() { return parse_options_.file_name; }
+    PathKey path_key() { return parse_options_.path_key; }
     Slice<Node*> imports() { return imports_; }
     Slice<Diagnostic*> diagnostics() { return diagnostics_; }
-    void set_diagnostics(Slice<Diagnostic*> diags);
+    void set_diagnostics(Slice<Diagnostic*> diags) { diagnostics_ = diags; }
     Slice<Diagnostic*> js_diagnostics() { return js_diagnostics_; }
-    void set_js_diagnostics(Slice<Diagnostic*> diags);
+    void set_js_diagnostics(Slice<Diagnostic*> diags) { js_diagnostics_ = diags; }
     Slice<Diagnostic*> jsdoc_diagnostics() { return jsdoc_diagnostics_; }
-    void set_jsdoc_diagnostics(Slice<Diagnostic*> diags);
-    void set_jsdoc_cache(HashMap<Node*, Slice<Node*>> cache);
-    void set_has_lazy_jsdoc(bool lazy);
+    void set_jsdoc_diagnostics(Slice<Diagnostic*> diags) { jsdoc_diagnostics_ = diags; }
+    void set_jsdoc_cache(HashMap<Node*, Slice<Node*>> cache) { jsdoc_cache = cache; }
+    void set_has_lazy_jsdoc(bool lazy) { has_lazy_jsdoc = lazy; }
     Slice<Node*> resolve_jsdoc(Node* n);
     Slice<Diagnostic*> bind_diagnostics() { return bind_diagnostics_; }
-    void set_bind_diagnostics(Slice<Diagnostic*> diags);
+    void set_bind_diagnostics(Slice<Diagnostic*> diags) { bind_diagnostics_ = diags; }
     NODE(SourceFile, KindSourceFile, need(&SourceFile::statements), need(&SourceFile::end_of_file_token))
-    bool is_js();
-    Slice<Core::TextPos> ecma_line_map();
-    bool is_bound();
+    bool is_js() { return is_source_file_js(this); }
+    Slice<TextPos> ecma_line_map();
+    bool is_bound() { return is_bound_.load(); }
     void bind_once(Func<void()> bind);
 };
 
-struct FileReference : Core::TextRange {
+struct FileReference : TextRange {
     Str file_name{};
-    Core::ModuleKind resolution_mode{};
+    ModuleKind resolution_mode{};
 };
 
-struct PragmaArgument : Core::TextRange {
+struct PragmaArgument : TextRange {
     Str name{};
     Str value{};
 };
@@ -513,8 +443,8 @@ struct Pragma : CommentRange {
 };
 
 struct DiagnosticLocationKey {
-    TsPath::PathKey path{};
-    Core::TextRange loc{};
+    PathKey path{};
+    TextRange loc{};
     i32 code{};
     bool operator==(const DiagnosticLocationKey&) const = default;
     u64 hash() const { return hash_all(path, loc, code); }
@@ -938,12 +868,12 @@ struct NodeFactory {
     ModifierList* new_modifier_list(Slice<Node*> nodes);
     Node* new_source_file(SourceFileParseOptions opts, Str text, NodeList* statements, Node* end_of_file_token);
     CommentRange new_comment_range(Kind kind, int pos, int end);
-    void release_arenas();
-    Node* deep_clone_node(Node* node);
+    void release_arenas() { (*this) = NodeFactory{.hooks = hooks, .node_count = node_count}; }
+    Node* deep_clone_node(Node* node) { return get_deep_clone_visitor(this, true)->visit_node(node); }
     Node* deep_clone_reparse(Node* node);
     ModifierList* deep_clone_reparse_modifiers(ModifierList* modifiers);
     Node* new_token(Kind kind);
-    Node* new_identifier(Str text);
+    INLINE Node* new_identifier(Str text) { return make<Identifier>(text); }
     Node* new_string_literal(Str text, TokenFlags token_flags);
     Node* new_numeric_literal(Str text, TokenFlags token_flags);
 };
@@ -1948,10 +1878,6 @@ struct FlowNode {
     u64 own{};
 };
 
-u64 assigned_name(Node* target,
-                  bool root);
-u64 names_in(Node* reference);
-
 struct FlowList {
     P<FlowNode> flow{};
     P<FlowList> next{};
@@ -2099,7 +2025,7 @@ constexpr Str internal_symbol_name_this = "this";
 constexpr Str internal_symbol_name_module_exports = "module.exports";
 constexpr u32 block_id_offset = u32(1) << 31;
 constexpr int block_id_size = 256;
-bool is_file_forced_to_be_module_by_format(TsPath::RootedFilePath file_name, Core::CompilerOptions* options,
+bool is_file_forced_to_be_module_by_format(RootedFilePath file_name, CompilerOptions* options,
                                            SourceFileMetaData metadata);
 Node* get_external_module_indicator(SourceFile* file, ExternalModuleIndicatorOptions opts);
 Node* is_file_probably_external_module(SourceFile* source_file);
@@ -2110,8 +2036,6 @@ Node* is_file_module_from_using_jsx_tag(SourceFile* file);
 Node* walk_tree_for_jsx_tags(Node* node);
 Symbol* new_symbol();
 SymbolMap* new_symbol_table_with_capacity(int capacity);
-NodeId get_node_id(Node* node);
-SymbolId get_symbol_id(Symbol* symbol);
 bool position_is_synthesized(int pos);
 Node* get_assignment_target(Node* node);
 bool is_left_hand_side_expression(Node* node);
@@ -2157,7 +2081,7 @@ bool is_property_access_entity_name_expression(Node* node, bool allow_js);
 bool is_element_access_entity_name_expression(Node* node, bool allow_js);
 bool is_ambient_module_symbol_name(Str s);
 Tup2<Str, bool> try_get_ambient_module_name_from_symbol_name(Str s);
-bool is_commonjs_containing_module_kind(Core::ModuleKind kind);
+bool is_commonjs_containing_module_kind(ModuleKind kind);
 bool is_global_scope_augmentation(Node* node);
 Slice<Node*> get_heritage_elements(Node* node, Kind kind);
 Node* get_heritage_clause(Node* node, Kind kind);
@@ -2189,9 +2113,8 @@ ModuleInstanceState get_module_instance_state_for_alias_target(Node* node, Slice
                                                                HashMap<NodeId, ModuleInstanceState> visited);
 bool node_has_name(Node* statement, Node* id);
 bool is_const_type_reference(Node* node);
-Core::ModuleKind get_implied_node_format_for_emit_worker(TsPath::RootedFilePath file_name,
-                                                         Core::ModuleKind emit_module_kind,
-                                                         SourceFileMetaData source_file_meta_data);
+ModuleKind get_implied_node_format_for_emit_worker(RootedFilePath file_name, ModuleKind emit_module_kind,
+                                                   SourceFileMetaData source_file_meta_data);
 bool node_contains_position(Node* node, int position);
 bool is_require_call(Node* node, bool require_string_literal_like_argument);
 Pragma* get_pragma_from_source_file(SourceFile* file, Str name);
@@ -2215,8 +2138,6 @@ bool is_proto_setter(Node* node);
 AccessKind access_kind(Node* node);
 AccessKind reverse_access_kind(AccessKind a);
 bool is_declaration_node(Node* node);
-DiagnosticLocationKey get_diagnostic_location_key(Diagnostic* diagnostic);
-bool equal_diagnostics(Diagnostic* d1, Diagnostic* d2);
 bool equal_diagnostics_no_related_info(Diagnostic* d1, Diagnostic* d2);
 bool equal_message_chain(Diagnostic* c1, Diagnostic* c2);
 int compare_diagnostics(Diagnostic* d1, Diagnostic* d2);
