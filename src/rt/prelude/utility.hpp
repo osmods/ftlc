@@ -239,31 +239,59 @@ template <class T = void> struct not_equal_to {
 };
 __FTL_TRANSPARENT2(not_equal_to, !=)
 template <class T = void> struct logical_and {
+//@cuda
+  bool operator()(const T& a, const T& b) const { return a && b; }
+//@else
   template <class A, class B> bool operator()(const A& a, const B& b) const { return a && b; }
+//@end-cuda
 };
 __FTL_TRANSPARENT2(logical_and, &&)
 template <class T = void> struct logical_or {
+//@cuda
+  bool operator()(const T& a, const T& b) const { return a || b; }
+//@else
   template <class A, class B> bool operator()(const A& a, const B& b) const { return a || b; }
+//@end-cuda
 };
 __FTL_TRANSPARENT2(logical_or, ||)
 template <class T = void> struct logical_not {
+//@cuda
+  bool operator()(const T& a) const { return !a; }
+//@else
   template <class A> bool operator()(const A& a) const { return !a; }
+//@end-cuda
 };
 __FTL_TRANSPARENT1(logical_not, !)
 template <class T = void> struct bit_and {
+//@cuda
+  T operator()(const T& a, const T& b) const { return a & b; }
+//@else
   template <class A, class B> auto operator()(const A& a, const B& b) const { return T(a & b); }
+//@end-cuda
 };
 __FTL_TRANSPARENT2(bit_and, &)
 template <class T = void> struct bit_or {
+//@cuda
+  T operator()(const T& a, const T& b) const { return a | b; }
+//@else
   template <class A, class B> auto operator()(const A& a, const B& b) const { return T(a | b); }
+//@end-cuda
 };
 __FTL_TRANSPARENT2(bit_or, |)
 template <class T = void> struct bit_xor {
+//@cuda
+  T operator()(const T& a, const T& b) const { return a ^ b; }
+//@else
   template <class A, class B> auto operator()(const A& a, const B& b) const { return T(a ^ b); }
+//@end-cuda
 };
 __FTL_TRANSPARENT2(bit_xor, ^)
 template <class T = void> struct bit_not {
+//@cuda
+  T operator()(const T& a) const { return ~a; }
+//@else
   template <class A> auto operator()(const A& a) const { return T(~a); }
+//@end-cuda
 };
 __FTL_TRANSPARENT1(bit_not, ~)
 #undef __FTL_TRANSPARENT2

@@ -109,11 +109,14 @@ static void __ftl_flush_synced_raw(void) {
 }
 void __ftl_flush_synced(void) { __FTL_OUT_LOCKED(__ftl_flush_synced_raw) }
 int __ftl_sync_eager(void) { return __ftl_threaded || __ftl_stdout_is_tty(); }
+//@cuda
+//@else
 int __ftl_ofile = -1;
 int __ftl_endl_lazy(void) {
   if (__ftl_ofile < 0) __ftl_ofile = __builtin_syscall(__FTL_NR_lseek, 1, 0, 1) >= 0;
   return __ftl_ofile;
 }
+//@end-cuda
 void (*__ftl_atexit_hook)(void);
 int (*__ftl_fflush_hook)(void);
 void (*__ftl_statics_hook)(void);

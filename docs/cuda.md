@@ -7,7 +7,7 @@ Linux. It is not part of the normal `ftlc`: install it when you need it.
 ftlc install cuda            # puts ftlc-cuda beside ftlc; ftlc upgrade keeps it current
 ```
 
-**It is experimental and this is its first release.** It builds many real projects, several times faster than
+**CUDA support is experimental. It first shipped in 0.6.0.** It builds many real projects, several times faster than
 nvcc ([benchmarks](cuda-benchmarks.md)), but it does not replace nvcc for production use. Some programs can get
 wrong results without a message: compare important results with an nvcc build, and
 [tell us](https://rysana.com/ftlc/issues) what breaks.

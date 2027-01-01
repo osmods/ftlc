@@ -1059,7 +1059,11 @@ struct __ftl_assoc {
     if (!p) return node_type();
     return extract(mk(p));
   }
+//@cuda
+  I erase(CI it) {
+//@else
   I erase(const CI& it) {
+//@end-cuda
     if constexpr (__ord) return mk(t.erase_and_next(it.p));
     else {
       Node* nx = it.p->next;
@@ -1067,7 +1071,11 @@ struct __ftl_assoc {
       return mk(nx);
     }
   }
+//@cuda
+  I erase(I it) requires(!is_same_v<I, CI>) { return erase(CI(it)); }
+//@else
   I erase(const I& it) requires(!is_same_v<I, CI>) { return erase(CI(it)); }
+//@end-cuda
   I erase(CI f, const CI& l) {
     while (f.p != l.p) f = erase(f);
     return mk(f.p);

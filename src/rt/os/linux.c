@@ -151,6 +151,13 @@ int mprotect(void* a, unsigned long n, int prot) { return __ftl_sysret(__builtin
 int madvise(void* a, unsigned long n, int advice) { return __ftl_sysret(__builtin_syscall(__FTL_NR_madvise, (long)a, (long)n, advice)); }
 #endif
 int mincore(void* a, unsigned long n, unsigned char* vec) { return __ftl_sysret(__builtin_syscall(__FTL_NR_mincore, (long)a, (long)n, (long)vec)); }
+//@cuda
+#if defined(__linux__)
+int getcpu(unsigned* cpu, unsigned* node) {
+  return __ftl_sysret(__builtin_syscall(__FTL_NR_getcpu, (long)cpu, (long)node, 0));
+}
+#endif
+//@end-cuda
 int sched_getcpu(void) {
   unsigned cpu = 0;
 #if defined(__x86_64__) && !defined(__ftl_host_os__)
@@ -211,8 +218,12 @@ void __ftl_thread_exit(void* r) {
     __builtin_syscall(__FTL_NR_munmap, (long)__ftl_alloca_base, __ftl_alloca_cap);
   __ftl_owner_exit();
   __ftl_spare_put_all_at_exit();
+//@cuda
+  for (int k = 0; k < __ftl_big_count; k++) __ftl_big_unmap(__ftl_big_cache[k]);
+//@else
   for (int k = 0; k < 2; k++)
     if (__ftl_big_cache[k]) __builtin_syscall(__FTL_NR_munmap, (long)(__ftl_big_cache[k] - 16), __ftl_big_size(__ftl_big_cache[k]) + 16);
+//@end-cuda
   if (__builtin_ftl_glibc_bridge()) __builtin_ftl_glibc_bridge_leave(t, r);
   for (;;) __builtin_syscall(__FTL_NR_exit, 0);
 }
@@ -991,6 +1002,15 @@ int sched_getaffinity(int pid, unsigned long size, cpu_set_t* set) {
   for (unsigned long i = (unsigned long)n; i < size; i++) ((char*)set)[i] = 0;
   return 0;
 }
+//@cuda
+void _exit(int status);
+int clone(int (*fn)(void*), void* stack, int flags, void* arg, ...) {
+  if (flags & 0x100) return errno = ENOSYS, -1;
+  long pid = __builtin_syscall(__FTL_NR_clone, flags & 0xff, 0, 0, 0, 0);
+  if (!pid) _exit(fn(arg));
+  return (int)__ftl_sysret(pid);
+}
+//@end-cuda
 int sched_setaffinity(int pid, unsigned long size, const cpu_set_t* set) {
   return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_sched_setaffinity, pid, (long)size, (long)set));
 }

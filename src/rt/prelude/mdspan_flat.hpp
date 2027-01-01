@@ -442,6 +442,9 @@ template <class T> struct default_accessor {
   constexpr reference access(data_handle_type p, unsigned long i) const noexcept { return p[i]; }
   constexpr data_handle_type offset(data_handle_type p, unsigned long i) const noexcept { return p + i; }
 };
+//@cuda
+template <class T> inline constexpr bool __mdspan_call = false;
+//@end-cuda
 template <class T, class X, class L = layout_right, class A = default_accessor<T>> class mdspan {
  public:
   using extents_type = X;
@@ -481,6 +484,10 @@ template <class T, class X, class L = layout_right, class A = default_accessor<T
   template <class... J> requires(sizeof...(J) == X::rank()) constexpr reference operator[](J... js) const {
     return __a.access(__p, (unsigned long)__m(index_type(js)...));
   }
+//@cuda
+  template <class... J> requires(__mdspan_call<T*>)
+  constexpr auto operator()(J... js) const -> decltype((*this)[js...]) { return (*this)[js...]; }
+//@end-cuda
   template <class J> constexpr reference operator[](const array<J, X::rank()>& i) const {
     return __at(i, make_index_sequence<X::rank()>());
   }
