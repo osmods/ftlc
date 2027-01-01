@@ -603,9 +603,7 @@ bool Parser::nested_declarator() const {
     if (t1 == Tok::LParen) return peek(2).kind != Tok::RParen && !is_type_start(2);
 #endif
     if (t1 == Tok::LBrack) return paren_array_declarator(0);
-    return t1 == Tok::Ident
-        && (peek(2).kind == Tok::LBrack
-            || (peek(2).kind == Tok::LParen && (!cxx() || (param_declarator_ && peek(3).kind == Tok::RParen && peek(4).kind == Tok::RParen))))
+    return t1 == Tok::Ident && (peek(2).kind == Tok::LBrack || (!cxx() && peek(2).kind == Tok::LParen))
         && !is_type_start(1);
 }
 

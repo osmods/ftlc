@@ -574,13 +574,6 @@ static bool replaces_library(const Type* lib, const Type* own) {
     return lib->base->kind == TypeKind::Void || own->base->kind == TypeKind::Void || kind(lib->base) == kind(own->base);
 }
 
-// A variable of this file (another file of the same command may use the name for something else), in C also a typedef or an enumerator.
-bool Parser::of_two_kinds(const Entry& e) const {
-    if (e.kind == EntryKind::Var)
-        return !tu_main_lines_ || static_cast<const Var*>(e.p)->loc.line >= toks_[tu_start_].line;
-    return !cxx() && !tu_main_lines_ && (e.kind == EntryKind::EnumConst || (e.kind == EntryKind::Type && e.value == 0));
-}
-
 Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& params) {
     note_overload_decl(name);
     if (!in_runtime() && ty && ty->kind == TypeKind::Func) {
@@ -610,9 +603,6 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
     const Entry* e =
         (cxx() && block_fn_decl_ && !in_runtime()) || (nss_.size() > 1 && (depth() == 0 || force_global_))
             ? lookup_in(cur_ns_, name, false) : lookup(name);
-    if (e && !e->rt && !in_runtime() && depth() == 0 && !class_body_depth_ && !cur_class_ && e->depth == 0 && !e->member && e->ns == cur_ns_
-        && of_two_kinds(*e))
-        fatal(loc, "redefinition of '{}' as a different kind of entity: a function", interner().name(name));
 #if FTLC_CUDA
     if (view_filter_ && e && e->kind == EntryKind::Func && static_cast<Func*>(e->p)->ns != e->ns && !in_runtime()
         && depth() == 0) {
@@ -1281,12 +1271,8 @@ bool Parser::list_fits_aggregate(Expr* a, Type* b) {
             return true;
     }
     if (a->args().size() > sd->fields.size()) return false;
-    for (usize i = 0; i < a->args().size(); ++i) {
+    for (usize i = 0; i < a->args().size(); ++i)
         if (simple_elem_mismatch(a->args()[i], sd->fields[i].ty)) return false;
-        Type* t = sd->fields[i].ty;
-        if (a->args()[i]->kind != ExprKind::InitList || !t->is_struct() || !t->sd || !t->sd->user_class || in_runtime()) continue;
-        if (has_user_ctor(t) ? !list_would_convert(t, a->args()[i]) : !t->sd->polymorphic && !list_fits_aggregate(a->args()[i], t)) return false;
-    }
     return true;
 }
 
@@ -1545,14 +1531,6 @@ bool Parser::object_cv_dropped(const Func* f, const Expr* a) const {
         || (!f->vol_method && !f->runtime && (cv & Type::cv_volatile));
 }
 
-bool Parser::list_would_convert(Type* b, Expr* a) {
-    Override probe(temp_probe_, true), probed(temp_probed_, false);
-    Override in(temp_probe_fn_, fn_);
-    usize mark = temps_.size();
-    bool ok = list_converts(b, a);
-    if (temps_.size() > mark) temps_.resize(mark);
-    return ok;
-}
 bool Parser::list_converts(Type* b, Expr* a) {
     complete_lazy(b);
     if (!b->sd->complete) return false;
@@ -1592,7 +1570,7 @@ bool Parser::list_converts(Type* b, Expr* a) {
             dflt |= !m->always_explicit && m->sig_required == 0;
         }
 #if !FTLC_CUDA
-    if (!user_ctor && (a->args().empty() || !b->sd->inherit_ctors || !has_user_ctor(b))) return list_fits_aggregate(a, b);
+    if (!user_ctor) return list_fits_aggregate(a, b);
     if (a->args().empty()) return dflt || il_ctor;
 #endif
 #if FTLC_CUDA
@@ -1663,11 +1641,6 @@ ConvSeq Parser::conv_seq(Func* f, Type* p, Expr* a, bool is_this, bool std_only,
     if (f && f->runtime && uat->is_class() && uat->sd->user_class && is_str_view(unref(p)) && !string_like_base(uat)
         && (f->inst_of ? f->inst_of->name : f->name) == interner().intern("operator<<"))
         return bad;
-    if (f && f->runtime && !std_only && uat->is_class() && uat->sd->user_class && is_str_view(unref(p)) && string_like_base(uat)
-        && compares_strings(f)) {
-        s.rank = ConvSeq::Conversion;  // std::string's own comparison, a template there: deduced for a class derived from it, no conversion by the user
-        return s;
-    }
     bool verifying = exchange(verifying_unrelated_, false);
     if (!verifying && unrelated_classes(p, a, std_only)) {
         if (verify_memos()) [[unlikely]] {
@@ -2190,13 +2163,8 @@ class_ref:
             Vec<Type*> from;
             if (b->sd->inherit_ctors && b->sd->inherit_ctors->sd != b->sd) from.push_back(b->sd->inherit_ctors);
             from.insert(from.end(), b->sd->inherit_more.begin(), b->sd->inherit_more.end());
-            for (usize i = 0; i < from.size(); ++i) {
-                complete_lazy(from[i]);
-                auto add = [&](Type* n) { if (n && n->is_struct() && n->sd != from[i]->sd && !std::ranges::contains(from, n)) from.push_back(n); };
-                add(from[i]->sd->inherit_ctors);
-                for (Type* n : from[i]->sd->inherit_more) add(n);
-            }
             for (Type* ib : from) {
+                complete_lazy(ib);
                 for (usize k = 0; k < methods_named(ib->sd, ib->sd->name).size(); ++k) {
                     Func* c = methods_named(ib->sd, ib->sd->name)[k];
                     usize first = (c->ty->base->kind == TypeKind::Void ? 0 : sret_count(c)) + 1;
@@ -2818,15 +2786,14 @@ bool Parser::narrow_by_class(const Vec<Func*>& cands, const Vec<Expr*>& args, Ve
         if (!a) return true;
         if (!c) c = closed_param(f, i);
         if (c == any || (ctor_defaults_changed_ && c->is_struct() && (!c->sd->method_index || c->sd->method_index->ctor_defaults_changed))) return true;
-        if (!i && f->is_static && f->cls && a->is_struct() && (a->sd == f->cls->sd || is_base_of(f->cls, a, nullptr)))
-            return true;
         if (c->is_enum) return Types::unqual(a) == c;
         if (c->is_ptr())
             return a->is_arith()
                 || (a->is_ptr() && (!to_class(a) || a->base->sd->lazy || !a->base->sd->complete || a->base->sd == c->base->sd
                                     || is_base_of(c->base, a->base, nullptr)));
         if (!a->is_struct()) return !c->sd->user_class;
-        return c->sd == a->sd || (!a->sd->bases.empty() && is_base_of(c, a, nullptr));
+        return c->sd == a->sd || (!a->sd->bases.empty() && is_base_of(c, a, nullptr))
+            || (!i && f->is_static && f->cls && (a->sd == f->cls->sd || is_base_of(f->cls, a, nullptr)));
     };
     for (Func* f : cands)
         if (takes(f, 0) && takes(f, 1)) out.push_back(f);
@@ -5542,16 +5509,7 @@ Expr* Parser::user_operator_found(u32 sym, Vec<Expr*> operands, SrcLoc loc, bool
         drop_hidden(0);
         keep_operand_matches(cands, 0, operands, viable);
     }
-    // std::string's comparisons are templates: with a class that only converts to a string view beside one derived
-    // from std::string nothing is deduced, so they are no candidates
-    auto drop_undeduced = [&](Vec<Func*>& v) {
-        if (operands.size() != 2) return;
-        auto user = [](Expr* o) { return unref(o->ty)->is_class() && unref(o->ty)->sd && unref(o->ty)->sd->user_class; };
-        if (user(operands[0]) && user(operands[1]) && string_like_base(unref(operands[0]->ty)) != string_like_base(unref(operands[1]->ty)))
-            erase_if(v, [&](Func* f) { return f->runtime && compares_strings(f); });
-    };
     auto string_exact = [&](Vec<Func*>& v) {
-        drop_undeduced(v);
         static constexpr StringView ops[] = {"operator+", "operator==", "operator!=", "operator<", "operator>",
                                              "operator<=", "operator>="};
         StringView name = interner().name(sym);
