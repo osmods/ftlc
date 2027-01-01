@@ -1,7 +1,11 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
+//@cuda
+//@section unordered_map unordered_set functional thread optional string_view string filesystem experimental/propagate_const bitset typeindex vector memory variant system_error coroutine chrono fstream iostream iterator random sstream
+//@else
 //@section unordered_map unordered_set functional thread optional string_view string filesystem experimental/propagate_const bitset typeindex vector memory variant system_error coroutine
+//@end-cuda
 template <class T> requires(is_integral_v<T> || is_enum_v<T> || is_same_v<T, __int128> || is_same_v<T, unsigned __int128>)
 unsigned long __ftl_hash(T v) { return (unsigned long)v; }
 template <class T> unsigned long __ftl_hash(T* p) { return (unsigned long)p; }

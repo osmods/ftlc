@@ -238,6 +238,13 @@ void* memcpy(void* d, const void* s, unsigned long n) {
   return d;
 }
 __attribute__((pure)) unsigned long strlen(const char* s) {
+//@cuda
+  if (__builtin_ftl_device()) {
+    const char* e = s;
+    while (*e) e++;
+    return e - s;
+  }
+//@end-cuda
   struct __ftl_v16 z;
   __builtin_ftl_vsplat(8, &z, 0);
   unsigned long a = (unsigned long)s;
@@ -250,6 +257,13 @@ __attribute__((pure)) unsigned long strlen(const char* s) {
   }
 }
 unsigned long __ftl_wscan(const int* s, int c, int d, unsigned long n) {
+//@cuda
+  if (__builtin_ftl_device()) {
+    unsigned long i = 0;
+    while (i < n && s[i] != c && s[i] != d) i++;
+    return i;
+  }
+//@end-cuda
   struct __ftl_v16 C, D, x, y;
   if (!n) return 0;
   __builtin_ftl_vsplat(4, &C, (long)c);
@@ -390,6 +404,9 @@ long __ftl_find32(const char* h, const char* p, long n, long from, long last) {
   return __ftl_find32_rest(h, p, n, from, last);
 }
 long __ftl_find_swar(const char* h, const char* p, long n, long from, long last) {
+//@cuda
+  if (__builtin_ftl_device()) return __ftl_find_linear(h, p, n, from, last);
+//@end-cuda
   if (__builtin_ftl_isa() & 256) return __ftl_find32(h, p, n, from, last);
   struct __ftl_v16 F, L, x, y;
   long work = 0, from0 = from;
@@ -472,6 +489,12 @@ __attribute__((noinline)) char* __ftl_strchrnul32(const char* p, int c) {
   }
 }
 __attribute__((noinline)) char* strchrnul(const char* s, int c) {
+//@cuda
+  if (__builtin_ftl_device()) {
+    while (*s && *s != (char)c) s++;
+    return (char*)s;
+  }
+//@end-cuda
   struct __ftl_v16 v, z, x, y;
   __builtin_ftl_vsplat(4, &v, (long)((unsigned char)c * 0x1010101u));
   __builtin_ftl_vsplat(8, &z, 0);
@@ -505,6 +528,14 @@ __attribute__((noinline)) char* __ftl_strrchr32(const char* p, int c, const char
   }
 }
 __attribute__((noinline)) char* strrchr(const char* s, int c) {
+//@cuda
+  if (__builtin_ftl_device()) {
+    const char* r = 0;
+    do if (*s == (char)c) r = s;
+    while (*s++);
+    return (char*)r;
+  }
+//@end-cuda
   struct __ftl_v16 v, z, x, y;
   __builtin_ftl_vsplat(4, &v, (long)((unsigned char)c * 0x1010101u));
   __builtin_ftl_vsplat(8, &z, 0);
@@ -539,9 +570,17 @@ __attribute__((noinline)) unsigned long __ftl_span_table(const char* s, const ch
 }
 __attribute__((noinline)) unsigned long __ftl_span(const char* s, const char* a, int in) {
   int k = 0;
+//@cuda
+  while (k < (__builtin_ftl_device() ? 1 : 6) && a[k]) k++;
+//@else
   while (k < 6 && a[k]) k++;
+//@end-cuda
   if (in && !k) return 0;
+//@cuda
+  if (k + !in <= 5 && !__builtin_ftl_device()) {
+//@else
   if (k + !in <= 5) {
+//@end-cuda
     struct __ftl_v16 S[5], x, t, u;
     for (int j = 0; j < 5; j++) __builtin_ftl_vsplat(4, &S[j], (long)((unsigned char)(j < k ? a[j] : in ? a[0] : 0) * 0x1010101u));
     unsigned long ad = (unsigned long)s;
@@ -566,7 +605,11 @@ __attribute__((noinline)) unsigned long __ftl_span(const char* s, const char* a,
     }
   }
   unsigned long ad = (unsigned long)a;
+//@cuda
+  if ((ad & 4095) <= 4080 && !__builtin_ftl_device()) {
+//@else
   if ((ad & 4095) <= 4080) {
+//@end-cuda
     struct __ftl_v16 A, v;
     __builtin_ftl_vmov(&A, a);
     __builtin_ftl_vsplat(8, &v, 0);
@@ -594,6 +637,13 @@ __attribute__((noinline)) unsigned long __ftl_span(const char* s, const char* a,
   return __ftl_span_table(s, a, in, 64);
 }
 __attribute__((pure)) void* memchr(const void* s, int c, unsigned long n) {
+//@cuda
+  if (__builtin_ftl_device()) {
+    for (const char* p = (const char*)s; n; n--, p++)
+      if (*p == (char)c) return (void*)p;
+    return 0;
+  }
+//@end-cuda
   if (!n) return 0;
   struct __ftl_v16 v;
   __builtin_ftl_vsplat(4, &v, (long)((unsigned char)c * 0x1010101u));
@@ -629,6 +679,13 @@ __attribute__((noinline)) void* __ftl_memrchr32(const char* b, int c, const char
   return memrchr(b, c, (unsigned long)(p - b));
 }
 __attribute__((pure)) void* memrchr(const void* s, int c, unsigned long n) {
+//@cuda
+  if (__builtin_ftl_device()) {
+    while (n--)
+      if (((const char*)s)[n] == (char)c) return (char*)s + n;
+    return 0;
+  }
+//@end-cuda
   if (!n) return 0;
   struct __ftl_v16 v;
   __builtin_ftl_vsplat(4, &v, (long)((unsigned char)c * 0x1010101u));
@@ -644,6 +701,13 @@ __attribute__((pure)) void* memrchr(const void* s, int c, unsigned long n) {
   }
 }
 long __ftl_count_bytes(const void* s, int c, unsigned long n) {
+//@cuda
+  if (__builtin_ftl_device()) {
+    long k = 0;
+    while (n--) k += ((const char*)s)[n] == (char)c;
+    return k;
+  }
+//@end-cuda
   if (!n) return 0;
   struct __ftl_v16 v;
   __builtin_ftl_vsplat(4, &v, (long)((unsigned char)c * 0x1010101u));
@@ -658,6 +722,9 @@ long __ftl_count_bytes(const void* s, int c, unsigned long n) {
   return k;
 }
 void* __ftl_memchr_long(const void* s, int c, unsigned long n) {
+//@cuda
+  if (__builtin_ftl_device()) return memchr(s, c, n);
+//@end-cuda
   if (!n) return 0;
   struct __ftl_v16 v;
   __builtin_ftl_vsplat(4, &v, (long)((unsigned char)c * 0x1010101u));
@@ -882,6 +949,9 @@ int __builtin_cpu_is(const char* name) {
   return 0;
 }
 long __ftl_reverse16(char* lo, char* hi, long esz) {
+//@cuda
+  if (__builtin_ftl_device()) return 0;
+//@end-cuda
   struct __ftl_v16 x, y;
   char* p = lo;
   for (; hi - lo >= 32; lo += 16, hi -= 16) {

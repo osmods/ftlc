@@ -285,7 +285,11 @@ void __ftl_scan_lit(int ch) {
 }
 
 struct __ftl_fsave { char* src; struct __ftl_stream* file; long pos, len, hits; int eof; struct __ftl_flock* lock; };
+//@cuda
+struct __ftl_flock { _Alignas(64) int owner; int depth, waiters; };
+//@else
 struct __ftl_flock { int owner, depth, waiters; };
+//@end-cuda
 extern struct __ftl_flock __ftl_flocks[__FTL_STREAMS + 1];
 extern __thread int __ftl_tid;
 __attribute__((always_inline)) static struct __ftl_flock* __ftl_flock_take(FILE* fp) {

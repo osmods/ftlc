@@ -500,10 +500,18 @@ inline char* __ftl_demangle(const char* m, char* buf, size_t* n, int* status) {
   *status = 0;
   return buf;
 }
+//@cuda
+namespace __cxxabiv1 {
+class __forced_unwind { virtual ~__forced_unwind() {} virtual void __pure_dummy() = 0; };
+//@else
 namespace abi {
+//@end-cuda
 inline char* __cxa_demangle(const char* m, char* buf, size_t* n, int* status) { return std::__ftl_demangle(m, buf, n, status); }
 inline std::type_info* __cxa_current_exception_type() { return const_cast<std::type_info*>(std::__ftl_exc_type_info()); }
 }
+//@cuda
+namespace abi = __cxxabiv1;
+//@end-cuda
 //@section elf.h link.h
 typedef unsigned short Elf64_Half;
 typedef unsigned int Elf64_Word;
