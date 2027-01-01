@@ -4,27 +4,25 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace Checker {
-Ast::SymbolFlags get_meaning_of_entity_name_reference(Ast::Node* entity_name) {
-    if (entity_name->parent->kind == Ast::KindTypeQuery
-        || entity_name->parent->kind == Ast::KindExpressionWithTypeArguments
-            && !Ast::is_part_of_type_node(entity_name->parent)
-        || entity_name->parent->kind == Ast::KindComputedPropertyName
-        || entity_name->parent->kind == Ast::KindTypePredicate
+SymbolFlags get_meaning_of_entity_name_reference(Node* entity_name) {
+    if (entity_name->parent->kind == KindTypeQuery
+        || entity_name->parent->kind == KindExpressionWithTypeArguments && !is_part_of_type_node(entity_name->parent)
+        || entity_name->parent->kind == KindComputedPropertyName
+        || entity_name->parent->kind == KindTypePredicate
             && entity_name->parent->as_type_predicate_node()->parameter_name == entity_name
-        || entity_name->parent->kind == Ast::KindBinaryExpression) {
-        return Ast::SymbolFlagsValue | Ast::SymbolFlagsExportValue;
+        || entity_name->parent->kind == KindBinaryExpression) {
+        return SymbolFlagsValue | SymbolFlagsExportValue;
     }
-    if (entity_name->kind == Ast::KindQualifiedName || entity_name->kind == Ast::KindPropertyAccessExpression
-        || entity_name->parent->kind == Ast::KindImportEqualsDeclaration
-        || entity_name->parent->kind == Ast::KindQualifiedName
+    if (entity_name->kind == KindQualifiedName || entity_name->kind == KindPropertyAccessExpression
+        || entity_name->parent->kind == KindImportEqualsDeclaration
+        || entity_name->parent->kind == KindQualifiedName
             && entity_name->parent->as_qualified_name()->left == entity_name
-        || entity_name->parent->kind == Ast::KindPropertyAccessExpression
-            && entity_name->parent->expression() == entity_name
-        || entity_name->parent->kind == Ast::KindElementAccessExpression
+        || entity_name->parent->kind == KindPropertyAccessExpression && entity_name->parent->expression() == entity_name
+        || entity_name->parent->kind == KindElementAccessExpression
             && entity_name->parent->expression() == entity_name) {
-        return Ast::SymbolFlagsNamespace;
+        return SymbolFlagsNamespace;
     }
-    return Ast::SymbolFlagsType;
+    return SymbolFlagsType;
 }
 
 }

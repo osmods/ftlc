@@ -108,8 +108,8 @@ struct Skim {
     }
     static bool reserved(Str w) {
         auto k = Scanner::lookup_keyword(w);
-        return k >= Ast::KindFirstReservedWord && k <= Ast::KindLastReservedWord || k == Ast::KindAwaitKeyword
-            || k == Ast::KindYieldKeyword;
+        return k >= KindFirstReservedWord && k <= KindLastReservedWord || k == KindAwaitKeyword
+            || k == KindYieldKeyword;
     }
     bool name() {
         auto w = word();
@@ -165,7 +165,7 @@ struct Skim {
         do {
             for (auto w = word(); (w == "const" || w == "in" || w == "out") && is_start(after(w)); w = word())
                 take(w.n);
-            if (Ast::is_modifier_kind(Scanner::lookup_keyword(word())) || !name()) return fail();
+            if (is_modifier_kind(Scanner::lookup_keyword(word())) || !name()) return fail();
             if (eat("extends")) type();
             if (eat('=')) type();
         } while (eat(',') && !is('>'));
@@ -289,25 +289,16 @@ struct Skim {
     bool named_type() {
         auto w = word();
         switch (Scanner::lookup_keyword(w)) {
-            case Ast::KindUnknown: return ok && dotted_rest(w) && type_arguments();
-            case Ast::KindVoidKeyword:
-            case Ast::KindNullKeyword:
-            case Ast::KindTrueKeyword:
-            case Ast::KindFalseKeyword: take(w.n); return !is('.') && !is('<') || fail();
-            case Ast::KindAnyKeyword:
-            case Ast::KindUnknownKeyword:
-            case Ast::KindStringKeyword:
-            case Ast::KindNumberKeyword:
-            case Ast::KindBigIntKeyword:
-            case Ast::KindSymbolKeyword:
-            case Ast::KindBooleanKeyword:
-            case Ast::KindObjectKeyword:
-            case Ast::KindUndefinedKeyword:
-            case Ast::KindNeverKeyword:
-            case Ast::KindIntrinsicKeyword: take(w.n); return !is('.') && (line || !is('<')) || fail();
-            case Ast::KindThisKeyword: take(w.n); return line || word() != "is" || fail();
-            case Ast::KindTypeOfKeyword: take(w.n); return dotted() && type_arguments();
-            case Ast::KindAssertsKeyword:
+            case KindUnknown: return ok && dotted_rest(w) && type_arguments();
+            case KindVoidKeyword: case KindNullKeyword: case KindTrueKeyword:
+            case KindFalseKeyword: take(w.n); return !is('.') && !is('<') || fail();
+            case KindAnyKeyword: case KindUnknownKeyword: case KindStringKeyword: case KindNumberKeyword:
+            case KindBigIntKeyword: case KindSymbolKeyword: case KindBooleanKeyword: case KindObjectKeyword:
+            case KindUndefinedKeyword: case KindNeverKeyword:
+            case KindIntrinsicKeyword: take(w.n); return !is('.') && (line || !is('<')) || fail();
+            case KindThisKeyword: take(w.n); return line || word() != "is" || fail();
+            case KindTypeOfKeyword: take(w.n); return dotted() && type_arguments();
+            case KindAssertsKeyword:
                 if (is_start(after(w))) {
                     take(w.n);
                     return (eat("this") || name()) && (line || !eat("is") || type());

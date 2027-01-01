@@ -386,7 +386,7 @@ Type* Parser::ordering_type(int k) {
 }
 
 bool Parser::is_ordering_name(const Token& t, int q) const {
-    if (t.kind != Tok::Ident STD_FN(|| (Ftlx::gnu_std && !in_runtime()))) return false;
+    if (t.kind != Tok::Ident FTLC_HOOK(|| (Plugin::other_std && !in_runtime()))) return false;
     if (!spec_name(t.sym)) {
         need_decl(t.sym);
         return false;
@@ -1258,9 +1258,10 @@ Expr* Parser::three_way(Expr* l, Expr* r, SrcLoc loc, bool written) {
         return ordering_kind(u->ty) >= 0 ? cast(v, u->ty) : v;
     };
     if (l->ty->is_enum || r->ty->is_enum) {
-        if (Expr* u = STD_FN(ftlx_ordering_in)(user_operator("operator<=>", {l, r}, loc))) return ordering_kind(u->ty) >= 0 ? u : cast(u, int_type);
+        if (Expr* u = FTLC_HOOK(order_in)(user_operator("operator<=>", {l, r}, loc)))
+            return ordering_kind(u->ty) >= 0 ? u : cast(u, int_type);
         if (Expr* u = cxx() && (scoped_enum(Types::unqual(l->ty)) || scoped_enum(Types::unqual(r->ty)))
-                          ? STD_FN(ftlx_ordering_in)(user_operator("operator<=>", {r, l}, loc)) : nullptr)
+                          ? FTLC_HOOK(order_in)(user_operator("operator<=>", {r, l}, loc)) : nullptr)
             return reversed(u);
     }
     if (written && cxx() && (l->ty->is_arith() && r->ty->is_arith()) && bad_three_way(l, r, loc))
@@ -1289,11 +1290,12 @@ Expr* Parser::three_way(Expr* l, Expr* r, SrcLoc loc, bool written) {
                    : nullptr) {
         res = sv;
     } else if (Expr* u = !nums && (is_class_like(l->ty) || is_class_like(r->ty)) && !reversed_best()
-                   ? STD_FN(ftlx_ordering_in)(user_operator("operator<=>", {l, r}, loc))
+                   ? FTLC_HOOK(order_in)(user_operator("operator<=>", {l, r}, loc))
                    : nullptr) {
         res = ordering_kind(u->ty) >= 0 || written ? u : cast(u, int_type);
     } else if (Expr* u = ordering_kind(r->ty) >= 0                      ? r
-                         : cxx() && !nums && (is_class_like(r->ty) || is_class_like(l->ty)) ? STD_FN(ftlx_ordering_in)(user_operator("operator<=>", {r, l}, loc))
+                         : cxx() && !nums && (is_class_like(r->ty) || is_class_like(l->ty))
+                               ? FTLC_HOOK(order_in)(user_operator("operator<=>", {r, l}, loc))
                                                          : nullptr) {
         res = reversed(u);
     } else if (bool lb = cxx() && lib_base_type(l->ty); lb || (cxx() && lib_base_type(r->ty))) {
@@ -1404,7 +1406,7 @@ Expr* Parser::binary_expr(int min_prec, bool spaceship_rhs, int fold) {
             SrcLoc loc = next().loc();
             next();
             Expr* r = binary_expr(8, true);
-            l = STD_FN(ftlx_ordering_out)(three_way(l, r, loc, true));
+            l = FTLC_HOOK(order_out)(three_way(l, r, loc, true));
             continue;
         }
         if (p < 0 || p < min_prec) return l;
@@ -1944,7 +1946,7 @@ Expr* Parser::finish_unary(Tok op, Expr* a, const UnarySyntax& syntax) {
             if (a->kind == ExprKind::Int) return int_lit(wrap_int(~a->ival, t), t, loc);
             return un(ExprKind::BitNot, t, cast(a, t));
         }
-        case Tok::Star: return deref(a, loc);
+        case Tok::Star: return deref(a, loc, true);
         case Tok::Amp: {
             if (a->kind == ExprKind::Int && a->ty->mem_of && unevaluated() && is_function_wrapper(a->ty->mem_of)) return a;
             if (a->kind == ExprKind::Member && a->bit_width && !sfinae_fails())
@@ -2075,6 +2077,18 @@ bool Parser::string_ref_from_value(Type* t, Expr* v) {
 }
 
 Expr* Parser::finish_cast(Type* t, Expr* v, SrcLoc loc) {
+    if (!cxx() && t->is_struct() && t->sd->is_union) {  // GNU C: (union u)v is (union u){.m = v}, m the first member of v's type
+        Expr* r = rvalue(v);
+        for (const Field& f : t->sd->fields)
+            if (f.name && same_type(Types::unqual(f.ty), Types::unqual(r->ty))) {
+                Expr* d = mk(ExprKind::Desig, void_type, loc);
+                d->ival = f.name;
+                d->a = r;
+                Expr* list = mk(ExprKind::InitList, void_type, loc);
+                list->args().push_back(d);
+                return finish_compound_literal(Types::unqual(t), list, {loc, false, false});
+            }
+    }
     if (cxx() && t->kind == TypeKind::Ref && t->rref && v->is_lvalue() && same_type(Types::unqual(t->base), Types::unqual(v->ty))) {
         u8 vcv = (obj_const(v) ? Type::cv_const : 0) | (obj_vol(v) ? Type::cv_volatile : 0);
         return finish_named_cast(vcv & ~(t->pcv | t->base->cv) ? "const_cast" : "static_cast", t, v, loc);
@@ -4286,6 +4300,7 @@ Expr* Parser::primary_full() {
                         if (Expr* r = own_fp_class_builtin(m, loc)) return r;
                         break;
                     }
+            FTLC_HOOK(if (!me && cxx() && Plugin::hooks) if (Expr* r = Plugin::hooks->builtin(*this, m, loc)) return r;)
             if (!me && cxx() && peek(1).kind == Tok::LParen)
                 if (Expr* r = complex_builtin(m, loc)) return r;
             bool mm = global && (m == "fmin" || m == "fmax");
@@ -4296,14 +4311,15 @@ Expr* Parser::primary_full() {
                 }
             bool by_name = m == "abs" || m == "fabs" || m == "labs" || m == "llabs" || m == "sqrt" || m == "fmax"
                         || m == "fmin" || m == "printf" || m == "fabsf" || m == "sqrtf";
-#ifdef FTLC_EXT_LIBSTDCXX
-            if (Ftlx::gnu_std && !in_runtime() && peek(1).kind == Tok::LParen && builtin_call_name(m)) {  // (without the headers' declaration)
+#ifdef FTLC_PLUGINS
+            // (without the headers' declaration)
+            if (Plugin::other_std && !in_runtime() && peek(1).kind == Tok::LParen && builtin_call_name(m)) {
                 rename_here(peek(), mapped), builtin_std_ = true;
                 if (Expr* b = builtin_call(m, loc)) return b;
             }
-            const bool ftlx_c = me && me->kind == EntryKind::Func && static_cast<const Func*>(me->p)->extern_c;
-            if (Ftlx::gnu_std && !in_runtime() && !ftlx_c && peek(1).kind == Tok::LParen)
-                if (Func* rf = ftlx_builtin_function(m, loc)) return ++pos_, fn_ref(rf, loc);
+            const bool c_function = me && me->kind == EntryKind::Func && static_cast<const Func*>(me->p)->extern_c;
+            if (Plugin::other_std && !in_runtime() && !c_function && peek(1).kind == Tok::LParen)
+                if (Func* rf = Plugin::hooks->builtin_function(*this, m, loc)) return ++pos_, fn_ref(rf, loc);
 #endif
             if (skip || (own && !lib && !by_name)) {
             } else if ((me && (me->kind == EntryKind::Func || (cxx() && me->kind == EntryKind::Template && me->depth == 0 && rt_plain(me))))
@@ -4437,17 +4453,16 @@ Expr* Parser::primary_full() {
         no_odr_use_fn_ = sv_op;
         Type* t = x->ty;
         while (t->kind == TypeKind::Ref) t = t->base;
-        if (t->is_class() && t->sd->polymorphic && x->is_lvalue()) {
+        // (a class with a virtual base and no virtual function has a class number, but isn't polymorphic)
+        if (t->is_class() && t->sd->virtual_fns && x->is_lvalue()) {
             pos_ = at;
             if (temps_.size() > tmark) temps_.resize(tmark);
             x = expression();
         }
         expect(Tok::RParen);
 
-        if (t->is_class() && t->sd->polymorphic) {
-            if (x->kind == ExprKind::Deref && x->a->ty->kind == TypeKind::Ptr
-                && !(x->a->kind == ExprKind::Var && x->a->var->ty->kind == TypeKind::Ref))
-                ++not_noexcept_;
+        if (t->is_class() && t->sd->virtual_fns) {
+            if (x == pointer_read_) ++not_noexcept_;
             return typeid_dynamic(x, loc);
         }
         not_noexcept_ = nn;
@@ -4937,7 +4952,8 @@ Expr* Parser::primary_full() {
         static const u32 sym_cancel = interner().intern("__ftl_co_cancel_t");
         if (const Entry* ce = lookup_in(0, sym_cancel); ce && ce->kind == EntryKind::Type) {
             Expr* cancel = bin(ExprKind::Eq, int_type, var_ref(exc_type_, loc),
-                               (int_lit(FTLX_EXC(exc_type_id(static_cast<Type*>(ce->p))), int_type, loc)));
+                               int_lit(FTLC_HOOK(Plugin::exc_number)(FTLC_HOOK(*this,) exc_type_id(static_cast<Type*>(ce->p))), int_type,
+                                   loc));
             Expr* any = bin(ExprKind::Add, int_type, var_ref(exc_active_, loc), var_ref(exc_parked_, loc));
             v = bin(ExprKind::Sub, int_type, v, bin(ExprKind::LogAnd, int_type, cancel, any));
         }
@@ -4945,7 +4961,9 @@ Expr* Parser::primary_full() {
     }
     if (cxx() && (name == "current_exception" || name == "rethrow_exception" || name == "make_exception_ptr")
         && (peek(1).kind == Tok::LParen || (name == "make_exception_ptr" && peek(1).kind == Tok::Lt)) && !(e && !e->rt)) {
-        const Entry* pe = STD_FN(Ftlx::gnu_std ? lookup_in(0, interner().intern("exception_ptr")) :) std_entry(interner().intern("exception_ptr"));  // (upstream's own; the program's std has functions for its)
+        // (FTLC's own; the program's std has functions for its)
+        const Entry* pe = FTLC_HOOK(Plugin::other_std ? lookup_in(0, interner().intern("exception_ptr")) :)
+            std_entry(interner().intern("exception_ptr"));
         if (!pe || pe->kind != EntryKind::Type)
             fatal(loc, "'std::exception_ptr' needs <exception>, which is not included");
         Type* pt = static_cast<Type*>(pe->p);
@@ -4973,7 +4991,9 @@ Expr* Parser::primary_full() {
             fatal(loc, "__ftl_alt<%lld> of a non-variant", static_cast<long long>(idx));
         return variant_field(x, int(idx));
     }
-    STD_NOTE(if (cxx() && name.starts_with("__builtin_ftlx_")) return ftlx_builtin(name, loc))
+    if (cxx() && name == "__builtin_ftl_other_std")
+        return next(), parse_args(), int_lit(false FTLC_HOOK(|| Plugin::other_std), bool_type, loc);
+    FTLC_HOOK(if (Plugin::other_std && name == "__builtin_ftl_std_handle") return Plugin::hooks->std_handle(*this, loc);)
     if (cxx() && name == "__builtin_ftl_user_class" && peek(1).kind == Tok::LParen) {
         next();
         auto a = unevaluated_args();
@@ -5475,7 +5495,7 @@ Expr* Parser::reinterpreted(Expr* e, const Expr* from) {
 
 Expr* Parser::exception_ptr_call(StringView name, Type* pt, Type* et, Vec<Expr*>& a, SrcLoc loc) {
     if (name == "rethrow_exception") {
-        STD_NOTE(if (Ftlx::gnu_std) return ftlx_gnu_rethrow_held(arg_at(a, 0), pt, loc))
+        FTLC_HOOK(if (Plugin::other_std) return Plugin::hooks->exc_rethrow_held(*this, arg_at(a, 0), pt, loc);)
         Var* p = new_temp(ptr(pt), loc);
         Expr* x = arg_at(a, 0);
         Expr* seq = assign(var_ref(p, loc), addr_of(x->is_lvalue() ? x : materialize(x)));
@@ -5494,7 +5514,9 @@ Expr* Parser::exception_ptr_call(StringView name, Type* pt, Type* et, Vec<Expr*>
     Expr* seq;
     if (name == "current_exception") {
         seq = comma(
-            assign(member(var_ref(r, loc), member_off(pt, HookId::exc_obj), ptr(void_type)), STD_FN(Ftlx::gnu_std ? ftlx_gnu_held(var_ref(exc_hobj_, loc), loc) :) var_ref(exc_hobj_, loc)),
+            assign(member(var_ref(r, loc), member_off(pt, HookId::exc_obj), ptr(void_type)),
+                FTLC_HOOK(Plugin::other_std ? Plugin::hooks->exc_held(*this, var_ref(exc_hobj_, loc), loc) :)
+                    var_ref(exc_hobj_, loc)),
             assign(member(var_ref(r, loc), member_off(pt, HookId::exc_type), int_type), var_ref(exc_htype_, loc))
         );
         seq = comma(seq, exc_pin(var_ref(exc_hobj_, loc), loc));
@@ -5510,7 +5532,8 @@ Expr* Parser::exception_ptr_call(StringView name, Type* pt, Type* et, Vec<Expr*>
         seq = comma(
             seq, assign(member(var_ref(r, loc), member_off(pt, HookId::exc_obj), ptr(void_type)), cast(var_ref(p, loc), ptr(void_type)))
         );
-        seq = comma(seq, assign(member(var_ref(r, loc), member_off(pt, HookId::exc_type), int_type), (int_lit(FTLX_EXC(exc_type_id(t)), int_type, loc))));
+        seq = comma(seq, assign(member(var_ref(r, loc), member_off(pt, HookId::exc_type), int_type),
+                                int_lit(FTLC_HOOK(Plugin::exc_number)(FTLC_HOOK(*this,) exc_type_id(t)), int_type, loc)));
     }
     temp_dtor(r);
     return comma(seq, var_ref(r, loc));

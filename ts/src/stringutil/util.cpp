@@ -8,37 +8,16 @@ bool is_white_space_like(rune ch) { return is_white_space_single_line(ch) || is_
 
 bool is_white_space_single_line(rune ch) {
     switch (ch) {
-        case ' ':
-        case '\t':
-        case 0xb:
-        case 0xc:
-        case 0x00A0:
-        case 0x1680:
-        case 0x2000:
-        case 0x2001:
-        case 0x2002:
-        case 0x2003:
-        case 0x2004:
-        case 0x2005:
-        case 0x2006:
-        case 0x2007:
-        case 0x2008:
-        case 0x2009:
-        case 0x200A:
-        case 0x202F:
-        case 0x205F:
-        case 0x3000:
-        case 0xFEFF: return true;
+        case ' ': case '\t': case 0xb: case 0xc: case 0x00A0: case 0x1680: case 0x2000: case 0x2001: case 0x2002:
+        case 0x2003: case 0x2004: case 0x2005: case 0x2006: case 0x2007: case 0x2008: case 0x2009: case 0x200A:
+        case 0x202F: case 0x205F: case 0x3000: case 0xFEFF: return true;
     }
     return false;
 }
 
 bool is_line_break(rune ch) {
     switch (ch) {
-        case '\n':
-        case '\r':
-        case 0x2028:
-        case 0x2029: return true;
+        case '\n': case '\r': case 0x2028: case 0x2029: return true;
     }
     return false;
 }

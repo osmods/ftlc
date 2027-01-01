@@ -133,7 +133,9 @@ void Parser::use(Func* f) {
     if (hard_off_gate_) return;
     if (w_unused_fn_ && !f->runtime) note_user_of(f);
     f->referenced = true;
-    STD_NOTE(if (Ftlx::gnu_std && f->link && f->link->c_runtime && !f->runtime) use(f->link))  // (a header's declaration of a C function)
+    // (a header's declaration of a C function)
+    FTLC_HOOK(if (Plugin::other_std && f->link && f->link->c_runtime && !f->runtime)
+        use(f->link);)
     if (f->probe_from && !sfinae_)
         if (auto it = probe_callees_.find(f); it != probe_callees_.end()) {
             Vec<Func*> callees = std::move(it->second);
@@ -234,7 +236,7 @@ const VBase* Parser::vbase_path(Type* base, Type* derived, u32* off) {
 }
 
 Expr* Parser::vbase_lvalue(Expr* obj, const VBase& v) {
-    GNU_NOTE(if (Ftlx::gnu) return ftlx_gnu_vbase(obj, v))
+    FTLC_HOOK(if (Plugin::itanium) return Plugin::hooks->virtual_base(*this, obj, v);)
     return un(ExprKind::Deref, v.ty, member(obj, v.ptr_offset, ptr(v.ty)));
 }
 
@@ -519,6 +521,13 @@ static bool replaces_library(const Type* lib, const Type* own) {
     return lib->base->kind == TypeKind::Void || own->base->kind == TypeKind::Void || kind(lib->base) == kind(own->base);
 }
 
+// A variable of this file (another file of the same command may use the name for something else), in C also a typedef or an enumerator.
+bool Parser::of_two_kinds(const Entry& e) const {
+    if (e.kind == EntryKind::Var)
+        return !tu_main_lines_ || static_cast<const Var*>(e.p)->loc.line >= toks_[tu_start_].line;
+    return !cxx() && !tu_main_lines_ && (e.kind == EntryKind::EnumConst || (e.kind == EntryKind::Type && e.value == 0));
+}
+
 Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& params) {
     note_overload_decl(name);
     if (!in_runtime() && ty && ty->kind == TypeKind::Func) {
@@ -548,6 +557,9 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
     const Entry* e =
         (cxx() && block_fn_decl_ && !in_runtime()) || (nss_.size() > 1 && (depth() == 0 || force_global_))
             ? lookup_in(cur_ns_, name, false) : lookup(name);
+    if (e && !e->rt && !in_runtime() && depth() == 0 && !class_body_depth_ && !cur_class_ && e->depth == 0 && !e->member && e->ns == cur_ns_
+        && of_two_kinds(*e))
+        fatal(loc, "redefinition of '{}' as a different kind of entity: a function", interner().name(name));
     if (e && c_lib_end_ && in_c_lib()) {
         if (none_of(c_lib_entries_, [&](auto& c) { return c.second.p == e->p; })) e = nullptr;
     }
@@ -634,7 +646,8 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
         index = &it->second, digest = signature_digest(ty);
         return !index->seen.contains(digest);
     };
-    STD_NOTE(if (Ftlx::gnu_std && ftlx_own_library(e)) { const Entry was = *e; return ftlx_beside_library(declared_anew(), was); })
+    FTLC_HOOK(if (Plugin::other_std && Plugin::hooks->of_library(*this, e))
+        { const Entry was = *e; return Plugin::hooks->beside_library(*this, declared_anew(), was); })
     if (e && e->kind == EntryKind::Func) {
         Func* head = static_cast<Func*>(e->p);
         if (head->runtime && !in_runtime() && tu_main_lines_ && is(Tok::LBrace) && !decl_internal_ && head->body
@@ -814,7 +827,7 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
     f->hides_rt = lib_set;
     if (!lx_.asm_labels.empty() || f->extern_c || (unit_langs_ && f->c_linkage == 1)) [[unlikely]] {
         u32 label = asm_label(name, loc);
-        GNU_NOTE(if (label && Ftlx::gnu && cxx()) ftlx_labels_[f] = label)
+        FTLC_HOOK(if (label && Plugin::itanium && cxx()) Plugin::hooks->labelled(*this, f, label);)
         if (u32 sym = label ? label : depth() == 0 && !decl_internal_ && (f->extern_c || !cxx()) ? name : 0) {
             auto [it, fresh] = asm_symbol_funcs_.try_emplace(sym, f);
             if (Func* o = it->second; !fresh && f->extern_c && o->extern_c && o->name == f->name && !same_signature(o->ty, f->ty)
@@ -3166,7 +3179,7 @@ Expr* Parser::floatn_call(StringView name, SrcLoc loc) {
 }
 
 Expr* Parser::call_func(Func* f, Vec<Expr*> args, SrcLoc loc, bool obj_first) {
-    SYS_NOTE(if (f->c_runtime && Ftlx::dyn.system && !in_runtime() && x87_ld() && !f->cls) if (Func* l = ftlx_complex_long(f, loc)) f = l)
+    FTLC_HOOK(if (Plugin::hooks) f = Plugin::hooks->callee(*this, f, loc);)
     if (fold_wide() && !cxx() && f->c_runtime && !rt_folding_ && !in_runtime() && !unevaluated())
         if (Expr* e = rt_fold(f, args, loc)) return e;
     if (f->attrs & FnAttr::Deprecated) warn_deprecated_call(f, loc);
@@ -3189,7 +3202,7 @@ Expr* Parser::call_func(Func* f, Vec<Expr*> args, SrcLoc loc, bool obj_first) {
         if (StringView n = interner().name(f->name); Type* t = f->c_runtime && !f->cls ? sf_math_type(n, args) : nullptr)
             if (Expr* r = sf_math(t, n, args, loc)) return r;
     if (tgmath_ && f->c_runtime && !args.empty() && tgmath()) f = tgmath_target(f, args);
-    if (x87_ld() && (f->runtime STD_FN(|| (Ftlx::gnu_std && f->link && f->link->c_runtime))) && !f->cls) {
+    if (x87_ld() && (f->runtime FTLC_HOOK(|| (Plugin::other_std && f->link && f->link->c_runtime))) && !f->cls) {
         Func* g = x87_math_target(f, args);
         if (g != f && f->ty->base->is_integer() && !same_type(g->ty->base, f->ty->base))
             return cast(call_func(g, std::move(args), loc, obj_first), f->ty->base);
@@ -3469,8 +3482,9 @@ void Parser::finish_noproto_calls(bool last) {
 }
 
 Expr* Parser::call_func_args(Func* f, Vec<Expr*>& args, usize sret, SrcLoc loc) {
-#ifdef FTLC_EXT_DYNAMIC
-    if (ftlx_call_outside(f)) return call_through_pointer(func_address(f, loc), ftlx_outside_type(f), args, loc);
+#ifdef FTLC_PLUGINS
+    if (Plugin::hooks)
+        if (Expr* r = Plugin::hooks->call(*this, f, args, loc)) return r;
 #endif
     Type* rt = f->ty->base;
     if (rt->kind == TypeKind::Ref) {
@@ -3844,7 +3858,7 @@ void Parser::adl_cands(u32 sym, Vec<Expr*>& args, const Entry* seen, Vec<TArg>* 
         const Entry* e = &table_[sym][i];
         u32 ns = e->ns;
         if (seen && e->p == seen_p) continue;
-        STD_NOTE(if (Ftlx::gnu_std && e->rt != in_runtime()) continue)  // (two libraries: neither sees the other's functions)
+        FTLC_HOOK(if (Plugin::other_std && e->rt != in_runtime()) continue;)  // (two libraries: neither sees the other's functions)
         if (ns == 0 && !(lib_class && e->kind == EntryKind::Template)
             && (e->kind == EntryKind::Func ? static_cast<Func*>(e->p)->runtime
                 : e->kind == EntryKind::Template ? static_cast<TemplateDef*>(e->p)->runtime
@@ -4151,7 +4165,8 @@ Expr* Parser::call_overload_set_impl(const Entry* e0, Vec<Expr*>& args, Vec<TArg
                 if (!late_overload(f->seq, f->ns, at, args)) cands.push_back(f);
             if (e->ns != first->ns && first->name < table_.size())
                 for (const Entry& o : table_[first->name])
-                    if (STD_FN(!(Ftlx::gnu_std && o.rt != in_runtime()) &&) o.kind == EntryKind::Func && o.ns == e->ns && o.depth == e->depth)
+                    if (FTLC_HOOK(!(Plugin::other_std && o.rt != in_runtime()) &&)
+                        o.kind == EntryKind::Func && o.ns == e->ns && o.depth == e->depth)
                         append_chain(cands, static_cast<Func*>(o.p), [](const Func*) { return true; });
         }
         if (!contains(heads, first)) heads.insert(heads.begin(), first);
@@ -4220,7 +4235,7 @@ bool Parser::using_overloads(const Entry* e, Func* head, Vec<Expr*>& args, Vec<F
     usize before = cands.size();
     Vec<TemplateDef*> tmpls;
     for (const Entry& o : table_[n])
-        STD_FN(if (Ftlx::gnu_std && o.rt != in_runtime()) continue; else)
+        FTLC_HOOK(if (Plugin::other_std && o.rt != in_runtime()) continue; else)
         if (o.kind == EntryKind::Func && o.ns == e->ns && o.depth == e->depth && o.p != e->p) {
             for (Func* f = static_cast<Func*>(o.p); f; f = f->next_overload)
                 if (!known(f)) cands.push_back(f);
@@ -4405,7 +4420,7 @@ Expr* Parser::method_call_impl(Expr* obj, u32 name, Vec<Expr*>& args, SrcLoc loc
             };
             if (want == 1)
                 if (Expr* dc = defaulted_compare(ExprKind::Eq, as_base(obj), as_base(r), loc)) return dc;
-            if (want == 2) return STD_FN(ftlx_ordering_out)(three_way(as_base(obj), as_base(r), loc));
+            if (want == 2) return FTLC_HOOK(order_out)(three_way(as_base(obj), as_base(r), loc));
         }
     }
     Type* surr_fty = nullptr;

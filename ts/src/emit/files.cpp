@@ -4,17 +4,16 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace Emit {
-static Str folder_in_map_root(Compiler::Program* program, Ast::SourceFile* file) {
+static Str folder_in_map_root(Compiler::Program* program, SourceFile* file) {
     auto sources = program->common_source_directory();
-    auto [inside, ok] = TsPath::relative_path_within_directory(sources, file->file_name());
-    Str root = TsPath::normalize_slashes(program->options()->map_root),
-        folder = TsPath::get_directory_path(ok ? TsPath::combine_paths(root, slice_of<Str>(inside))
-                                               : Str(file->file_name()));
-    return TsPath::get_root_length(folder) ? folder : TsPath::combine_paths(sources, slice_of<Str>(folder));
+    auto [inside, ok] = relative_path_within_directory(sources, file->file_name());
+    Str root = normalize_slashes(program->options()->map_root),
+        folder = get_directory_path(ok ? combine_paths(root, slice_of<Str>(inside)) : Str(file->file_name()));
+    return get_root_length(folder) ? folder : combine_paths(sources, slice_of<Str>(folder));
 }
 
 static Str url_from(Str folder, Str path) {
-    return TsPath::get_relative_path_to_directory_or_url(TsPath::get_path_components_relative_to(folder, path), true);
+    return get_relative_path_to_directory_or_url(get_path_components_relative_to(folder, path), true);
 }
 
 static Str encoded_uri(Str url) {
@@ -28,8 +27,8 @@ static Str encoded_uri(Str url) {
     return b.string();
 }
 
-static Str finished(Output& out, Compiler::Program* program, Ast::SourceFile* file, TsPath::RootedFilePath path,
-                    TsPath::RootedFilePath map_path, const auto& write) {
+static Str finished(Output& out, Compiler::Program* program, SourceFile* file, RootedFilePath path,
+                    RootedFilePath map_path, const auto& write) {
     auto options = program->options();
     Str text = out.text.string();
     if (len(out.lines)) {
@@ -41,24 +40,24 @@ static Str finished(Output& out, Compiler::Program* program, Ast::SourceFile* fi
         if (map_path == "") url = "data:application/json;base64," + base64(map);
         else {
             write(map_path, map);
-            url = TsPath::combine_paths(folder, slice_of<Str>(map_path.base_name()));
-            url = encoded_uri(TsPath::get_root_length(root) ? url : url_from(path.directory(), url));
+            url = combine_paths(folder, slice_of<Str>(map_path.base_name()));
+            url = encoded_uri(get_root_length(root) ? url : url_from(path.directory(), url));
         }
         text = text + (Strings::has_suffix(text, "\n") ? Str("") : Str("\n")) + "//# sourceMappingURL=" + url;
     }
     if (Strings::contains(text, "\r")) text = Strings::replace_all(text, "\r\n", "\n");
-    if (options->new_line == Core::NewLineKindCRLF) text = Strings::replace_all(text, "\n", "\r\n");
-    return options->emit_bom == Core::TSTrue ? "\xEF\xBB\xBF" + text : text;
+    if (options->new_line == NewLineKindCRLF) text = Strings::replace_all(text, "\n", "\r\n");
+    return options->emit_bom == TSTrue ? "\xEF\xBB\xBF" + text : text;
 }
 
 static void add_private_types(Checker::Checker* c, Slice<Ast::Node*> statements, Strings::Builder& to) {
     for (auto n : statements)
-        if (Ast::is_module_declaration(n)) {
-            if (n->body() && Ast::is_module_block(n->body())) add_private_types(c, n->body()->statements(), to);
-        } else if (Ast::is_class_declaration(n)) {
+        if (is_module_declaration(n)) {
+            if (n->body() && is_module_block(n->body())) add_private_types(c, n->body()->statements(), to);
+        } else if (is_class_declaration(n)) {
             auto add = [&](Ast::Node* member) {
-                bool is_private = Ast::has_syntactic_modifier(member, Ast::ModifierFlagsPrivate)
-                    || member->name() && Ast::is_private_identifier(member->name());
+                bool is_private = has_syntactic_modifier(member, ModifierFlagsPrivate)
+                    || member->name() && is_private_identifier(member->name());
                 if (is_private && member->symbol())
                     to.write_string(c->type_to_string_ex(c->get_type_of_symbol(member->symbol()), nullptr,
                                                          Nodebuilder::FlagsNoTruncation)
@@ -66,13 +65,13 @@ static void add_private_types(Checker::Checker* c, Slice<Ast::Node*> statements,
             };
             for (auto member : n->members()) {
                 add(member);
-                if (Ast::is_constructor_declaration(member))
+                if (is_constructor_declaration(member))
                     for (auto parameter : member->parameters()) add(parameter);
             }
         }
 }
 
-Str declarations_of(Checker::Checker* c, Ast::SourceFile* file) {
+Str declarations_of(Checker::Checker* c, SourceFile* file) {
     auto& checker = *alloc<::Declarations::DeclarationChecker>(::Declarations::DeclarationChecker(c, file));
     checker.findings = create<::Declarations::Findings>();
     checker.strip_internal = false;
@@ -93,8 +92,8 @@ Str declarations_of(Checker::Checker* c, Ast::SourceFile* file) {
 
 void write_files(Compiler::Program* program, WriteFile to_disk, Written& written) {
     auto options = program->options();
-    auto write = [&](TsPath::RootedFilePath path, Str text) {
-        auto key = TsPath::to_path_key(Str(path));
+    auto write = [&](RootedFilePath path, Str text) {
+        auto key = to_path_key(Str(path));
         bool is_taken = program->get_source_file_by_path(key) || program->contested_outputs.has(key),
              is_written = !is_taken && to_disk(path, text);
         std::lock_guard lock(written.mu);
@@ -103,8 +102,8 @@ void write_files(Compiler::Program* program, WriteFile to_disk, Written& written
         else written.problems.push("cannot write " + path);
     };
     auto files = program->get_source_files_to_emit();
-    bool is_inline = options->inline_source_map == Core::TSTrue;
-    auto write_file = [&](Checker::Checker* c, Ast::SourceFile* file) {
+    bool is_inline = options->inline_source_map == TSTrue;
+    auto write_file = [&](Checker::Checker* c, SourceFile* file) {
         auto refuse = [&](Ast::Node* n, Str reason) {
             auto [line, column] = Scanner::get_ecma_line_and_utf16_character_of_position(
                 file, n ? Scanner::skip_trivia(file->text(), n->pos()) : 0);
@@ -115,7 +114,7 @@ void write_files(Compiler::Program* program, WriteFile to_disk, Written& written
         auto paths = OutputPaths::get_output_paths_for(file, options, program, {});
         if (auto path = paths->js_file_path(); path != "") {
             Output out{file->text()};
-            if (Ast::is_json_source_file(file)) return write(path, file->text());
+            if (is_json_source_file(file)) return write(path, file->text());
             if (paths->source_map_file_path() != "" || is_inline) out.lines = file->ecma_line_map();
             auto& js = *alloc<JavaScript>(JavaScript(program, c, file));
             if (js.write(out)) write(path, finished(out, program, file, path, paths->source_map_file_path(), write));
@@ -125,11 +124,10 @@ void write_files(Compiler::Program* program, WriteFile to_disk, Written& written
         if (path == "") return;
         auto is_other = [](Ast::Node* n) {
             return !SourceEdits::is_written(n)
-                && !is_any<Ast::KindJSImportDeclaration, Ast::KindJSTypeAliasDeclaration, Ast::KindFunctionDeclaration>(
-                    n->kind);
+                && !is_any<KindJSImportDeclaration, KindJSTypeAliasDeclaration, KindFunctionDeclaration>(n->kind);
         };
         bool has_other = Core::some<Ast::Node*>(file->statements->nodes, [&](Ast::Node* n) {
-            return is_other(n) || Ast::is_class_declaration(n) && Core::some(n->members(), is_other);
+            return is_other(n) || is_class_declaration(n) && Core::some(n->members(), is_other);
         });
         if (file->is_js() && (file->commonjs_module_indicator || has_other))
             return refuse(nullptr,

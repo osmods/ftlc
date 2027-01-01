@@ -6,10 +6,10 @@
 namespace CachedVfs {
 struct FS : Vfs::FS {
     Vfs::FS* fs{};
-    Collections::SyncMap<TsPath::RootedDirectoryPath, bool> directory_exists_cache{};
-    Collections::SyncMap<TsPath::RootedFilePath, bool> file_exists_cache{};
-    Collections::SyncMap<TsPath::RootedDirectoryPath, Vfs::Entries> get_accessible_entries_cache{};
-    Collections::SyncMap<TsPath::RootedPath, TsPath::RootedPath> realpath_cache{};
+    Collections::SyncMap<RootedDirectoryPath, bool> directory_exists_cache{};
+    Collections::SyncMap<RootedFilePath, bool> file_exists_cache{};
+    Collections::SyncMap<RootedDirectoryPath, Vfs::Entries> get_accessible_entries_cache{};
+    Collections::SyncMap<RootedPath, RootedPath> realpath_cache{};
     template <class K, class V, class F>
     static V cached(Collections::SyncMap<K, V>& cache, const K& path, const F& ask) {
         if (auto [known, ok] = cache.load(path); ok) return known;
@@ -17,18 +17,19 @@ struct FS : Vfs::FS {
         cache.store(path, answer);
         return answer;
     }
-    bool directory_exists(TsPath::RootedDirectoryPath path) {
+    bool directory_exists(RootedDirectoryPath path) {
         return cached(directory_exists_cache, path, [&] { return fs->directory_exists(path); });
     }
-    bool file_exists(TsPath::RootedFilePath path) {
+    bool file_exists(RootedFilePath path) {
         return cached(file_exists_cache, path, [&] { return fs->file_exists(path); });
     }
-    void exists(TsPath::RootedFilePath path) { file_exists_cache.store(path, true); }
-    Vfs::Entries get_accessible_entries(TsPath::RootedDirectoryPath path) {
+    void exists(RootedFilePath path) { file_exists_cache.store(path, true); }
+    Vfs::Entries get_accessible_entries(RootedDirectoryPath path) {
         return cached(get_accessible_entries_cache, path, [&] { return fs->get_accessible_entries(path); });
     }
-    Tup2<Str, bool> read_file(TsPath::RootedFilePath path) { return fs->read_file(path); }
-    TsPath::RootedPath realpath(TsPath::RootedPath path) {
+    Tup2<Str, bool> read_file(RootedFilePath path) { return fs->read_file(path); }
+    void expect(RootedFilePath path) { fs->expect(path); }
+    RootedPath realpath(RootedPath path) {
         return cached(realpath_cache, path, [&] { return fs->realpath(path); });
     }
 };

@@ -11,6 +11,10 @@
 #include <poll.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#include <sys/uio.h>
+#endif
 #endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -113,6 +117,21 @@ struct OsFS : Vfs::FS {
         }
         auto [bytes, ok] = bytes_of(p);
         return {ok ? decode(bytes.p, bytes.n) : Str(), ok};
+    }
+    void expect(TsPath::RootedFilePath p) override {
+#ifdef __linux__
+        constexpr int no_wait = 8;
+        static std::atomic<int> asked{0};
+        static std::atomic<bool> is_cold{false};
+        if (int n = asked++; bundled(p) || !is_cold && n > 8 && n % 16) return;
+        int fd = open(z(p), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) return;
+        char byte;
+        iovec to{&byte, 1};
+        if (!is_cold && syscall(SYS_preadv2, fd, &to, 1, 0L, 0L, no_wait) < 0 && errno == EAGAIN) is_cold = true;
+        if (is_cold) posix_fadvise(fd, 0, 0, POSIX_FADV_WILLNEED);
+        close(fd);
+#endif
     }
     static Tup2<Str, bool> bytes_of(Str p) {
         int fd = opened([&] { return open(z(p), O_RDONLY | O_CLOEXEC); });

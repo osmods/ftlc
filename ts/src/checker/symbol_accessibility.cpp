@@ -4,7 +4,7 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace Checker {
-void ExternalModuleContainerIndex::add(Ast::Symbol* target, Ast::Symbol* container) {
+void ExternalModuleContainerIndex::add(Symbol* target, Symbol* container) {
     if (auto existing = containers_by_target[target]; len(existing) == 0 || existing[len(existing) - 1] != container)
         containers_by_target.set(target, append(existing, container));
 }
