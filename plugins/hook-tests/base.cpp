@@ -49,6 +49,8 @@
 //= 1 6
 //: --on=whole.other_malloc
 //= 1 6
+//: --on=whole.system_threads
+//= 1 6
 #include <cstdio>
 #include <cstdlib>
 __attribute__((hooked)) int marked() { return 1; }
