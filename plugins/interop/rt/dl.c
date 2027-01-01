@@ -1,4 +1,4 @@
-// the loader for shared libraries. Part of the C runtime of ext builds only (joined after rt/runtime).
+// The loader for shared libraries. Part of the C runtime of a compiler with this plugin.
 struct __ftl_x_sym { unsigned int name; unsigned char info, other; unsigned short section; unsigned long value, size; };
 struct __ftl_x_rela { unsigned long at, info; long add; };
 struct __ftl_x_ph { unsigned int type, flags; unsigned long off, addr, paddr, file, mem, align; };
@@ -112,13 +112,14 @@ static struct __ftl_x_sym* __ftl_x_find(struct __ftl_x_mod* m, const char* name)
   return 0;
 }
 // In m and the libraries it needs, nearest first.
-static struct __ftl_x_sym* __ftl_x_find_in(struct __ftl_x_mod* m, const char* name, struct __ftl_x_mod** where, int walk) {
-  if (m->seen == walk) return 0;
-  m->seen = walk;
-  struct __ftl_x_sym* s = __ftl_x_find(m, name);
-  if (s) return *where = m, s;
-  for (int k = 0; k < m->ndeps && !s; k++) s = __ftl_x_find_in(m->deps[k], name, where, walk);
-  return s;
+static struct __ftl_x_sym* __ftl_x_find_in(
+    struct __ftl_x_mod* m, const char* name, struct __ftl_x_mod** where, int walk) {
+    if (m->seen == walk) return 0;
+    m->seen = walk;
+    struct __ftl_x_sym* s = __ftl_x_find(m, name);
+    if (s) return *where = m, s;
+    for (int k = 0; k < m->ndeps && !s; k++) s = __ftl_x_find_in(m->deps[k], name, where, walk);
+    return s;
 }
 static struct __ftl_x_sym* __ftl_x_lookup(struct __ftl_x_mod* from, const char* name, struct __ftl_x_mod** where) {
   for (struct __ftl_x_mod* m = &__ftl_x_main; m; m = m->next)
@@ -148,8 +149,9 @@ static void __ftl_x_dtv_free(void* v) {
   __ftl_x_dtv = 0;
   __ftl_x_dtv_n = 0;
 }
-// Makes a thread's objects at its first use of one. That can be in a destructor that an exception runs on its way: the compiler gives
-// __ftl_x_tls_make a body that keeps the exception aside (Parser::ftlx_exc_aside).
+// Makes a thread's objects at its first use of one. That can be in a destructor that an exception runs on its way: the
+// compiler gives
+// __ftl_x_tls_make a body that keeps the exception aside (Parser::exc_aside).
 void __ftl_x_tls_run(void (*init)(void)) { init(); }
 void __ftl_x_tls_make(void (*init)(void)) { __ftl_x_tls_run(init); }
 __attribute__((noinline)) static char* __ftl_x_tls_block(long id) {
@@ -378,7 +380,8 @@ static struct __ftl_x_mod* __ftl_x_load(const char* name, struct __ftl_x_mod* fr
       if (m->state && !strcmp(m->name, name)) return m;
     fd = __ftl_x_search(from->runpath, name, from->path, path, sizeof path);
     if (fd < 0) fd = __ftl_x_search(getenv("LD_LIBRARY_PATH"), name, 0, path, sizeof path);
-    if (fd < 0 && from != &__ftl_x_main) fd = __ftl_x_search(__ftl_x_main.runpath, name, __ftl_x_main.path, path, sizeof path);
+    if (fd < 0 && from != &__ftl_x_main)
+        fd = __ftl_x_search(__ftl_x_main.runpath, name, __ftl_x_main.path, path, sizeof path);
     if (fd < 0) fd = __ftl_x_cached(name, path, sizeof path);
     if (fd < 0) fd = __ftl_x_search("/lib64:/usr/lib64:/lib:/usr/lib", name, 0, path, sizeof path);
   }
@@ -434,7 +437,10 @@ static int __ftl_x_relocate_table(struct __ftl_x_mod* m, struct __ftl_x_rela* r,
       case 17: *at = (s ? s->value : 0) + (unsigned long)r->add; break;
       case 37: *at = (unsigned long)((char* (*)(void))(m->base + r->add))(); break;
       case 18:
-        if (where == &__ftl_x_main) { *at = (s ? s->value : 0) + (unsigned long)r->add - (unsigned long)__ftl_x_self[2]; break; }
+          if (where == &__ftl_x_main) {
+              *at = (s ? s->value : 0) + (unsigned long)r->add - (unsigned long)__ftl_x_self[2];
+              break;
+          }
         return __ftl_x_fail(m->path, ": it uses the initial-exec TLS model, which this loader does not support", 0);
       default: return __ftl_x_fail(m->path, ": unsupported relocation", 0);
     }
@@ -455,7 +461,8 @@ static int __ftl_x_relocate(struct __ftl_x_mod* m) {
     at += 63;
   }
   for (int late = 0; late < 2; late++)
-    if (!__ftl_x_relocate_table(m, m->rela, m->nrela, late) || !__ftl_x_relocate_table(m, m->plt, m->nplt, late)) return 0;
+      if (!__ftl_x_relocate_table(m, m->rela, m->nrela, late) || !__ftl_x_relocate_table(m, m->plt, m->nplt, late))
+          return 0;
   if (m->relro_end > m->relro) mprotect(m->relro, (unsigned long)(m->relro_end - m->relro), 1);
   return 1;
 }
@@ -612,7 +619,8 @@ int __ftl_x_dladdr(const void* addr, Dl_info* info) {
     for (unsigned int k = 1; k < n; k++) {
       struct __ftl_x_sym* s = &m->syms[k];
       char* v = m->base + s->value;
-      if (s->section && (s->info & 15) != 6 && v <= a && v > (char*)info->dli_saddr) info->dli_sname = m->strs + s->name, info->dli_saddr = v;
+      if (s->section && (s->info & 15) != 6 && v <= a && v > (char*)info->dli_saddr)
+          info->dli_sname = m->strs + s->name, info->dli_saddr = v;
     }
     return 1;
   }
