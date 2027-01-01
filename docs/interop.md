@@ -1,0 +1,119 @@
+# Working with other compilers' code
+
+The plugin `plugins/interop` lets programs built with FTLC work together with code from gcc, g++ and clang. It is for x86-64 Linux.
+FTLC's own way to open a library while a program runs, `-fdlopen`, is described in [shared libraries](shared-libraries.md). It can't be
+combined with the options here; the compiler says so.
+
+Build a compiler with it ([plugins](plugins.md) has more on that):
+
+```sh
+echo '#include "interop/interop.cpp"' > plugins/ftlc_plugins.inc
+sh plugins/build.sh
+```
+
+The examples below call it `ftlc-plugins`. Without the options on this page it compiles as `ftlc` does.
+
+| Option | What it does |
+|---|---|
+| `-freal-function-pointers` | Function pointers are code addresses |
+| `-shared` | Writes a shared library |
+| `libX.so`, `-lX` | Links with a shared library |
+| `-rdynamic` | Offers the program's functions to libraries it opens with `dlopen` |
+| `-fvisibility=hidden`, `-Wl,-soname,NAME`, `-Wl,-rpath,DIR` | As with gcc |
+| `--libc=system` | Uses the system's C library (glibc) |
+| `--own=NAMES` | With `--libc=system`: these functions stay FTLC's |
+| `-nostdlib` | No C library and no startup code |
+| `-ffreestanding` | `__STDC_HOSTED__` is 0 |
+
+## Function pointers
+
+In FTLC a function pointer is normally a number that only FTLC's own code understands. With `-freal-function-pointers` it is the address of
+the function's code, so any code can call it, also from inside a struct or a table.
+
+```c
+// twice.c
+#include <stdio.h>
+int twice(int x) { return 2 * x; }
+int main(void) {
+    int (*f)(int) = twice;
+    printf("%s, %d\n", (unsigned long)f > 4096 ? "an address" : "a number", f(21));
+}
+```
+
+```sh
+ftlc-plugins -freal-function-pointers twice.c -o twice && ./twice     # an address, 42
+```
+
+- A `va_list` can't be passed between FTLC's code and other compilers' code, except to the C library's own functions. Functions that take
+  `...` work in both directions.
+- The option is on by itself in shared libraries and in programs that link with one.
+
+## Shared libraries
+
+`-shared` writes a library, `-lX` or the file's name links with one. A program brings its own loader, so it doesn't need glibc.
+
+```c
+// greet.c
+#include <stdio.h>
+void greet(const char* (*name)(void)) { printf("hello %s\n", name()); }
+```
+
+```c
+// greeting.c
+void greet(const char* (*name)(void));
+const char* world(void) { return "world"; }
+int main(void) { greet(world); }
+```
+
+```sh
+ftlc-plugins -shared greet.c -o libgreet.so
+ftlc-plugins greeting.c -L. -lgreet -Wl,-rpath,. -o greeting && ./greeting     # hello world
+```
+
+- To open libraries only with `dlopen`, build the program with `-freal-function-pointers -rdynamic`.
+- A library has no C library of its own; it uses the program's, so both share one `malloc` and one `stdout`. Both must come from the same
+  version of FTLC, unless the library uses no function of the C library.
+- `dlclose` unloads nothing. `#pragma GCC visibility` has no effect; the attribute does.
+- A library can replace most functions of the C library for the program, but not `malloc` and its family.
+
+## The C library
+
+With `--libc=system` the code uses glibc instead of FTLC's C library. A library built that way can be used by programs of gcc:
+
+```c
+// sum.c
+#include <stdio.h>
+void print_sum(int n, const int* v) {
+    int s = 0;
+    for (int i = 0; i < n; i++) s += v[i];
+    printf("sum %d\n", s);
+}
+```
+
+```c
+// use_sum.c
+void print_sum(int n, const int* v);
+int main(void) { print_sum(3, (int[]){1, 2, 3}); }
+```
+
+```sh
+ftlc-plugins --libc=system -shared sum.c -o libsum.so
+gcc use_sum.c ./libsum.so -o use_sum && ./use_sum     # sum 6
+```
+
+Which one for a shared library?
+
+- Used by programs of other compilers: `--libc=system`.
+- Used only by FTLC's programs: the default, which uses the C library inside the program.
+- It only computes: `-nostdlib` works everywhere.
+
+Keeping some of FTLC's functions with `--libc=system`:
+
+- `--own=printf,strtod` keeps these two. Their text is written through glibc, so the order of the output stays right. The locale's decimal
+  point isn't used.
+- `--own=memory` keeps `malloc` and its family, for the whole program. Not with `-shared`. A thread started by other code that only frees
+  memory keeps up to 0.5 MB per block size when it ends.
+- Functions that share data with others (files, threads, locale) are refused with a message.
+
+Limits: `-nostdlib` can't be combined with libraries on the command line or with `-pie`. With `--libc=system`, `std::cin` may hold one
+character that `scanf` or `getchar` then miss.
