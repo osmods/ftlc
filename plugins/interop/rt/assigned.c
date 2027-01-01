@@ -1,5 +1,6 @@
-// programs that assign stdin, stdout or stderr (glibc allows it). Upstream's printf, puts, getchar, ... use descriptors
-// 0 and 1 whatever the variables say. In such a program __ftl_x_a_NAME takes the place of NAME (stdio.cpp).
+// Programs that assign stdin, stdout or stderr (glibc allows it). FTLC's printf, puts, getchar, ... use descriptors
+// 0 and 1 whatever the variables say. In such a program __ftl_x_a_NAME takes the place of NAME
+// (plugins/interop/calls/stdio.cpp).
 FILE* __ftl_x_a_out(void) { return stdout; }
 FILE* __ftl_x_a_in(void) { return stdin; }
 int __ftl_x_a_putchar(int c) { return fputc(c, stdout); }

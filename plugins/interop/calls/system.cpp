@@ -1,33 +1,102 @@
-// which functions and variables are the system libc's.
+// Which functions and variables are the system libc's.
 namespace Ftl {
 namespace {
 
 // Kept in the program although the system has them: they depend on nothing but their arguments, or their types differ
 // (setjmp, posix_spawn, contexts, termios speeds, pthread_rwlockattr_t).
-static bool ftlx_embedded(StringView n) {
+static bool embedded(StringView n) {
     static const UnorderedSet<StringView> names = {
-        "memcpy", "memmove", "memset", "memcmp", "memchr", "memrchr", "memmem", "memccpy", "mempcpy", "bcmp", "bcopy", "bzero",
-        "strlen", "strnlen", "strcmp", "strncmp", "strcpy", "strncpy", "strcat", "strncat", "stpcpy", "stpncpy", "strchr",
-        "strrchr", "strchrnul", "strstr", "strspn", "strcspn", "strpbrk", "strsep", "strtok_r", "strlcpy", "strlcat",
-        "ffs", "ffsl", "ffsll", "abs", "labs", "llabs", "imaxabs", "div", "ldiv", "lldiv", "imaxdiv", "bsearch", "qsort", "qsort_r",
-        "htons", "htonl", "ntohs", "ntohl", "tcgetattr", "tcsetattr",
-        "setjmp", "_setjmp", "sigsetjmp", "__sigsetjmp", "longjmp", "_longjmp", "siglongjmp",
-        "getcontext", "setcontext", "makecontext", "swapcontext",
-        "sprintf", "snprintf", "vsprintf", "vsnprintf", "asprintf", "vasprintf", "dprintf", "vdprintf", "sscanf", "vsscanf",
-        "swprintf", "vswprintf", "swscanf", "vswscanf",
+        "memcpy",
+        "memmove",
+        "memset",
+        "memcmp",
+        "memchr",
+        "memrchr",
+        "memmem",
+        "memccpy",
+        "mempcpy",
+        "bcmp",
+        "bcopy",
+        "bzero",
+        "strlen",
+        "strnlen",
+        "strcmp",
+        "strncmp",
+        "strcpy",
+        "strncpy",
+        "strcat",
+        "strncat",
+        "stpcpy",
+        "stpncpy",
+        "strchr",
+        "strrchr",
+        "strchrnul",
+        "strstr",
+        "strspn",
+        "strcspn",
+        "strpbrk",
+        "strsep",
+        "strtok_r",
+        "strlcpy",
+        "strlcat",
+        "ffs",
+        "ffsl",
+        "ffsll",
+        "abs",
+        "labs",
+        "llabs",
+        "imaxabs",
+        "div",
+        "ldiv",
+        "lldiv",
+        "imaxdiv",
+        "bsearch",
+        "qsort",
+        "qsort_r",
+        "htons",
+        "htonl",
+        "ntohs",
+        "ntohl",
+        "tcgetattr",
+        "tcsetattr",
+        "setjmp",
+        "_setjmp",
+        "sigsetjmp",
+        "__sigsetjmp",
+        "longjmp",
+        "_longjmp",
+        "siglongjmp",
+        "getcontext",
+        "setcontext",
+        "makecontext",
+        "swapcontext",
+        "sprintf",
+        "snprintf",
+        "vsprintf",
+        "vsnprintf",
+        "asprintf",
+        "vasprintf",
+        "dprintf",
+        "vdprintf",
+        "sscanf",
+        "vsscanf",
+        "swprintf",
+        "vswprintf",
+        "swscanf",
+        "vswscanf",
     };
     return names.contains(n) || n.starts_with("posix_spawn") || n.starts_with("cfset") || n.starts_with("cfget")
         || n.starts_with("pthread_rwlockattr_");
 }
 
 // f's body: a call of another function with the same parameters.
-bool PluginParser::ftlx_system_variadic(const Func* f) {
+bool PluginParser::system_variadic(const Func* f) {
     if (!Ftlx::dyn.system || !f->ty->variadic || !f->c_runtime || f->user_def || in_runtime()) return false;
     const StringView n = interner().name(f->name);
-    return !n.starts_with("__ftl") && !ftlx_embedded(n) && ftlx_offers(n) && !Ftlx::dyn.owns(n);
+    return !n.starts_with("__ftl") && !embedded(n) && offers(n) && !Ftlx::dyn.owns(n);
 }
 
-void PluginParser::ftlx_forward(Func* f, Func* to) {
+void PluginParser::forward_to(Func* f, Func* to) {
     SrcLoc loc{};
     f->params.clear();
     for (Type* t : f->ty->params) f->params.push_back(new_var(0, t));
@@ -45,9 +114,9 @@ void PluginParser::ftlx_forward(Func* f, Func* to) {
     ext().kept_.push_back(f);
 }
 
-// What starts the program: the system's loader jumps here. (Upstream wraps main when there are constructors to run: called
+// What starts the program: the system's loader jumps here. (FTLC wraps main when there are constructors to run: called
 // again then.)
-bool PluginParser::ftlx_system_entry() {
+bool PluginParser::system_entry() {
     Func* main = statics_main_;
     for (Func* f : prog_.funcs)
         if (!main && !f->runtime && f->body && interner().name(f->name) == "main") main = f;
@@ -55,13 +124,17 @@ bool PluginParser::ftlx_system_entry() {
     ext().main_ = main;
     SrcLoc loc{};
     const bool fresh = !ext().begin_;
-    if (fresh) ext().begin_ = internal_func(interner().intern("__ftlx_begin"), void_type, {ptr(long_type), ptr(void_type)});
+    if (fresh)
+        ext().begin_ = internal_func(interner().intern("__ftlx_begin"), void_type, {ptr(long_type), ptr(void_type)});
     Func* begin = ext().begin_;
     {
         Override in_begin(fn_, begin);
-        begin->body = block_of({expr_stmt(call(ftlx_rt("__ftl_x_s_begin"),
-                                               {cast(func_address(main, loc), ptr(void_type)), var_ref(begin->params[0], loc),
-                                                var_ref(begin->params[1], loc)}, loc), loc)}, loc);
+        begin->body = block_of({expr_stmt(call(rt_func("__ftl_x_s_begin"),
+                                              {cast(func_address(main, loc), ptr(void_type)),
+                                                  var_ref(begin->params[0], loc), var_ref(begin->params[1], loc)},
+                                              loc),
+                                   loc)},
+            loc);
     }
     if (!fresh) return true;
     // xor %ebp,%ebp; mov %rsp,%rdi; mov %rdx,%rsi; and $-16,%rsp; call __ftlx_begin; hlt
@@ -71,22 +144,22 @@ bool PluginParser::ftlx_system_entry() {
     prog_.asm_refs[i64(code)] = {{begin, nullptr, 0, 13, 'j'}};
     use(begin);
     start->body = asm_defined_body(start, code);
-    ext().start = isize(ftlx_id(start));
+    ext().start = isize(fn_id(start));
     return true;
 }
 
 // The main thread's thread-locals: a function that destroys them, last made first, registered at the start.
 // Thread-locals with a destructor: the system's threads run them at their end.
-bool PluginParser::ftlx_thread_exit() {
+bool PluginParser::thread_exit() {
     if (!tls_lazy_ || tls_objs_.empty() || ext().thread_tls_) return false;
     ext().thread_tls_ = true;
     Override in_lazy(fn_, tls_lazy_);
     Vec<Stmt*>& list = tls_lazy_->body->list();
-    list.insert(list.begin() + 1, expr_stmt(call(ftlx_rt("__ftl_x_s_thread_tls"), {}, SrcLoc{}), SrcLoc{}));
+    list.insert(list.begin() + 1, expr_stmt(call(rt_func("__ftl_x_s_thread_tls"), {}, SrcLoc{}), SrcLoc{}));
     return true;
 }
 
-void PluginParser::ftlx_main_tls() {
+void PluginParser::main_tls() {
     if (none_of(static_objs_, [](const StaticObj& so) { return so.obj->tls; })) return;
     SrcLoc loc{};
     Func* f = internal_func(interner().intern("__ftlx_main_tls"), void_type, {});
@@ -102,20 +175,22 @@ void PluginParser::ftlx_main_tls() {
             if (!so.obj->tls) continue;
             Stmt* s = mk_stmt(StmtKind::If, loc);
             s->expr = bin(ExprKind::Eq, int_type, var_ref(so.seq, loc), var_ref(k, loc));
-            s->body = block_of({expr_stmt(assign(var_ref(so.seq, loc), int_lit(-1, long_type, loc)), loc), destroy_var(so.obj)}, loc);
+            s->body = block_of(
+                {expr_stmt(assign(var_ref(so.seq, loc), int_lit(-1, long_type, loc)), loc), destroy_var(so.obj)}, loc);
             loop->body->list().push_back(s);
         }
         f->body = block_of({loop}, loc);
     }
     Override in_init(fn_, global_init_func());
-    global_init_->body->list().push_back(expr_stmt(call(ftlx_rt("__ftl_x_s_main_tls"), {func_address(f, loc)}, loc), loc));
+    global_init_->body->list().push_back(
+        expr_stmt(call(rt_func("__ftl_x_s_main_tls"), {func_address(f, loc)}, loc), loc));
 }
 
 // The runtime's functions and variables that are now the system's.
-bool PluginParser::ftlx_system() {
+bool PluginParser::use_system() {
     Ftlx::ProgramExt& x = ext();
     bool changed = false;
-    UnorderedSet<const Func*> stateful = ftlx_stateful();
+    UnorderedSet<const Func*> stateful = stateful_functions();
     for (usize i = 0; i < prog_.funcs.size(); ++i) {
         Func* f = prog_.funcs[i];
         if (!f->c_runtime || f->cls || x.imports.contains(f) || ext().settled_.contains(f)) continue;
@@ -123,43 +198,44 @@ bool PluginParser::ftlx_system() {
         if (n.starts_with("__ftl_x_g_")) {
             String symbol = n.substr(10);
             if (!f->referenced) continue;
-            if (!ftlx_offers(symbol)) fatal(SrcLoc{}, "--libc=system: the system's C library has no '{}'", symbol);
-            ftlx_import(f, symbol);
+            if (!offers(symbol)) fatal(SrcLoc{}, "--libc=system: the system's C library has no '{}'", symbol);
+            import_function(f, symbol);
             changed = true;
             continue;
         }
         if (!f->body || f->user_def || contains(ext().kept_, f)) continue;
         // (C++ knows printf and scanf by these names)
         if (n == "__ftl_printf" || n == "__ftl_scanf") n = n.substr(6);
-        if (ftlx_owned(f, n)) {
+        if (stays_own(f, n)) {
             ext().settled_.insert(f);
             changed = true;
             continue;
         }
         bool internal = n.starts_with("__ftl_");
         if (!n.starts_with("__ftl_x_"))
-            if (Func* to = ftlx_runtime("__ftl_x_s_" + n)) {
+            if (Func* to = find_runtime("__ftl_x_s_" + n)) {
                 ext().settled_.insert(f);
                 if (f->ty->variadic) use(to), f->link = to;
-                else ftlx_forward(f, to);
+                else forward_to(f, to);
                 changed = true;
                 continue;
             }
-        if (internal || ftlx_embedded(n) || !ftlx_offers(n)) {
+        if (internal || embedded(n) || !offers(n)) {
             ext().settled_.insert(f);
             continue;
         }
-        // (calls of long double functions go to upstream's __ftl_x87_ ones. What is left are addresses, and the runtime's functions of the plain names compute
-        // in double.)
-        const bool in_double = x87_ld() && (is_ld(f->ty->base) || any_of(f->ty->params, [&](Type* t) { return is_ld(t); }));
+        // (calls of long double functions go to FTLC's __ftl_x87_ ones. What is left are addresses, and the runtime's
+        // functions of the plain names compute in double.)
+        const bool in_double =
+            x87_ld() && (is_ld(f->ty->base) || any_of(f->ty->params, [&](Type* t) { return is_ld(t); }));
         if (in_double && !f->referenced) continue;
         if (ext().math_.contains(n) && !stateful.contains(f) && !in_double) continue;
         if (f->ty->variadic) {
             // Only its address is the system's: the runtime's own calls were compiled for the embedded one.
-            if (func_ids_.contains(f)) ftlx_import_address(f, n), changed = true;
+            if (func_ids_.contains(f)) import_address(f, n), changed = true;
             continue;
         }
-        ftlx_import(f, n);
+        import_function(f, n);
         f->user_def = true;
         changed = true;
     }
@@ -167,8 +243,8 @@ bool PluginParser::ftlx_system() {
         String n(interner().name(v->name));
         if (n.starts_with("__ftl") || x.var_imports.contains(v) || x.var_calls.contains(v)) continue;
         if (n == "errno" || n == "h_errno")
-            x.var_calls[v] = ftlx_rt(n == "errno" ? "__ftl_x_g___errno_location" : "__ftl_x_g___h_errno_location");
-        else if (ftlx_mutable(v) && ftlx_offers(n)) x.var_imports[v] = n;
+            x.var_calls[v] = rt_func(n == "errno" ? "__ftl_x_g___errno_location" : "__ftl_x_g___h_errno_location");
+        else if (can_change(v) && offers(n)) x.var_imports[v] = n;
         else continue;
         v->written = true;
         changed = true;
@@ -176,10 +252,10 @@ bool PluginParser::ftlx_system() {
     return changed;
 }
 
-// The user's call of printf or scanf, which upstream takes apart.
-Expr* PluginParser::ftlx_system_stdio(StringView name, Vec<Expr*>& args, SrcLoc loc) {
-    if (!Ftlx::dyn.foreign() || (name == "printf" && Ftlx::dyn.owns(name))) return ftlx_assigned_stdio(name, args, loc);
-    Func* f = ftlx_runtime(name);
+// The user's call of printf or scanf, which FTLC takes apart.
+Expr* PluginParser::system_stdio(StringView name, Vec<Expr*>& args, SrcLoc loc) {
+    if (!Ftlx::dyn.foreign() || (name == "printf" && Ftlx::dyn.owns(name))) return assigned_stdio(name, args, loc);
+    Func* f = find_runtime(name);
     if (!f) f = rt(name == "printf" ? HookId::rt_printf : HookId::rt_scanf);
     use(f);
     if (f->user_def || args.empty() || Ftlx::dyn.none) return call_func_args(f, args, 0, loc);
@@ -187,31 +263,33 @@ Expr* PluginParser::ftlx_system_stdio(StringView name, Vec<Expr*>& args, SrcLoc 
 }
 
 // -nostdlib. A program: entered at the user's _start, nothing of the runtime runs before it.
-bool PluginParser::ftlx_no_main() {
+bool PluginParser::no_main() {
     if (prog_.roots.empty() || ext().no_libc_started_) return false;
     Func* start = nullptr;
     for (Func* f : prog_.funcs)
         if (!f->runtime && f->body && !f->cls && interner().name(f->name) == "_start") start = f;
     if (!start) fatal(SrcLoc{}, "-nostdlib: the program must define '_start'");
     use(start);
-    ext().start = isize(ftlx_id(start));
-    ftlx_no_libc();
+    ext().start = isize(fn_id(start));
+    no_libc();
     return true;
 }
 
 // Functions of the C library that only compute stay available. The others do not exist: names them.
-bool PluginParser::ftlx_no_libc() {
-    // (upstream's startup code is written all the same and refers to rt_exit)
-    if (!ext().no_libc_started_) ext().no_libc_started_ = true, ftlx_forward(rt(HookId::rt_exit), ftlx_rt("__ftl_x_n_exit"));
-    if (Func* f = runtime_func("__ftl_pure_virtual"); f && f->referenced && !f->user_def) ftlx_forward(f, ftlx_rt("__ftl_x_n_trap"));
-    UnorderedSet<const Func*> stateful = ftlx_stateful();
+bool PluginParser::no_libc() {
+    // (FTLC's startup code is written all the same and refers to rt_exit)
+    if (!ext().no_libc_started_)
+        ext().no_libc_started_ = true, forward_to(rt(HookId::rt_exit), rt_func("__ftl_x_n_exit"));
+    if (Func* f = runtime_func("__ftl_pure_virtual"); f && f->referenced && !f->user_def)
+        forward_to(f, rt_func("__ftl_x_n_trap"));
+    UnorderedSet<const Func*> stateful = stateful_functions();
     Vec<String> missing;
     SrcLoc at{};
     for (const Func* f : prog_.funcs) {
-        if (f->runtime || !f->body || !(f->referenced || ftlx_c_named(f))) continue;
+        if (f->runtime || !f->body || !(f->referenced || c_named(f))) continue;
         Vec<const Func*> calls;
         Vec<const Var*> vars;
-        ftlx_scan(f->body, calls, vars);
+        gather_uses(f->body, calls, vars);
         for (const Func* c : calls) {
             while (c->link) c = c->link;
             String n(interner().name(c->name));

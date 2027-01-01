@@ -1,7 +1,7 @@
-// variable arguments of callers that follow SysV (code of other compilers).
+// Variable arguments of callers that follow SysV (code of other compilers).
 // Nothing here may use the runtime's state: libraries for programs of other compilers contain it.
-// A cursor is a va_list with bit 63 set: the address of the saved registers (6 general, 8 vector of 2 words, word 24: the
-// stack arguments) and how many general registers, vector registers and stack words are used up.
+// A cursor is a va_list with bit 63 set: the address of the saved registers (6 general, 8 vector of 2 words, word 24:
+// the stack arguments) and how many general registers, vector registers and stack words are used up.
 static char* __ftl_x_cursor(long* b, unsigned long gp, unsigned long sse, unsigned long st) {
   if (st >= 4096) __builtin_trap();
   return (char*)(1UL << 63 | (unsigned long)b | (st & 7) | gp << 47 | sse << 50 | st >> 3 << 54);
@@ -9,8 +9,9 @@ static char* __ftl_x_cursor(long* b, unsigned long gp, unsigned long sse, unsign
 char* __ftl_x_va_begin(long* b, long gp, long sse, long st) {
   return __ftl_x_cursor(b, (unsigned long)gp, (unsigned long)sse, (unsigned long)st);
 }
-// va_arg: where the next argument is. c0, c1: the SysV classes of its words (1 general, 2 vector, 3 upper half of a vector,
-// both 0: memory). step: its size in ftlc's own slots. flags: 1 the caller wants a pointer to a pointer, 2 aligned to 16.
+// va_arg: where the next argument is. c0, c1: the SysV classes of its words (1 general, 2 vector, 3 upper half of a
+// vector, both 0: memory). step: its size in ftlc's own slots. flags: 1 the caller wants a pointer to a pointer, 2
+// aligned to 16.
 void* __ftl_x_va_next(char** ap, int c0, int c1, long size, long step, void** tmp, int flags) {
   unsigned long v = (unsigned long)*ap;
   if (!(v >> 63)) {
