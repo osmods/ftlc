@@ -13,17 +13,31 @@ class bitset {
    public:
     bitset* __s;
     unsigned long __i;
+//@cuda
+    constexpr reference& operator=(bool v) noexcept {
+//@else
     constexpr reference& operator=(bool v) {
+//@end-cuda
       __s->__set(__i, v);
       return *this;
     }
+//@cuda
+    constexpr reference& operator=(const reference& o) noexcept {
+//@else
     constexpr reference& operator=(const reference& o) {
+//@end-cuda
       __s->__set(__i, o.__s->__get(o.__i));
       return *this;
     }
+//@cuda
+    constexpr operator bool() const noexcept { return __s->__get(__i); }
+    constexpr bool operator~() const noexcept { return !__s->__get(__i); }
+    constexpr reference& flip() noexcept {
+//@else
     constexpr operator bool() const { return __s->__get(__i); }
     constexpr bool operator~() const { return !__s->__get(__i); }
     constexpr reference& flip() {
+//@end-cuda
       __s->__w[__i / 64] ^= 1UL << (__i % 64);
       return *this;
     }
@@ -345,7 +359,13 @@ template <class... Ts> struct variant;
 [[ftl::hooks(lib_visit = visit)]];
 template <class... T> void __ftl_as_variant(const variant<T...>&);
 template <class V> concept __ftl_visitable = requires(V&& v) { __ftl_as_variant(v); };
+//@cuda
+template <class F, class... V>
+requires((__ftl_visitable<V> && ...) && (sizeof...(V) != 0 || requires(F&& f) { static_cast<F&&>(f)(); }))
+constexpr decltype(auto) visit(F&& f, V&&... v) {
+//@else
 template <class F, class... V> requires(__ftl_visitable<V> && ...) constexpr decltype(auto) visit(F&& f, V&&... v) {
+//@end-cuda
   return visit([&f](auto&&... x) -> decltype(auto) { return invoke(static_cast<F&&>(f), static_cast<decltype(x)&&>(x)...); },
                static_cast<V&&>(v)...);
 }

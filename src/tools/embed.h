@@ -24,6 +24,62 @@ inline StringView trim(StringView text, StringView characters = " \t\n\r\f\v") {
     return text.substr(0, text.find_last_not_of(characters) + 1);
 }
 
+inline constexpr StringView cuda_begin = "//@cuda", cuda_else = "//@else", cuda_end = "//@end-cuda";
+
+inline Vec<StringView> text_lines(StringView s) {
+    Vec<StringView> lines;
+    for (usize at = 0; at < s.size();) {
+        usize end = std::min(s.find('\n', at), s.size() - 1) + 1;
+        lines.push_back(s.substr(at, end - at));
+        at = end;
+    }
+    return lines;
+}
+
+inline bool has_build_regions(StringView text) {
+    return text.starts_with("//@cuda\n") || text.contains("\n//@cuda\n") || text.starts_with("//@cuda\r\n")
+           || text.contains("\n//@cuda\r\n");
+}
+inline bool names_build_marker(StringView text) {
+    return text.contains(cuda_begin) || text.contains(cuda_else) || text.contains(cuda_end);
+}
+
+inline String build_text(StringView text, bool cuda, StringView name = "a library file") {
+    String lf;
+    if (text.contains("\r\n")) {
+        lf.reserve(text.size());
+        for (usize i = 0; i < text.size(); ++i)
+            if (text[i] != '\r' || i + 1 == text.size() || text[i + 1] != '\n') lf += text[i];
+        text = lf;
+    }
+    if (!names_build_marker(text)) return String(text);
+    String out;
+    out.reserve(text.size());
+    enum { shared, cuda_part, default_part } in = shared;
+    usize number = 0;
+    auto bad = [&](StringView what) {
+        throw std::runtime_error(String(name) + ":" + std::to_string(number) + ": " + String(what));
+    };
+    for (StringView line : text_lines(text)) {
+        ++number;
+        StringView t = line.ends_with('\n') ? line.substr(0, line.size() - 1) : line;
+        if (t == cuda_begin) {
+            if (in != shared) bad("a `//@cuda` inside a `//@cuda` region (they do not nest)");
+            in = cuda_part;
+        } else if (t == cuda_else) {
+            if (in != cuda_part) bad("an `//@else` outside a `//@cuda` region, or a second one in it");
+            in = default_part;
+        } else if (t == cuda_end) {
+            if (in == shared) bad("an `//@end-cuda` with no `//@cuda` before it");
+            in = shared;
+        } else if (in == shared || (in == cuda_part) == cuda) {
+            out += line;
+        }
+    }
+    if (in != shared) bad("a `//@cuda` with no `//@end-cuda` after it");
+    return out;
+}
+
 inline bool digit(char c) { return c >= '0' && c <= '9'; }
 inline bool word(char c) { return digit(c) || ((c | 32) >= 'a' && (c | 32) <= 'z') || c == '_'; }
 
@@ -169,7 +225,7 @@ inline String expand_marked_macros(StringView source) {
 
 inline String library_text(const fs::path& path, StringView os = "") {
     std::error_code error;
-    if (!fs::is_directory(path, error)) return read(path);
+    if (!fs::is_directory(path, error)) return build_text(read(path), false, path.string());
     String text;
     String order = read(path / "order.txt");
     for (StringView line : split(order, '\n')) {
@@ -179,7 +235,7 @@ inline String library_text(const fs::path& path, StringView os = "") {
         if (space != StringView::npos && trim(line.substr(space)) != os) continue;
         fs::path part = path / line.substr(0, space);
         if (!fs::is_regular_file(part, error)) throw std::runtime_error((path / "order.txt").string() + ": no file " + String(line));
-        text += read(part);
+        text += build_text(read(part), false, part.string());
     }
     if (text.empty()) throw std::runtime_error(path.string() + ": no parts (order.txt)");
     return text;
@@ -195,7 +251,7 @@ inline String runtime_text(const fs::path& runtime, StringView arch, StringView 
     String family(arch.starts_with("wasm") ? "wasm" : arch);
     auto part = [](const fs::path& path) {
         std::error_code error;
-        return fs::is_regular_file(path, error) ? read(path) : String();
+        return fs::is_regular_file(path, error) ? build_text(read(path), false, path.string()) : String();
     };
     return part(rt / "os" / (String(os) + "_sys.h")) + library_text(runtime, os) + part(rt / "arch" / (family + ".c"))
            + (os != "linux" && os != "wasi" ? part(rt / "os" / "linux.c") : String())
