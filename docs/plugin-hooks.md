@@ -182,7 +182,7 @@ The [reference](#reference) below describes each hook. Its parameters are in `sr
 | `complex_types` | Complex types that FTLC doesn't have | Complex numbers passed to other C libraries | `is`, `type`, `make`, `convert`, `function` |
 | `float128` | `__float128` is another type than `_Float128` | Overloads and names with `__float128`, as in g++ | `type`, `retyped` |
 
-Some topics also have data: `whole.other_malloc` and `image_headers`, `instantiation.reading`, `classes.overrider`, `exact_words.of`,
+Some topics also have data: `whole.other_malloc`, `system_threads` and `image_headers`, `instantiation.reading`, `classes.overrider`, `exact_words.of`,
 `library.std_ns` and `float128.own`. The plugin sets it; `hooks.h` says what it means.
 
 ### What changes without a hook
@@ -221,8 +221,8 @@ For one command, in this order:
 7. `whole.link` before the executable is laid out, `code` when its code stands, `image` before it is written. With `objects` on,
    `objects.write` comes in place of these three.
 
-Some hooks are asked only for some targets: `shared.thread_local_call` and `shared.stays_call` for x86-64, and `whole.image`, `shared.live`
-and `function_pointers.position` for Linux.
+Some hooks are asked only for Linux: `whole.image`, `shared.live` and `function_pointers.position`. The topics `shared`, `objects` and
+`function_pointers` need it.
 
 ## Words used in the reference
 
@@ -269,8 +269,9 @@ May all be left out.
 
 ### `whole`
 
-May all be left out. `other_malloc` says that `malloc` isn't FTLC's, as if the program had its own. `image_headers` is the number of program
-headers that `image` will add, and has to be set before the executable is laid out.
+May all be left out. `other_malloc` says that `malloc` isn't FTLC's, as if the program had its own. `system_threads` says that threads
+are made by glibc: on ARM64 it has thread-locals at other places than FTLC. `image_headers` is the number of program headers that `image` will add,
+and has to be set before the executable is laid out.
 
 | Hook | When | What it gets and returns |
 |---|---|---|
@@ -321,7 +322,7 @@ May all be left out.
 | `elsewhere` | At the end of the parse: the program uses a function with C linkage that it doesn't define, and FTLC's C library has one of that name | True: it isn't the library's, don't connect the two. |
 | `address` | Code needs the address of global variable `id` | The instruction that gives it, or null for the usual one. |
 | `live` | The ELF writer looks for the global variables that are used | For each more that has to stay: set `live[i]` and add `i` to `work`. |
-| `thread_local_call` | The machine code of a call is written | True if it wrote the code itself. The register arguments are not in their registers yet; the result has to be in `rax`. `stays_call` has to be true for such a call. |
+| `thread_local_call` | The machine code of a call is written | True if it wrote the code itself. The register arguments are not in their registers yet; the result has to be in `rax` (ARM64: `x0`). `stays_call` has to be true for such a call. |
 | `stays_call` | A call at the end of a function could become a jump | True: it has to stay a call. Asked several times for one call, so the answer must always be the same. |
 
 ### `objects`
