@@ -3225,7 +3225,28 @@ bool Parser::base_names_type(Type* cls, u32 name) {
     return lb && lib_member_type(lb, name);
 }
 
-bool Parser::list_is_parameter_decls(usize k) {
+// At a '(' after a type: is a function declared in these parentheses, as in int (f(int)); and int (*(f()));? T (D) is T D then. What has a
+// list of parameters or a bound behind it is left to paren_declarator. In a block it is a declaration if it can be one, else a cast of a call.
+bool Parser::function_in_parens(usize k, bool in_block) {
+    if (!cxx() || peek(k).kind != Tok::LParen) return false;
+    const Tok behind = peek(paren_close(k) + 1).kind;
+    if (behind == Tok::LParen || behind == Tok::LBrack) return false;
+    if (in_block && behind != Tok::Semi && behind != Tok::Comma) return false;
+    usize j = k + 1;
+    for (;; ++j) {
+        const Tok t = peek(j).kind;
+        if (t != Tok::LParen && t != Tok::Star && t != Tok::Amp && t != Tok::AmpAmp && t != Tok::KwConst && t != Tok::KwVolatile) break;
+    }
+    const usize first = j;
+    if (peek(j).kind == Tok::ColonColon) ++j;
+    while (peek(j).kind == Tok::Ident && peek(j + 1).kind == Tok::ColonColon) j += 2;
+    if (peek(j).kind != Tok::Ident || peek(j).sym == S_this || peek(j + 1).kind != Tok::LParen) return false;
+    if (!in_block) return j != first || !is_type_start(j);
+    return j == first && (peek(j + 2).kind == Tok::RParen || list_is_parameter_decls(j + 2, true));
+}
+
+// (inner: in parentheses itself)
+bool Parser::list_is_parameter_decls(usize k, bool inner) {
     if (!cxx()) return false;
     usize j = k;
     auto ptr_ops = [&] {
@@ -3343,7 +3364,7 @@ bool Parser::list_is_parameter_decls(usize k) {
         }
         if (peek(j).kind != Tok::RParen) return false;
         Tok after = peek(j + 1).kind;
-        return after == Tok::Semi || after == Tok::Comma;
+        return inner ? after == Tok::RParen : after == Tok::Semi || after == Tok::Comma;
     }
 }
 
@@ -4274,6 +4295,13 @@ Type* Parser::declarator(Type* base, u32* name, Vec<Var*>* params, bool direct_i
         }
         paren_fn = peek(k).kind == Tok::RParen && peek(k + 1).kind == Tok::LParen;
     }
+    if (cxx() && name && !paren_fn && is(Tok::LParen) && function_in_parens(0, false)) {
+        next();
+        in_parens_ = true;
+        Type* t = declarator(!is_ref ? base : collapse_ref(base, is_r_ref), name, params, direct_init);
+        expect(Tok::RParen);
+        return t;
+    }
     u8 sv_spec_cv = spec_cv_;
     if (stars) spec_cv_ = pending_cv;
     Type* pd = is(Tok::LParen) && !paren_fn
@@ -4457,12 +4485,13 @@ Type* Parser::declarator(Type* base, u32* name, Vec<Var*>* params, bool direct_i
     bool direct = direct_init;
     bool param = param_declarator_;
     param_declarator_ = false;
+    const bool in_parens = exchange(in_parens_, false);
     auto fn_params_ahead0 = [&] {
         bool pdecls = false;
         bool ambiguous_first = !params
             || (peek(2).kind == Tok::LParen && peek(3).kind == Tok::Ident && peek(4).kind == Tok::RParen);
         return (params && !direct) || peek(1).kind == Tok::RParen || peek(1).kind == Tok::Ellipsis
-            || (is_type_start(1) && (!starts_with_functional_cast(1) || (pdecls = name && list_is_parameter_decls(1)))
+            || (is_type_start(1) && (!starts_with_functional_cast(1) || (pdecls = name && list_is_parameter_decls(1, in_parens)))
                 && !later_arg_is_value(1) && !(name && ambiguous_first && !pdecls && later_arg_is_cast(1))
                 && !an_arg_is_member_value(1))
 #if FTLC_CUDA
