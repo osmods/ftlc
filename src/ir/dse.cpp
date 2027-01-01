@@ -482,7 +482,11 @@ static bool trim_zero_fills(Function& f) {
             if (lo == 0 && hi == n) continue;
             changed = true;
             IRBuilder ib = IRBuilder(f).at(b, k);
+#if FTLC_CUDA
+            if (hi - lo <= 64 && (hi - lo) % 8 == 0 && !machine.any_alignment) {
+#else
             if (hi - lo <= 64 && (hi - lo) % 8 == 0) {
+#endif
                 Inst* zero = ib.constant(Ty::I64, 0);
                 for (i64 o = lo; o < hi; o += 8)
                     if ((cov[o >> 6] >> (o & 63) & 255) != 255) ib.store(Ty::I64, ib.offset(m->ops[0], o), zero);
@@ -540,6 +544,9 @@ bool eliminate_dead_stores(const Module& m, Function& f) {
                     continue;
                 }
                 if (i->op == Op::Store) {
+#if FTLC_CUDA
+                    if (pending.size() >= 1024) clear_pending();
+#endif
                     usize a = usize(i->ops[0]->id);
                     if (stored[a] < 2 && !ai.is_local_class(c)) continue;
                     if (head[a] < 0) touched.push_back(i32(a));

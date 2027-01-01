@@ -100,6 +100,14 @@ inline const char* keyword_text(Tok k) {
 }
 inline bool opens(Tok t) { return t == Tok::LParen || t == Tok::LBrace || t == Tok::LBrack; }
 inline bool closes(Tok t) { return t == Tok::RParen || t == Tok::RBrace || t == Tok::RBrack; }
+#if FTLC_CUDA
+inline bool begins_value(Tok t) {
+    static constexpr Tok values[] = {Tok::PPNumber, Tok::IntLit, Tok::FloatLit, Tok::CharLit, Tok::StrLit, Tok::Plus,
+                                     Tok::Minus, Tok::Tilde, Tok::Bang, Tok::Amp, Tok::Star, Tok::LParen, Tok::LBrace,
+                                     Tok::KwTrue, Tok::KwFalse, Tok::KwNullptr, Tok::KwSizeof};
+    return contains(values, t);
+}
+#endif
 inline int nesting(Tok t) { return int{opens(t)} - int{closes(t)}; }
 inline int angle_nesting(Tok t) { return t == Tok::Lt ? 1 : t == Tok::Gt ? -1 : t == Tok::Shr ? -2 : 0; }
 inline StringView attr_plain_name(StringView m) {
@@ -130,8 +138,16 @@ enum : u8 {
 };
 enum : u8 { SufChar8 = 0x08, SufChar16 = 0x10, SufChar32 = 0x20, SufWide = 0x08 };
 enum : u8 { SufUnevalEscape = 0x01, SufStr8 = 0x04 };
+#if FTLC_CUDA
+enum : u8 { SufRestrictName = 0x80, SufGridConstantName = 0x40 };
+#else
 enum : u8 { SufRestrictName = 0x80 };
+#endif
 enum : u8 { SufGlobalStd = 0x20, SufGlobalGap = 0x10 };
+#if FTLC_CUDA
+enum : u8 { SufKernel = 0x02, SufShared = 0x04 };
+#else
+#endif
 enum : u8 { SufFallthrough = 1 };
 enum : u8 { SufMustTail = 1 };
 enum : u8 { SufGnuAligned = 0x20 };
@@ -153,6 +169,9 @@ struct Token {
     SrcLoc loc() const { return {line, col}; }
 };
 static_assert(std::is_trivially_default_constructible_v<Token>);
+#if FTLC_CUDA
+inline bool has_mark(const Token& t, u8 mark) { return t.kind == Tok::Ident && t.sym != S_union && (t.suffix & mark); }
+#endif
 inline bool global_std_name(const Token& t) { return t.kind == Tok::Ident && (t.suffix & SufGlobalStd); }
 inline StringView global_std_text(const Token& t) {
     return !global_std_name(t) ? "" : t.suffix & SufGlobalGap ? ":: " : "::";
@@ -234,7 +253,12 @@ struct LexResult {
         u32 names[3] = {};
     };
     Vec<HostAttr> host_attrs;
+#if !FTLC_CUDA
     UnorderedSet<u64> weak_vars;
+#endif
+#if FTLC_CUDA
+    UnorderedSet<u64> weak_vars;
+#endif
     struct LazySpan {
         const char* begin;
         u32 len, line, col;
@@ -267,10 +291,15 @@ struct LexResult {
     void* lib_load = nullptr;
     usize lib_demand_room = 0;
     Vec<u32> unit_syms;
+#if FTLC_CUDA
+    bool several_units = false;
+#endif
     Vec<u32> pasted_syms;
     bool pasted_name = false;
     bool may_alias = false;
     bool sections = false;
+#if !FTLC_CUDA
+#endif
     u8 exc_coro_words = 0;
     enum : u8 { WordThrow = 1, WordExcLib = 2, WordContract = 4, WordCoro = 8, WordAllocOp = 16, WordsAll = 31 };
     struct UnitMarks {
@@ -309,6 +338,9 @@ struct LexResult {
     bool plugin_attr_lists = false;
     bool alloc_op = false;
     bool restrict_forms = false;
+#if FTLC_CUDA
+    bool openmp = false;
+#endif
     void (*providers)(void*, LexResult&, usize) = nullptr;
     void* providers_arg = nullptr;
     bool (*preprocessed)(void*, LexResult&, usize) = nullptr;
@@ -342,6 +374,9 @@ struct HeaderInt {
 };
 const HeaderInt* find_header_int(StringView name);
 bool builtin_header(StringView name, bool cxx, bool angled = false);
+#if FTLC_CUDA
+inline constexpr StringView library_include = "<include>";
+#endif
 bool gnu_type_trait_name(StringView name);
 int tgmath_generic(StringView name);
 u32 first_non_keyword_sym();
@@ -365,6 +400,7 @@ struct LexOptions {
     StringView defer_macros;
     u32 defer_line = 0;
     u8 contracts = 0;
+    bool fast_maps = false;
 };
 extern LexOptions lex_options;
 #if defined(__linux__) || defined(__APPLE__)
@@ -414,6 +450,9 @@ struct ProgramFiles {
     Vec<Vec<u32>> unit_read_sets;
     Vec<Vec<u32>> unit_exact_reads;
     Vec<Vec<u32>> unit_read_after;
+#if FTLC_CUDA
+    Vec<Vec<String>> unit_includes;
+#endif
     i32 target(u32 line) const {
         auto it = std::lower_bound(includes.begin(), includes.end(), line,
                                    [](const Pair<u32, i32>& a, u32 l) { return a.first < l; });

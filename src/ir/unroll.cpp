@@ -468,6 +468,9 @@ class FullUnroller {
             for (Inst* i : x->insts) {
                 if ((i->op != Op::Load && i->op != Op::Store) || i->ops.empty()) continue;
                 Inst* a = i->ops[0];
+#if FTLC_CUDA
+                if (machine.many_registers && a->op == Op::Add && !a->ops[1]->is_const() && local_addr(a->ops[0])) return true;
+#endif
                 if (a->op != Op::Phi && a->op != Op::Select) continue;
                 bool all = true;
                 for (usize k = a->op == Op::Select ? 1 : 0; all && k < a->ops.size(); ++k) all = local_addr(a->ops[k]);
@@ -491,6 +494,9 @@ class FullUnroller {
     static constexpr usize max_raw_insts = 800;
     static constexpr usize max_asked_insts = 4096;
     static constexpr usize max_side_exit_insts = 96;
+#if FTLC_CUDA
+    static constexpr usize max_device_side_exit_insts = 640;
+#endif
 
     struct Counted {
         Block *latch = nullptr, *pre = nullptr, *exit = nullptr;
@@ -819,6 +825,7 @@ class FullUnroller {
         return allow_side_exits && (head_counted(h, c) || rec_counted(h, c));
     }
 
+#if !FTLC_CUDA
     static bool eval_at(const Inst* v, const Inst* iv, i64 at, i64& out, int depth = 0) {
         if (v == iv) return out = at, true;
         if (v->is_const()) return out = v->imm, true;
@@ -833,6 +840,7 @@ class FullUnroller {
             return false;
         return out = wrap_to(v->ty, out), true;
     }
+#endif
     static bool chain_of(const Inst* v, const Inst* iv, int depth = 0) {
         if (v == iv) return true;
         if (depth > 8 || v->ops.empty() || v->ops.size() > 2) return false;
@@ -877,10 +885,21 @@ class FullUnroller {
         c.exit = c.latch->succs[exits_on_true ? 0 : 1];
         c.asked = i32(t->imm);
         Inst* cmp = t->ops[0];
+#if FTLC_CUDA
+        auto const_bound = [&](const Inst* x) {
+            const bool ends = exits_on_true ? x->op == Op::Sge || x->op == Op::Uge
+                                            : x->op == Op::Slt || x->op == Op::Ult;
+            return ends && x->ops[1]->is_const();
+#else
         auto const_bound = [](const Inst* x) {
             return (x->op == Op::Slt || x->op == Op::Ult) && x->ops[1]->is_const();
+#endif
         };
+#if FTLC_CUDA
+        if (cmp->op == (exits_on_true ? Op::Or : Op::And) && allow_side_exits) {
+#else
         if (cmp->op == Op::And && allow_side_exits && !exits_on_true) {
+#endif
             Inst* a = const_bound(cmp->ops[0]) ? cmp->ops[0] : const_bound(cmp->ops[1]) ? cmp->ops[1] : nullptr;
             if (!a) return false;
             cmp = a;
@@ -960,7 +979,11 @@ class FullUnroller {
         } else if (var_bound)
             c.bound = var_max;
         else if (c.at_most)
+#if FTLC_CUDA
+            c.bound = cmp->ops[1]->imm, c.is_unsigned = cmp->op == Op::Ult || cmp->op == Op::Uge;
+#else
             c.bound = cmp->ops[1]->imm, c.is_unsigned = cmp->op == Op::Ult;
+#endif
         else if (!set_bound(c, bop, bk)
                  || (shift && c.is_unsigned && (c.bound - shift < 0 || (c.down && shift < 0))))
             return false;
@@ -1104,7 +1127,11 @@ class FullUnroller {
         if (h->preds[0]->rpo < h->rpo && h->preds[1]->rpo < h->rpo) return 0;
         Counted c;
         if (nested_cap_ && h->loop_depth < 2) return 0;
+#if FTLC_CUDA
+        if (!counted(h, c, !in_nest_ && !nested_cap_ && (!local_cap_ || machine.many_registers))) return 0;
+#else
         if (!counted(h, c, !in_nest_ && !local_cap_ && !nested_cap_)) return 0;
+#endif
         i64 top = 0;
         bool skip = !c.walk && !c.iv->ops[c.pre_idx]->is_const();
         if (skip && !skip_entry(c, top)) return 0;
@@ -1210,7 +1237,12 @@ class FullUnroller {
         for (Block* x : body)
             for (Inst* i : x->insts) {
                 if (i->op == Op::Phi || is_terminator(i->op)) continue;
+#if FTLC_CUDA
+                const bool device_asm = machine.never_traps && i->op == Op::Call && i->callee && i->callee->ptx;
+                if ((c.side_exits || down) && ((i->op == Op::Call && !device_asm) || i->op == Op::Syscall)
+#else
                 if ((c.side_exits || down) && (i->op == Op::Call || i->op == Op::Syscall)
+#endif
                     && x->terminator()->op != Op::Unreachable)
                     return 0;
                 raw += copies[x];
@@ -1232,7 +1264,12 @@ class FullUnroller {
                     && const_per_copy[i->ops[1]];
         if (shifts && inner.empty() && !in_nest_ && n * n >= max_kept_insts * raw) limit = max_shift_insts;
         if (kept_inner && (!shifts || !inner.empty())) return 0;
+#if FTLC_CUDA
+        if (c.side_exits && !c.by_size)
+            limit = machine.many_registers && local_cap_ ? max_device_side_exit_insts : max_side_exit_insts;
+#else
         if (c.side_exits && !c.by_size) limit = max_side_exit_insts;
+#endif
         if (c.asked) limit = max_asked_insts;
         if (nested_cap_) limit = max_side_exit_insts;
         if (calls) n += sroa, sroa = 0;
@@ -1986,6 +2023,9 @@ int unroll_loops(Function& f, void (*fold_copies)(Function&)) {
     bool merged = merge_loop_entries(f);
     bool full = false;
     bool in_nest = false;
+#if FTLC_CUDA
+    for (int rounds = 256; rounds > 0; --rounds) {
+#else
     for (int k = 0, rounds = 24; k < rounds; ++k) {
         if (k == 23)
             for (Inst* i : insts_of(f))
@@ -1993,6 +2033,7 @@ int unroll_loops(Function& f, void (*fold_copies)(Function&)) {
                     rounds = 64;
                     break;
                 }
+#endif
         int r = FullUnroller(f, in_nest).run();
         if (!r) break;
         if (r == 2) fold_copies(f), in_nest = true;

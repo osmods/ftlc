@@ -44,7 +44,12 @@ String drop_ext(StringView path) {
     if (dot != StringView::npos && dot > (sl == StringView::npos ? 0 : sl + 1)) path = path.substr(0, dot);
     return String(path);
 }
+#if FTLC_CUDA
+String output_directory;
+String source_stem(StringView path) { return output_directory + drop_ext(path.substr(path.rfind('/') + 1)); }
+#else
 String source_stem(StringView path) { return drop_ext(path.substr(path.rfind('/') + 1)); }
+#endif
 
 String make_quote(StringView s) {
     String r;
@@ -97,6 +102,9 @@ struct WpArgs {
     bool source_dep_target = false;
 };
 
+#if FTLC_CUDA
+Vec<String> nvcc_words(const char* file, Vec<String> words);
+#endif
 void response_args(const char* a, Vec<char*>& out, int depth) {
     String text;
     if (a[0] == '@' && a[1] && depth >= 16) Ftl::fatal("too many nested @-files (a loop?): '%s'", a + 1);
@@ -122,6 +130,9 @@ void response_args(const char* a, Vec<char*>& out, int depth) {
                 }
             }
             if (in_word) words.push_back(std::move(w));
+#if FTLC_CUDA
+            words = nvcc_words(a, std::move(words));
+#endif
             for (const String& x : words) response_args(strdup(x.c_str()), out, depth + 1);
             return;
         }
@@ -226,12 +237,30 @@ struct LinkFlags {
     bool pie = false;
 };
 
+#if FTLC_CUDA
+#if FTLC_CUDA
+#include "cuda/driver/command.h"
+#else
+#include "cuda/driver/off.h"
+#endif
+struct Options : CudaCommand {
+#else
 struct Options {
+#endif
     const char* input = nullptr;
     Vec<const char*> inputs;
     Vec<String> lib_dirs;
     Vec<String> exports;
     Vec<Pair<usize, String>> libs;
+#if FTLC_CUDA
+    Vec<Pair<usize, usize>> whole_archive;
+    bool whole_input(usize k) const {
+        return std::ranges::count_if(whole_archive, [&](const auto& change) { return change.first <= k; }) % 2;
+    }
+    bool whole_lib(usize l) const {
+        return std::ranges::count_if(whole_archive, [&](const auto& change) { return change.second <= l; }) % 2;
+    }
+#endif
     String dep_file, dep_target;
     String output = Ftl::target_os_windows ? "a.exe" : "a.out";
     Vec<String> include_dirs;
@@ -248,7 +277,7 @@ struct Options {
     String plugin_out;
     String profile, pgo_train;
     String explicit_pie;
-    int opt_level = 0;
+    int opt_level = 0, fast_maps = -1;
     u32 quote_count = 0;
     u32 system_from = 0;
     bool explicit_static = false;
@@ -523,6 +552,11 @@ constexpr Pair<const char*, const char*> help_topics[] = {
      "@Read by the programs FTLC builds\n"
      "FTLC_THREADS\tthe most threads the parallel algorithms use\n"
      "FTLC_PROFILE\twhere -fprofile-generate's profile goes\n"},
+#if FTLC_CUDA
+#if FTLC_CUDA
+    {"cuda", cuda_help},
+#endif
+#endif
 };
 
 String target_topic() {
@@ -628,7 +662,11 @@ String help_lines(StringView text, bool c) {
     };
     if (topic && (StringView(topic) == "--help" || StringView(topic) == "-h")) {
         out = String(H) + "Usage:  " + R + name + " help [<topic>]   " + D + "a topic's options and details" + R + "\n";
+#if FTLC_CUDA
+        out += String(H) + "Topics:" + R + "\n  ";
+#else
         out += String(H) + "Topics: " + R;
+#endif
         for (auto [n, text] : help_topics) out += String(n) + " ";
         out += "all\n";
         if constexpr (Ftl::host_is_experimental) out = Ftl::experimental_host(c) + out;
@@ -692,7 +730,11 @@ String help_lines(StringView text, bool c) {
                           "-j <n>\tuse <n> threads (default: one per core)\n",
                       c);
     out += String("\n") + H + "Topics" + R + " (" + name + " help <topic>):\n  ";
+#if FTLC_CUDA
+    for (auto [n, text] : help_topics) out += String(D) + n + R + " ";
+#else
     for (auto [n, text] : help_topics) out += String(D) + n + R + "  ";
+#endif
     out += String(D) + "all" + R + "\n\n";
     out += String("Learn more:     ") + H + "https://rysana.com/ftlc" + R + "\n";
     out += String("Stay updated:   ") + H + "https://rysana.com/ftlc/news" + R + "\n";
@@ -813,7 +855,12 @@ constexpr AcceptedOption accepted_f_options[] = {
     {"-f[no-]omit-frame-pointer"}, {"-f[no-]optimize-sibling-calls"}, {"-fstrength-reduce"},
     {"-f[no-]tree-loop-distribute-patterns"}, {"-f[no-]schedule-insns"}, {"-f[no-]schedule-insns2"},
     {"-f[no-]prefetch-loop-arrays"}, {"-f[no-]peel-loops"}, {"-fvect-cost-model=*"}, {"-fsimd-cost-model=*"},
+#if !FTLC_CUDA
     {"-ftemplate-depth=*"}, {"-fconstexpr-depth=*"}, {"-fconstexpr-ops-limit=*"},
+#endif
+#if FTLC_CUDA
+    {"-ftemplate-depth=*"}, {"-ftemplate-backtrace-limit=*"}, {"-fconstexpr-depth=*"}, {"-fconstexpr-ops-limit=*"},
+#endif
     {"-f[no-]fast-math"}, {"-f[no-]finite-math-only"}, {"-f[no-]signed-zeros"}, {"-f[no-]associative-math"},
     {"-f[no-]reciprocal-math"}, {"-f[no-]unsafe-math-optimizations"}, {"-f[no-]math-errno"}, {"-ffp-contract=*"},
     {"-f[no-]trapping-math"}, {"-fexcess-precision=*"},
@@ -871,10 +918,68 @@ bool is_object_path(StringView p) {
     return p.ends_with(".o") || p.ends_with(".a") || p.ends_with(".obj") || p.ends_with(".lo");
 }
 
+#if FTLC_CUDA
+void enable_openmp(Options& o);
+bool runtime_library(StringView n);
+#if FTLC_CUDA
+#include "cuda/driver/options.cpp"
+#endif
+
+bool asks_for_symbol(StringView flag) {
+    return flag == "-u" || flag == "--undefined" || flag == "-undefined" || flag == "--require-defined"
+        || flag == "-require-defined";
+}
+StringView joined_symbol(StringView flag) {
+    const usize equals = flag.find('=');
+    if (flag.starts_with("-u") && equals == StringView::npos) return flag.substr(2);
+    const bool has_name = equals != StringView::npos && equals > 2 && asks_for_symbol(flag.substr(0, equals));
+    return has_name ? flag.substr(equals + 1) : StringView();
+}
+void whole_archive_option(Options& o, StringView flag) {
+    static Vec<bool> states;
+    const bool now = o.whole_archive.size() % 2;
+    bool whole = now;
+    if (flag == "--whole-archive" || flag == "-whole-archive") whole = true;
+    else if (flag == "--no-whole-archive" || flag == "-no-whole-archive") whole = false;
+    else if (flag == "--push-state" || flag == "-push-state") states.push_back(now);
+    else if ((flag == "--pop-state" || flag == "-pop-state") && !states.empty())
+        whole = states.back(), states.pop_back();
+    if (whole != now) o.whole_archive.push_back({o.inputs.size(), o.libs.size()});
+}
+
+void add_system_include_root(Options& o) {
+    auto system_subdir = [](const String& dir) { return Ftl::real_path(dir.c_str()).starts_with("/usr/include/"); };
+    auto root = [](const String& dir) { return Ftl::real_path(dir.c_str()) == "/usr/include"; };
+    if ((std::ranges::any_of(o.include_dirs, system_subdir) || std::ranges::any_of(o.system_dirs, system_subdir))
+        && std::ranges::none_of(o.include_dirs, root))
+        o.after_dirs.push_back("/usr/include");
+}
+String macros_of_standard(i64 cxx_year) {
+    String macros;
+    if (cxx_year < 2023) {
+        for (const char* type : {"BFLOAT16", "FLOAT128", "FLOAT64", "FLOAT32", "FLOAT16"})
+            macros += String("#undef __STDCPP_") + type + "_T__\n";
+        const String value = cxx_year < 2011 ? "199711L"
+            : cxx_year < 2014                ? "201103L"
+            : cxx_year < 2017                ? "201402L"
+            : cxx_year < 2020                ? "201703L"
+                                             : "202002L";
+        macros += "#ifdef __cplusplus\n#undef __cplusplus\n#define __cplusplus " + value + "\n#endif\n";
+    }
+    if (cxx_year < 2020)
+        macros += "#undef __cpp_consteval\n#undef __cpp_aggregate_paren_init\n#undef __cpp_nontype_template_args\n"
+                  "#define __cpp_nontype_template_args 201411L\n";
+    return macros;
+}
+
+#endif
 Options parse_args(int argc, char** argv) {
     Options o;
     IsaState isa;
     if (argc < 2) help();
+#if FTLC_CUDA
+    CudaOptions cuda;
+#endif
     bool raw_diagnostics = false;
     Vec<String> ignored_hardening;
     Vec<String> no_effect;
@@ -886,6 +991,10 @@ Options parse_args(int argc, char** argv) {
     bool unknown_warning_off = false;
     bool verbose = false;
     bool level_given = false;
+#if FTLC_CUDA
+    bool no_standard_includes = false;
+    String forced_includes;
+#endif
     bool ssp_given = false;
     String pie_flag, static_flag;
     String pic_option;
@@ -912,12 +1021,30 @@ Options parse_args(int argc, char** argv) {
         } else if (a == "--raw-diagnostics") raw_diagnostics = true;
         else if (takes_value(a)) ++i;
     }
+#if FTLC_CUDA
+    if (!raw_diagnostics) Ftl::Plugin::install_explainers(), Ftl::diag_add_explainer(explain_missing_library);
+    bool stack_size = false;
+    auto add_input = [&](const char* path) {
+        const StringView library = StringView(path).contains(".so") ? provided_library(path) : StringView();
+        if (!library.empty()) {
+            o.libs.push_back({o.inputs.size(), String(library)});
+            return;
+        }
+        o.inputs.push_back(path), o.input_langs.push_back(o.lang);
+        if (o.cuda_lang) o.cuda_inputs.push_back(path);
+    };
+#else
     if (!raw_diagnostics) Ftl::Plugin::install_explainers();
     bool stack_size = false;
+#endif
     for (int i = 1; i < argc; ++i) {
         if (std::strncmp(argv[i], "--std=", 6) == 0) ++argv[i];
         if (argv[i][0] != '-') {
+#if FTLC_CUDA
+            add_input(argv[i]);
+#else
             o.inputs.push_back(argv[i]), o.input_langs.push_back(o.lang);
+#endif
             continue;
         }
         String a = argv[i];
@@ -936,6 +1063,9 @@ Options parse_args(int argc, char** argv) {
         else if (a == "-o" && i + 1 < argc) o.output = argv[++i], o.output_set = true;
         else if (a.starts_with("-o") && a.size() > 2) o.output = a.substr(2), o.output_set = true;
         else if (a == "-c") o.compile_only = true;
+#if FTLC_CUDA
+        else if (cuda.option(o, a, i, argc, argv, note_no_effect)) continue;
+#endif
         else if (a == "-E") o.preprocess = true;
         else if (a == "-P") o.linemarkers = false;
         else if (a == "-dM") o.dump_macros = true;
@@ -980,20 +1110,38 @@ Options parse_args(int argc, char** argv) {
             String f = argv[++i];
             if (struct stat st; stat(f.c_str(), &st) == 0 && S_ISREG(st.st_mode) && f[0] != '/')
                 f = Ftl::current_dir() + "/" + f;
+#if FTLC_CUDA
+            forced_includes += "#include \"" + f + "\"\n";
+#else
             o.predefs += "#include \"" + f + "\"\n";
+#endif
         } else if (usize n = a.starts_with("-isystem") ? 8 : a.starts_with("-iquote") ? 7 : a.starts_with("-idirafter") ? 10 : 0;
                    n && (a.size() > n || i + 1 < argc)) {
             (n == 7 ? o.quote_dirs : n == 8 ? o.system_dirs : o.after_dirs)
                 .push_back(a.size() > n ? a.substr(n) : String(argv[++i]));
         }
         else if (a.starts_with("-Wl,") || a.starts_with("-Wa,")) {
+#if FTLC_CUDA
+            const bool cuda_link = takes_nvcc_link_words(a, argc, argv);
+            if (cuda_link)
+                while (i + 1 < argc && StringView(argv[i + 1]).starts_with("-Wl,")) a += String(argv[++i] + 3);
+#endif
             for (usize at = 4, e, v; a[2] == 'l' && at < a.size(); at = e + 1) {
                 e = min(a.find(',', at), a.size()), v = at + 2;
                 StringView flag = StringView(a).substr(at, e - at);
                 if (Ftl::target_can_pie && (flag == "-pie" || flag == "--pie" || flag == "-static-pie" || flag == "-pic-executable" || flag == "--pic-executable")) o.link.pie = true, pie_flag = a;
+#if FTLC_CUDA
+                else if (Ftl::target_can_pie && (flag == "-no-pie" || flag == "--no-pie")) o.link.pie = false;
+                else if (flag == "-shared" || flag == "--shared" || flag == "-Bshareable")
+#else
                 if (Ftl::target_can_pie && (flag == "-no-pie" || flag == "--no-pie")) o.link.pie = false;
                 if (flag == "-shared" || flag == "--shared" || flag == "-Bshareable")
+#endif
                     option_error("'%s': FTLC does not build shared libraries (it writes executables only)", a.c_str());
+#if FTLC_CUDA
+                else if (cuda_link && !nvcc_link_word(flag))
+                    option_error("'%s': unsupported linker option '%s'", a.c_str(), String(flag).c_str());
+#endif
                 if (Ftl::target_os_windows && (stack_size || flag == "--stack" || flag.starts_with("--stack="))) {
                     String n(stack_size ? flag : flag.substr(min<usize>(8, flag.size())));
                     stack_size = flag == "--stack";
@@ -1004,9 +1152,26 @@ Options parse_args(int argc, char** argv) {
                         option_error("'%s': expected --stack,<bytes>, at least 65536", a.c_str());
                     Ftl::Backend::windows_stack_reserve = bytes;
                 }
+#if FTLC_CUDA
+                const bool wants = asks_for_symbol(flag);
+                if (e < a.size() && (wants || flag == "-l" || flag == "-L" || flag == "-z"))
+                    v = e + 1, e = min(a.find(',', v), a.size());
+                if (cuda_link && (flag == "-L" || flag == "-l") && e <= v)
+                    option_error("'%s': missing linker argument", a.c_str());
+#else
                 if (e == v && e < a.size() && (flag == "-l" || flag == "-L" || flag == "-z")) v = e + 1, e = min(a.find(',', v), a.size());
+#endif
                 if (e > v && a.compare(at, 2, "-l") == 0) o.libs.push_back({o.inputs.size(), a.substr(v, e - v)});
                 if (e > v && a.compare(at, 2, "-L") == 0) o.lib_dirs.push_back(a.substr(v, e - v));
+#if FTLC_CUDA
+                if (wants) link_want.push_back(a.substr(v, e - v));
+                else if (const StringView symbol = joined_symbol(flag); symbol.data()) link_want.emplace_back(symbol);
+                whole_archive_option(o, flag);
+                if (!flag.starts_with('-') && (flag.ends_with(".a") || flag.ends_with(".o"))) {
+                    static std::deque<String> files;
+                    add_input(files.emplace_back(flag).c_str());
+                }
+#endif
             }
             if (!Ftl::target_os_unix) {
                 if (a[2] == 'l') wasm_link_options(o, a, link_warnings);
@@ -1019,7 +1184,14 @@ Options parse_args(int argc, char** argv) {
         }
         else if (!Ftl::target_os_unix && wasm_feature_option(a)) continue;
         else if ((a == "-Xlinker" || a == "-Xassembler") && i + 1 < argc) ++i;
+#if FTLC_CUDA
+#else
         else if (a == "-nostdinc" || a == "-nostdinc++" || a == "-save-temps") continue;
+#endif
+#if FTLC_CUDA
+        else if (a == "-nostdinc") no_standard_includes = true;
+        else if (a == "-nostdinc++" || a == "-save-temps") continue;
+#endif
         else if ((a.starts_with("-l") || a.starts_with("-L")) && (a.size() > 2 || i + 1 < argc)) {
             String v = a.size() > 2 ? a.substr(2) : String(argv[++i]);
             if (a[1] == 'L') o.lib_dirs.push_back(std::move(v));
@@ -1047,7 +1219,8 @@ Options parse_args(int argc, char** argv) {
             if (o.link.glibc_bridge && !Ftl::target_has_glibc_bridge && !Ftl::target_loads_libraries)
                 option_error("FTLC does not support '%s' on this target", a.c_str());
             o.link.glibc_bridge &= Ftl::target_has_glibc_bridge;
-        } else if (a == "-fhardened") o.link.hardened = true;
+        } else if (a.starts_with("-fmap-nodes=")) o.fast_maps = a.back() == '1';
+        else if (a == "-fhardened") o.link.hardened = true;
         else if (a.starts_with("-fsanitize") || a.starts_with("-fno-sanitize"))
             sanitize_option(a);
         else if (f_switch("trapv", trapv)) {
@@ -1099,6 +1272,12 @@ Options parse_args(int argc, char** argv) {
                 pic_option = o.pic ? a : String();
             }
             if (a == "-fopenmp-simd" || a == "-fno-openmp-simd") continue;
+#if FTLC_CUDA
+            if (a == "-fopenmp" && Ftl::OpenMP::supported) {
+                enable_openmp(o);
+                continue;
+            }
+#endif
             if (a == "-framework") option_error("'-framework': FTLC does not support Objective-C and Apple's frameworks yet");
             if (a == "-fopenmp" || a == "-fopenacc" || a.starts_with("-fopenmp-"))
                 option_error("'%s': FTLC does not support OpenMP or OpenACC", a.c_str());
@@ -1127,11 +1306,18 @@ Options parse_args(int argc, char** argv) {
         }
         else if (a.starts_with("-x") && (a.size() > 2 || i + 1 < argc)) {
             String l = a.size() > 2 ? a.substr(2) : String(argv[++i]);
+#if FTLC_CUDA
+            o.cuda_lang = false;
+#endif
             if (l == "c" || l == "c-header" || l == "cpp-output") o.lang = Options::Lang::C;
             else if (l == "c++" || l == "c++-header" || l == "c++-cpp-output") o.lang = Options::Lang::Cxx;
             else if (l == "none") o.lang = Options::Lang::ByExtension;
             else if (l == "assembler") o.lang = Options::Lang::Asm;
             else if (l == "assembler-with-cpp") o.lang = Options::Lang::AsmCpp;
+#if !FTLC_CUDA
+            else if (l == "cuda" || l == "cu")
+                option_error("'-x %s': CUDA is in a separate build of FTLC: `ftlc install cuda`, then ftlc-cuda", l.c_str());
+#endif
             else option_error("'-x %s': expected c, c++, assembler or assembler-with-cpp", l.c_str());
         } else if (a == "--emit-ir") o.emit_ir = true;
         else if (a.starts_with("-I") && (a.size() > 2 || i + 1 < argc))
@@ -1163,6 +1349,9 @@ Options parse_args(int argc, char** argv) {
             String name = d.substr(0, eq), val = eq == String::npos ? "1" : d.substr(eq + 1);
             for (char& ch : val)
                 if (ch == '\n' || ch == '\r') ch = ' ';
+#if FTLC_CUDA
+            if (name == "_GLIBCXX_USE_CXX11_ABI") val = "0";
+#endif
             o.predefs += "#define " + name + " " + val + (val.ends_with('\\') ? "\n\n" : "\n");
         } else if (a == "--time") o.time_phases = true;
         else if (a == "--time=json") o.time_json = true;
@@ -1180,11 +1369,18 @@ Options parse_args(int argc, char** argv) {
         }
         else if (a == "--version" || a == "-V") {
             print_version(stdout);
+#if FTLC_CUDA
+            print_cuda_version();
+#endif
             if constexpr (Ftl::host_is_experimental)
                 std::fputs(Ftl::experimental_host(Ftl::diag_color()).c_str(), stdout);
             std::exit(0);
         } else if (a == "-v") {
+#if FTLC_CUDA
+            verbose = Ftl::Cuda::verbose = true;
+#else
             verbose = true;
+#endif
         } else if (a == "--plugins") {
             list_plugins();
             std::exit(0);
@@ -1260,7 +1456,11 @@ Options parse_args(int argc, char** argv) {
         else if (takes_value(a) && i + 1 == argc)
             option_error("'%s': missing argument", a.c_str());
         else if (a == "--")
+#if FTLC_CUDA
+            while (++i < argc) add_input(argv[i]);
+#else
             while (++i < argc) o.inputs.push_back(argv[i]), o.input_langs.push_back(o.lang);
+#endif
         else if (a == "--param" && i + 1 < argc) ++i;
         else if (a.starts_with("--param=")) continue;
         else if (a == "-shared")
@@ -1287,8 +1487,15 @@ Options parse_args(int argc, char** argv) {
                 option_error("unrecognized command-line option '%s'; did you mean '%s'?", a.c_str(), s.best());
             option_error("unrecognized command-line option '%s'", a.c_str());
         }
+#if FTLC_CUDA
+        else add_input(argv[i]);
+#else
         else o.inputs.push_back(argv[i]), o.input_langs.push_back(o.lang);
+#endif
     }
+#if FTLC_CUDA
+    cuda.finish(o);
+#endif
     if (o.link.wrapv) Ftl::sanitize.checks &= ~(Ftl::SanSignedOverflow | Ftl::SanShiftBase);
     else if (trapv) Ftl::sanitize.checks |= Ftl::SanSignedOverflow, Ftl::sanitize.abort |= Ftl::SanSignedOverflow;
     if (o.link.hardened && !ssp_given) o.link.ssp_strong = true;
@@ -1303,7 +1510,11 @@ Options parse_args(int argc, char** argv) {
                                                          : " has no effect: FTLC's executables load at a fixed address"));
     if (o.link.hardened && !ssp_given && !Ftl::target_has_stack_protector)
         ignored_hardening.push_back("-fstack-protector-strong (from -fhardened)");
+#if FTLC_CUDA
+    if (!Ftl::diag_no_warnings() && !std::getenv(Ftl::Cuda::whole_headers)) {
+#else
     if (!Ftl::diag_no_warnings()) {
+#endif
         for (const String& w : link_warnings) Ftl::diag_driver_message(false, w);
         if (!unknown_warning_off)
             for (const String& w : unknown_warnings) Ftl::diag_driver_message(false, w);
@@ -1318,8 +1529,14 @@ Options parse_args(int argc, char** argv) {
         print_version(o.inputs.empty() ? stdout : stderr);
         if (o.inputs.empty()) std::exit(0);
     }
+#if FTLC_CUDA
+    if (cuda.print_libraries) std::exit(print_libraries());
+#endif
     if (stack_size) option_error("'--stack': expected --stack,<bytes>");
     if (o.inputs.empty()) usage("no input files", nullptr, true);
+#if FTLC_CUDA
+    cuda.finish_outputs(o);
+#endif
     for (usize k = 0; k < o.inputs.size(); ++k) {
         StringView in = o.inputs[k];
         usize slash = in.rfind('/');
@@ -1328,6 +1545,11 @@ Options parse_args(int argc, char** argv) {
         if (!Ftl::target_is_x64 && (o.input_langs[k] >= Options::Lang::Asm || (by_ext && asm_extension(base))))
             Ftl::fatal("'%s': assembly source files are supported on x86-64 only (this ftlc targets %s)", o.inputs[k],
                        Ftl::target_name().c_str());
+#if !FTLC_CUDA
+        if (by_ext && (base.ends_with(".cu") || base.ends_with(".cuh")))
+            Ftl::fatal("'%s': CUDA is in a separate build of FTLC: `ftlc install cuda`, then `ftlc-cuda %s`", o.inputs[k],
+                       o.inputs[k]);
+#endif
         if (by_ext && (base.ends_with(".so") || base.contains(".so.") || base.ends_with(".dylib")))
             Ftl::fatal("'%s': FTLC does not link shared libraries%s", o.inputs[k],
                        Ftl::target_has_glibc_bridge ? "; a program built with -fdlopen can open one with dlopen"
@@ -1345,6 +1567,9 @@ Options parse_args(int argc, char** argv) {
             for (const char* in : o.inputs)
                 if (struct stat is{}; stat(in, &is) == 0 && is.st_dev == os.st_dev && is.st_ino == os.st_ino)
                     Ftl::fatal("input file '%s' is the same as output file", in);
+#if FTLC_CUDA
+    if (Ftl::target_os_linux && !no_standard_includes) add_system_include_root(o);
+#endif
     o.quote_count = u32(o.quote_dirs.size());
     o.include_dirs.insert(o.include_dirs.begin(), o.quote_dirs.begin(), o.quote_dirs.end());
     o.include_dirs.insert(o.include_dirs.end(), o.system_dirs.begin(), o.system_dirs.end());
@@ -1378,6 +1603,9 @@ Options parse_args(int argc, char** argv) {
     if (cxx_year) {
         if (Ftl::sanitize.checks) Ftl::sanitize.cxx20_shift = cxx_year >= 2020;
         Ftl::diag_set_cxx_std(cxx_year), o.cxx26 = cxx_year >= 2026;
+#if FTLC_CUDA
+        o.predefs.insert(0, macros_of_standard(cxx_year));
+#endif
     }
     if (o.contracts_on == Options::Tri::Off || (o.contracts_on == Options::Tri::Default && !o.cxx26)) o.contracts = 0;
     for (usize k = 0; k < o.inputs.size(); ++k)
@@ -1391,6 +1619,9 @@ Options parse_args(int argc, char** argv) {
         o.isa = isa.bits();
         o.predefs += isa.extra_predefs();
     }
+#if FTLC_CUDA
+    o.predefs += forced_includes;
+#endif
     if (!level_given && !o.link.debug) {
         bool sources = false, compiled = false;
         for (usize k = 0; k < o.inputs.size(); ++k) {
@@ -1413,6 +1644,9 @@ Options parse_args(int argc, char** argv) {
                                 + (o.pie ? std::format("#define __pie__ {0}\n#define __PIE__ {0}\n", int(o.pie)) : ""));
     if (o.link.unsigned_char != !Ftl::arch_info.char_signed)
         o.predefs = (o.link.unsigned_char ? "#define __CHAR_UNSIGNED__ 1\n" : "#undef __CHAR_UNSIGNED__\n") + o.predefs;
+#if FTLC_CUDA
+    check_cuda_version();
+#endif
     return o;
 }
 
@@ -1649,6 +1883,11 @@ void add_implied_algorithm_header(StringView src, Vec<StringView>& headers) {
          {"basic_regex", "wregex", "regex_iterator", "wcregex_iterator", "wsregex_iterator", "regex_token_iterator",
           "wcregex_token_iterator", "wsregex_token_iterator", "wcmatch", "wsmatch"}},
         {"@wregex", {"regex"}, {"wcsub_match", "wssub_match", "match_results", "pmr"}},
+#if FTLC_CUDA
+        {"iterator", {"complex"},
+         {"ostream", "istream", "iostream", "ostringstream", "istringstream", "stringstream", "stringbuf",
+          "streambuf"}},
+#endif
         {"memory", {"thread", "barrier", "stop_token"}, {"unique_ptr", "make_unique", "make_unique_for_overwrite"}},
         {"memory", {"future", "condition_variable", "chrono", "filesystem", "regex"},
          {"unique_ptr", "make_unique", "shared_ptr", "make_shared", "weak_ptr", "shared_from_this", "enable_shared_from_this",
@@ -1762,6 +2001,14 @@ PreludeSelection prelude_selection(StringView src, TextScan* scanned, bool cxx) 
     UnorderedSet<StringView> seen;
     usize a = 0;
     for (usize i : sel.scan.includes) {
+#if FTLC_CUDA
+        usize w = src.find("include", i) + 7;
+        if (src.substr(w).starts_with("_next")) w += 5;
+        w = src.find_first_not_of(" \t", w);
+        const usize line = src.rfind('\n', i) + 1, hash = src.find_first_not_of(" \t", line);
+        const bool directive = hash != StringView::npos && hash <= i && src[hash] == '#';
+        if (cxx && directive && w != StringView::npos && Ftl::is_ident_char(src[w])) sel.all = true;
+#endif
         a = name_open(src, i + 8, a);
         if (a == StringView::npos) break;
         if (src[a] == '\n') continue;
@@ -1776,8 +2023,33 @@ PreludeSelection prelude_selection(StringView src, TextScan* scanned, bool cxx) 
         if (h == "ftl/debug.h")
             for (StringView d : {"format", "sstream", "cstring", "cstdio"})
                 if (seen.insert(d).second) sel.headers.push_back(d);
+        if (h == "ftl/crypto.h")
+            for (StringView d : {"array", "cstdlib", "cstring", "optional", "span", "string", "string_view", "vector"})
+                if (seen.insert(d).second) sel.headers.push_back(d);
+        if (h == "ftl/web.h")
+            for (StringView d : {"atomic", "cerrno", "charconv", "cstdio", "expected", "exception", "fcntl.h", "ftl/compress.h",
+                                 "ftl/tls.h", "functional", "map", "netdb.h", "netinet/tcp.h", "poll.h", "sstream", "sys/epoll.h",
+                                 "sys/stat.h", "sys/time.h", "thread", "unistd.h"})
+                if (seen.insert(d).second) sel.headers.push_back(d);
+        if (h == "ftl/compress.h" || h == "ftl/web.h")
+            for (StringView d : {"algorithm", "bit", "cstring", "expected", "memory", "string", "string_view", "utility", "vector"})
+                if (seen.insert(d).second) sel.headers.push_back(d);
+        if (h == "ftl/tls.h" || h == "ftl/web.h")
+            for (StringView d : {"algorithm", "arpa/inet.h", "array", "chrono", "cstdlib", "cstring", "ctime", "format", "fstream",
+                                 "ftl/crypto.h", "iterator", "memory", "netinet/in.h", "optional", "span", "string",
+                                 "string_view", "sys/socket.h", "utility", "variant", "vector"})
+                if (seen.insert(d).second) sel.headers.push_back(d);
+        if (h == "ftl/jit.h")
+            for (StringView d : {"bit", "cerrno", "cstdlib", "cstring", "elf.h", "expected", "fcntl.h", "format", "fstream", "iterator", "memory",
+                                 "span", "spawn.h", "stdexcept", "string", "string_view", "sys/mman.h", "sys/wait.h", "unistd.h", "utility", "vector"})
+                if (seen.insert(d).second) sel.headers.push_back(d);
+        if (h == "ftl/json.h")
+            for (StringView d : {"array", "bit", "charconv", "cmath", "cstdlib", "cstring", "expected", "map", "memory", "optional",
+                                 "span", "string", "string_view", "utility", "variant", "vector"})
+                if (seen.insert(d).second) sel.headers.push_back(d);
         if (h == "ftl/sha256.h")
-            for (StringView d : {"array", "string", "string_view"})
+            for (StringView d : {"ftl/crypto.h", "array", "cstdlib", "cstring", "optional", "span", "string", "string_view",
+                                 "vector"})
                 if (seen.insert(d).second) sel.headers.push_back(d);
     }
     bool dunder_import = false;
@@ -1912,7 +2184,11 @@ Pair<const void*, usize> library_image() {
     return {img->data(), img->size()};
 }
 
+#if FTLC_CUDA
+struct Unit : CudaUnit {
+#else
 struct Unit {
+#endif
     String path;
     String shown;
     String src;
@@ -1934,10 +2210,21 @@ struct Unit {
     bool cxx = true;
     bool strict_std = false;
     bool cxx26 = false;
+#if !FTLC_CUDA
     bool no_warnings = false;
     LinkFlags link;
+#endif
+#if FTLC_CUDA
+    bool no_warnings = false;
+#endif
     bool summarized = false;
     bool member = false;
+#if FTLC_CUDA
+    int cxx_std = 0;
+    LinkFlags link;
+    bool needed = true;
+    String object;
+#endif
 };
 
 struct LinkFlagField {
@@ -1957,6 +2244,7 @@ constexpr LinkFlagField link_flag_fields[] = {
 
 void code_flags(const Options& opt) {
     const LinkFlags& l = opt.link;
+    Ftl::lex_options.fast_maps = opt.fast_maps < 0 ? opt.opt_level > 0 : opt.fast_maps;
     Ftl::lex_options.optimize = opt.opt_level > 0, Ftl::lex_options.optimize_size = opt.opt_level == 2, Ftl::lex_options.hardened = l.hardened;
     Ftl::stack_protector = Ftl::target_has_stack_protector ? (l.ssp_all ? 3 : l.ssp_strong ? 2 : l.ssp ? 1 : 0) : 0;
     Ftl::plain_char_signed = !l.unsigned_char, Ftl::signed_wrap = l.wrapv;
@@ -1972,7 +2260,11 @@ bool runtime_library(StringView n) {
     }
     for (StringView r : {"c", "m", "pthread", "dl", "rt", "util", "anl", "resolv", "mvec", "c_nonshared",
                          "pthread_nonshared", "stdc++", "supc++", "stdc++fs", "stdc++exp", "c++", "c++abi", "atomic",
+#if FTLC_CUDA
+                         "gcc", "gcc_s", "gcc_eh", "gomp", "ssp", "ssp_nonshared", "gcov", "ubsan"})
+#else
                          "gcc", "gcc_s", "gcc_eh", "ssp", "ssp_nonshared", "gcov", "ubsan"})
+#endif
         if (n == r) return true;
     if (Ftl::target_name().ends_with("-windows"))
         for (StringView r : {"kernel32", "user32", "gdi32", "winspool", "shell32", "ole32", "oleaut32", "uuid", "comdlg32",
@@ -2133,6 +2425,12 @@ String absolute_spelling(const String& p) {
     String cwd = Ftl::current_dir();
     return cwd.empty() ? p : cwd + "/" + p;
 }
+#if FTLC_CUDA
+
+#if FTLC_CUDA
+#include "cuda/driver/unit.cpp"
+#endif
+#endif
 Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* dirs = nullptr, usize k = 0) {
     Unit u;
     StringView in(path);
@@ -2154,10 +2452,16 @@ Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* d
     u.c_stdc_version = opt.c_stdc_version, u.c_before_c23 = opt.c_before_c23, u.gnu89_inline = opt.gnu89_inline;
     u.x87_long_double = i8(opt.x87_long_double), u.zmm = opt.zmm, u.macro_prefix_map = opt.macro_prefix_map;
     u.strict_std = opt.strict_std;
+#if FTLC_CUDA
+    if (u.cxx && Ftl::diag_cxx_std_given()) u.cxx_std = Ftl::diag_cxx_std();
+#endif
     u.cxx26 = opt.cxx26, u.contracts = u.cxx ? opt.contracts : 0;
     u.opt_level = opt.opt_level;
     u.isa = opt.isa;
     u.link = opt.link;
+#if FTLC_CUDA
+    cuda_unit_from_source(opt, path, u);
+#endif
     return u;
 }
 
@@ -2167,7 +2471,11 @@ void put_field(String& out, const char* key, StringView v) {
     out += '\n';
 }
 
+#if FTLC_CUDA
+String serialize_unit(const Unit& u, bool host = false) {
+#else
 String serialize_unit(const Unit& u) {
+#endif
     String out = "ftlc-unit 1\n";
     put_field(out, "path", u.path);
     if (!u.shown.empty() && u.shown != u.path) put_field(out, "file", u.shown);
@@ -2178,6 +2486,9 @@ String serialize_unit(const Unit& u) {
     put_field(out, "strict", u.strict_std ? "1" : "0");
     if (u.no_warnings) put_field(out, "nowarn", "1");
     if (u.cxx26) put_field(out, "cxx26", "1");
+#if FTLC_CUDA
+    if (u.cxx_std) put_field(out, "std", std::to_string(u.cxx_std));
+#endif
     if (u.contracts) put_field(out, "contracts", std::to_string(u.contracts));
     for (const LinkFlagField& f : link_flag_fields)
         if (u.link.*f.flag != LinkFlags{}.*f.flag) put_field(out, f.key, u.link.*f.flag != f.inverted ? "1" : "0");
@@ -2192,11 +2503,20 @@ String serialize_unit(const Unit& u) {
     if (u.quote_count) put_field(out, "quotedirs", std::to_string(u.quote_count));
     put_field(out, "predefs", u.predefs);
     for (const String& h : u.headers) put_field(out, "header", h);
+#if FTLC_CUDA
+    if (!host) put_field(out, "defs", u.defs), put_field(out, "undefs", u.undefs);
+#else
     put_field(out, "defs", u.defs), put_field(out, "undefs", u.undefs);
+#endif
     put_field(out, "source", u.src);
+#if FTLC_CUDA
+    put_cuda_fields(out, u, host);
+#endif
     return out;
 }
 
+#if FTLC_CUDA
+#endif
 bool deserialize_unit(StringView in, Unit& u) {
     if (!in.starts_with("ftlc-unit 1\n")) return false;
     u.target = "x64-linux";
@@ -2207,6 +2527,12 @@ bool deserialize_unit(StringView in, Unit& u) {
         StringView key = in.substr(0, sp);
         usize n = std::strtoull(String(in.substr(sp + 1, nl - sp - 1)).c_str(), nullptr, 10);
         if (n >= in.size() - nl - 1) return false;
+#if FTLC_CUDA
+        if (key == "ptx") {
+            u.ptx = in.substr(nl + 1, n), in.remove_prefix(nl + 1 + n + 1);
+            continue;
+        }
+#endif
         String v(in.substr(nl + 1, n));
         in.remove_prefix(nl + 1 + n + 1);
         if (key == "path") u.path = std::move(v);
@@ -2218,6 +2544,9 @@ bool deserialize_unit(StringView in, Unit& u) {
         else if (key == "strict") u.strict_std = v == "1";
         else if (key == "nowarn") u.no_warnings = v == "1";
         else if (key == "cxx26") u.cxx26 = v == "1";
+#if FTLC_CUDA
+        else if (key == "std") u.cxx_std = std::atoi(v.c_str());
+#endif
         else if (key == "contracts") u.contracts = u8(std::atoi(v.c_str()));
         else if (auto f = std::ranges::find(link_flag_fields, key, &LinkFlagField::key); f != std::end(link_flag_fields))
             u.link.*f->flag = (v == "1") != f->inverted;
@@ -2245,6 +2574,9 @@ bool deserialize_unit(StringView in, Unit& u) {
         else if (key == "header") u.headers.push_back(std::move(v));
         else if (key == "defs") u.defs = std::move(v), u.summarized = true;
         else if (key == "undefs") u.undefs = std::move(v);
+#if FTLC_CUDA
+        else read_cuda_field(u, key, v);
+#endif
     }
     return true;
 }
@@ -2339,7 +2671,41 @@ void source_names(StringView t, UnorderedSet<StringView>& names) {
     for (StringView n : own) names.erase(n);
 }
 
+#if FTLC_CUDA
+void check_headers(const Unit& u) {
+    static UnorderedMap<String, u64> hashes;
+    for (const String& h : u.headers) {
+        String file = h.substr(h.find(' ') + 1);
+        auto [it, fresh] = hashes.try_emplace(file, 0);
+        if (fresh && !file_exists(file))
+            Ftl::fatal("'%s' was compiled with '%s', which is gone: compile it again", u.object.c_str(), file.c_str());
+        if (fresh) note_header(file), it->second = Ftl::fnv1a(read_file(file.c_str()));
+        if (std::strtoull(h.c_str(), nullptr, 16) != it->second)
+            Ftl::fatal("'%s' changed after '%s' was compiled: compile it again", file.c_str(), u.object.c_str());
+    }
+    check_absent(u);
+}
+
+void silence_objects(const Vec<Unit>& units) {
+    const bool all_w = std::ranges::all_of(units, &Unit::no_warnings);
+    if (all_w || std::ranges::none_of(units, &Unit::fresh)) {
+        Ftl::Plugin::link_warnings = !all_w && !Ftl::diag_no_warnings();
+        Ftl::diag_set_no_warnings(true);
+        return;
+    }
+    Vec<String> quiet;
+    for (const Unit& u : units)
+        if (!u.fresh) quiet.push_back(u.shown.empty() ? u.path : u.shown);
+    Ftl::diag_set_quiet_files(std::move(quiet));
+}
+
+bool link_warns() { return !Ftl::diag_no_warnings() || Ftl::Plugin::link_warnings; }
+
+void mark_members(Vec<Unit>& units) {
+    for (Unit& u : units) u.needed = true;
+#else
 void select_members(Vec<Unit>& units) {
+#endif
     if (none_of(units, &Unit::member)
         || any_of(units, [](const Unit& u) { return !u.summarized && !u.fresh; }))
         return;
@@ -2353,9 +2719,17 @@ void select_members(Vec<Unit>& units) {
             if (n[i] == ':' || n[i] == ' ' || n[i] == '~') return n.substr(i + 1);
         return n;
     };
+#if FTLC_CUDA
+    for (Unit& u : units) u.needed = !u.member;
+#else
     Vec<u8> taken(units.size());
+#endif
     auto take = [&](usize k) {
+#if FTLC_CUDA
+        units[k].needed = true;
+#else
         taken[k] = 1;
+#endif
         lines(units[k].defs, [&](StringView n) { defined.insert(n), wanted.erase(n); });
         lines(units[k].undefs, [&](StringView n) {
             if (!defined.contains(n)) wanted.insert(n);
@@ -2369,7 +2743,11 @@ void select_members(Vec<Unit>& units) {
     for (bool more = true; more;) {
         more = false;
         for (usize k = 0; k < units.size(); ++k) {
+#if FTLC_CUDA
+            if (units[k].needed) continue;
+#else
             if (taken[k]) continue;
+#endif
             bool needed = false;
             lines(units[k].defs, [&](StringView n) {
                 needed |= wanted.contains(n) || (!in_source.empty() && !defined.contains(n) && in_source.contains(plain(n)));
@@ -2377,9 +2755,17 @@ void select_members(Vec<Unit>& units) {
             if (needed) take(k), more = true;
         }
     }
+#if FTLC_CUDA
+}
+void drop_members(Vec<Unit>& units) {
+#endif
     usize w = 0;
     for (usize k = 0; k < units.size(); ++k) {
+#if FTLC_CUDA
+        if (!units[k].needed) {
+#else
         if (!taken[k]) {
+#endif
             dropped_members.push_back({std::move(units[k].defs), std::move(units[k].undefs)});
             continue;
         }
@@ -2389,10 +2775,19 @@ void select_members(Vec<Unit>& units) {
     units.resize(w);
 }
 
+#if FTLC_CUDA
+void read_objects(const char* path, Vec<Unit>& units, bool runtime, bool whole) {
+#else
 void read_objects(const char* path, Vec<Unit>& units, bool runtime = false) {
+#endif
     usize first = units.size();
     String foreign;
+#if FTLC_CUDA
+    static std::deque<String> files;
+    const String& data = files.emplace_back(read_file(path));
+#else
     String data = read_file(path);
+#endif
     StringView d(data);
     bool thin = d.starts_with("!<thin>\n");
     if (runtime && !thin && !d.starts_with("!<arch>\n")) return;
@@ -2412,6 +2807,10 @@ void read_objects(const char* path, Vec<Unit>& units, bool runtime = false) {
                 "'%s' was compiled for %s: this ftlc links %s objects only", what.c_str(), u.target.c_str(),
                 Ftl::target_name().c_str()
             );
+#if FTLC_CUDA
+        u.object = what;
+        u.member = d.starts_with("!<") && !whole;
+#else
         static UnorderedMap<String, u64> hashes;
         for (const String& h : u.headers) {
             String file = h.substr(h.find(' ') + 1);
@@ -2423,6 +2822,7 @@ void read_objects(const char* path, Vec<Unit>& units, bool runtime = false) {
                 Ftl::fatal("'%s' changed after '%s' was compiled: compile it again", file.c_str(), what.c_str());
         }
         u.member = d.starts_with("!<");
+#endif
         units.push_back(std::move(u));
     };
     if (!thin && !d.starts_with("!<arch>\n")) return one(d, path);
@@ -2446,7 +2846,11 @@ void read_objects(const char* path, Vec<Unit>& units, bool runtime = false) {
         if (thin && !table) {
             StringView dir = StringView(path).substr(0, StringView(path).rfind('/') + 1);
             String file = member.starts_with('/') ? member : String(dir) + member;
+#if FTLC_CUDA
+            one(files.emplace_back(read_file(file.c_str())), file);
+#else
             one(read_file(file.c_str()), file);
+#endif
             at += 60;
             continue;
         }
@@ -2490,7 +2894,13 @@ void resolve_forced(String& forced, IncludeFiles& inc, bool cxx) {
             q = forced.find('\n', e) + 1;
             continue;
         }
+#if FTLC_CUDA
+        if (found.empty()) need_cuda_for(name);
+        if (found.empty()
+            || (!Ftl::Own::file(found) && (stat(found.c_str(), &st) != 0 || !S_ISREG(st.st_mode))))
+#else
         if (found.empty() || stat(found.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+#endif
             Ftl::fatal("-include: '%s' file not found", name.c_str());
         found = canonical_path(found);
         forced.replace(q, e - q, found);
@@ -3009,6 +3419,9 @@ void link_again(const Ftl::Program& prog, const Vec<Ftl::IR::UndefinedUse>& unde
     errno = ENOSYS;
 #else
     setenv("FTLC_LINK_AGAIN", "1", 1);
+#if FTLC_CUDA
+    Ftl::Cuda::explain_link(std::format("starts again with {}", args[0]));
+#endif
     execv("/proc/self/exe", argv.data());
     execvp(main_argv[0], argv.data());
 #endif
@@ -3016,6 +3429,13 @@ void link_again(const Ftl::Program& prog, const Vec<Ftl::IR::UndefinedUse>& unde
                    args[0].c_str() + link_want_flag.size(), std::strerror(errno));
 }
 
+#if FTLC_CUDA
+#if FTLC_CUDA
+#include "cuda/driver/device_pass.cpp"
+#include "cuda/driver/command.cpp"
+#endif
+
+#endif
 static void report_missed_tail_calls(const ThinVec<Ftl::IR::MustTail>& list) {
     using namespace Ftl;
     bool lift = Plugin::link_warnings && diag_no_warnings();
@@ -3046,7 +3466,11 @@ static void report_missed_tail_calls(const ThinVec<Ftl::IR::MustTail>& list) {
 }
 
 int compile(Options& opt, Vec<Unit>* units, const char* object) {
+#if FTLC_CUDA
+    Vec<Unit>* front_units = object && units && units->size() == 1 && !(*units)[0].summarized ? nullptr : units;
+#else
     Vec<Unit>* front_units = object && units && units->size() == 1 ? nullptr : units;
+#endif
     using namespace Ftl;
     Ftl::loop_stats_on = opt.time_phases;
     auto stamp = [timed = opt.time_phases || opt.time_json] { return timed ? Clock::now() : Clock::time_point{}; };
@@ -3058,7 +3482,13 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     front_end_cache_group(true);
     Vec<u8> main_lines, foreign_main_lines;
     IncludeFiles inc{opt.include_dirs, opt.quote_count};
+#if FTLC_CUDA
+    Vec<String> system_dirs(opt.include_dirs.begin() + opt.system_from, opt.include_dirs.end());
+    if (Cuda::on()) system_dirs.push_back(cuda_dir());
+    diag_set_system_dirs(std::move(system_dirs));
+#else
     diag_set_system_dirs(Vec<String>(opt.include_dirs.begin() + opt.system_from, opt.include_dirs.end()));
+#endif
     Vec<String> deps;
     StringSet system_deps;
     IncludePlan plan;
@@ -3071,12 +3501,22 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     const Vec<LineMapEntry>* user_map = nullptr;
     bool cxx = false;
     bool mixed = false;
+#if FTLC_CUDA
+#endif
     bool deferred = false;
+#if FTLC_CUDA
+    usize macros_behind = 0;
+    Vec<u8> unit_langs, unit_common, unit_contracts, unit_cuda;
+#else
     Vec<u8> unit_langs, unit_common, unit_contracts;
+#endif
     String main_text;
     bool hygiene = false;
     bool every_header = false;
     Ftl::unit_base_files.clear();
+#if FTLC_CUDA
+    Ftl::Cuda::file_keys.clear();
+#endif
     if (front_units) {
         opt.isa = 0;
         for (const Unit& u : *units) mixed |= u.cxx != (*units)[0].cxx;
@@ -3110,6 +3550,9 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                 Ftl::fatal("'%s' and '%s' disagree on -fgnu89-inline: FTLC links all C units with one inline rule",
                            name(u), name(*first_c));
             unit_langs.push_back(u.cxx), unit_common.push_back(u.link.common), unit_contracts.push_back(u.contracts);
+#if FTLC_CUDA
+            if (FTLC_CUDA) add_file_key(u.path), unit_cuda.push_back(cuda_file(u));
+#endif
             cxx |= u.cxx;
             if (!opt.level_given) opt.opt_level = max(opt.opt_level, u.opt_level);
             u.scan = scan_text(u.src, false);
@@ -3130,13 +3573,21 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
             spliced_known = false;
             if (!plan.text.empty() && plan.text.back() != '\n') plan.text += '\n', ++plan.next_line;
             StringView m = all_intrinsic_macros();
+#if FTLC_CUDA
+            plan.text += m, macros_behind = m.size();
+#else
             plan.text += m;
+#endif
             Ftl::lex_options.defer_line = plan.next_line;
             plan.next_line += u32(std::ranges::count(m, '\n'));
             deferred = true;
         }
         src = std::move(plan.text);
+#if FTLC_CUDA
+        plan.text_moved = StringView(src).substr(0, src.size() - macros_behind);
+#else
         plan.text_moved = src;
+#endif
         user_map = &plan.map;
         diag_set_line_alias(&plan.line_alias);
         if (plan.share) {
@@ -3155,6 +3606,9 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
             });
         }
         Ftl::set_line_map(user_map);
+#if FTLC_CUDA
+        parse_setup.unit_includes = &plan.unit_includes;
+#endif
         parse_setup.main_lines = &main_lines;
         parse_setup.foreign_lines = &foreign_main_lines;
     } else {
@@ -3196,17 +3650,30 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                 TextScan moved = scan_text(macros_text);
                 for (usize at : moved.includes) spliced.includes.push_back(at + out.size());
                 add_scan(spliced, moved);
+#if FTLC_CUDA
+                out += macros_text, macros_behind = macros_text.size();
+#else
                 out += macros_text;
+#endif
                 Ftl::lex_options.defer_line = plan.next_line;
                 plan.next_line += u32(std::ranges::count(macros_text, '\n'));
             }
             src = std::move(out);
+#if FTLC_CUDA
+            plan.text_moved = StringView(src).substr(0, src.size() - macros_behind);
+#endif
             Ftl::set_line_map(map);
             user_map = map;
         }
     }
+#if FTLC_CUDA
+    x87_long_double = !Ftl::Cuda::device()
+        && (opt.x87_long_double == Options::Tri::Default ? Ftl::target_long_double == Ftl::LongDouble::X87
+                                                         : opt.x87_long_double == Options::Tri::On);
+#else
     x87_long_double = opt.x87_long_double == Options::Tri::Default ? Ftl::target_long_double == Ftl::LongDouble::X87
                                                                     : opt.x87_long_double == Options::Tri::On;
+#endif
     Ftl::c_before_c23 = opt.c_before_c23;
     Ftl::c_stdc_version = opt.c_stdc_version;
     Ftl::gnu89_inline = opt.gnu89_inline;
@@ -3218,6 +3685,8 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     LexResult lx;
     PreludeSelection sel = prelude_selection(src, spliced_known ? &spliced : nullptr, cxx || mixed);
     sel.all |= every_header;
+    if (every_header)
+        for (StringView h : {"ftl/compress.h", "ftl/crypto.h", "ftl/jit.h", "ftl/json.h", "ftl/tls.h", "ftl/web.h"}) sel.headers.push_back(h);
     auto [img, img_size] = library_image();
     const char* lib_from = Ftl::debug_env().libimage ? "image (FTLC_LIBIMAGE)" : "image (embedded)";
     LibraryLoad load;
@@ -3295,8 +3764,14 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     if (mixed && from_image) lex(src, lx, false, place_mixed_library, &mixed_lib);
     else lex(src, lx, false, from_image ? place_library_tokens : nullptr, &load);
     if (lex_options.files) {
+#if FTLC_CUDA
+#endif
         lex_options.files = nullptr;
+#if FTLC_CUDA
+        if (opt.deps || object || in_device_pass || device_pass.child > 0) {
+#else
         if (opt.deps || object) {
+#endif
             for (u32 f : plan.pushed) {
                 deps.push_back(plan.paths[f]);
                 if (opt.user_deps && plan.system[f]) system_deps.insert(plan.paths[f]);
@@ -3305,18 +3780,36 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         }
         diag_set_line_order(&plan.order);
     }
+#if FTLC_CUDA
+    if (device_pass.child > 0 && (opt.deps_only || opt.cuda_device_only)) {
+        Unit names;
+        join_device_pass(deps, system_deps, names);
+    }
+#endif
     auto write_deps = [&](String rule, Vec<String> includes, StringView named) {
         String phony;
+#if FTLC_CUDA
+        erase_if(includes, [&](const String& h) {
+            return system_deps.contains(h) || Ftl::Own::is_own(h);
+        });
+#else
         erase_if(includes, [&](const String& h) { return system_deps.contains(h); });
+#endif
         includes.insert(includes.end(), asm_reads.begin(), asm_reads.end());
         dep_list(rule, includes, load_deps, opt.dep_phony ? &phony : nullptr);
         rule += "\n" + phony;
         String to = opt.dep_file.empty() ? drop_ext(named) + ".d" : opt.dep_file;
+#if FTLC_CUDA
+        check_dependency_file(opt, object, to);
+#endif
         if (to == "-") write_stdout(rule), to = "/dev/stdout";
         else write_whole(to, rule);
         if (cache_session) cache_session->wrote('f', to, std::move(rule));
     };
     if (opt.preprocess) {
+#if FTLC_CUDA
+        if (in_device_pass) return hand_over_inputs(deps, system_deps, Unit()), diag_summary(), diag_errors() ? 1 : 0;
+#endif
         if (opt.dump_macros) pp_text.out = macro_definitions(lx);
         if (opt.deps_only) {
             if (opt.dep_file.empty()) opt.dep_file = opt.output_set ? opt.output : "-";
@@ -3341,7 +3834,14 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     }
     lx.scoped_plugins = nullptr;
     lx.providers = nullptr;
+#if FTLC_CUDA
+    if (Cuda::left_out)
+        for (u32 s : lx.pasted_syms) Cuda::want(interner().name(s));
+#endif
     if (from_image) user_start = reload_library_for_pasted_names(load, lx) + mixed_lib.extras;
+#if FTLC_CUDA
+    parse_setup.unit_cuda = &unit_cuda;
+#endif
     if (mixed) {
         lex_options.unit_langs = nullptr;
         lex_options.c_ranges.clear();
@@ -3374,8 +3874,14 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Vec<const Plugin::Plugin*> emitters;
     if (!object && !lx.plugins_used.empty())
         emitters = Plugin::with_hook(lx.plugins_used, true);
+#if FTLC_CUDA
+#endif
     Plugin::whole_program = !object;
+#if FTLC_CUDA
+    parse_setup.main_optional = opt.assembly || object || opt.reactor || Cuda::device();
+#else
     parse_setup.main_optional = opt.assembly || object || opt.reactor;
+#endif
     Program prog = parse(lx, user_start, cxx);
     if (opt.test_crash == 1) raise(SIGSEGV);
     if (opt.test_crash == 2) Ftl::fatal("internal: a check failed (--test-crash=internal)");
@@ -3406,8 +3912,15 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         diag_summary();
         return 0;
     }
+#if FTLC_CUDA
+    if (in_device_pass && summarize_device_pass(prog, cxx, deps, system_deps)) return 0;
+#endif
     if (object) {
         Unit& u = (*units)[0];
+#if FTLC_CUDA
+        join_device_pass(deps, system_deps, u);
+        if (cache_session) cache_session->inputs_done();
+#endif
         UnorderedSet<StringView> seen;
         char hex[24];
         for (const Vec<String>* list : {&deps, &load_deps})
@@ -3417,6 +3930,9 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                     std::snprintf(hex, sizeof hex, "%016llx ", static_cast<unsigned long long>(Ftl::fnv1a(read_file(h.c_str()))));
                     u.headers.push_back(hex + canonical_path(h));
                 }
+#if FTLC_CUDA
+        note_for_link(u, inc, user_map);
+#endif
         if (cache_session) cache_session->inputs_done();
         link_summary(prog, cxx, u);
         String obj = Ftl::Backend::object_file(serialize_unit(u));
@@ -3435,11 +3951,19 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
             prog.host_names[*it][2] = interner().intern(name) + 1;
             if (!contains(prog.roots, *it)) prog.roots.push_back(*it);
         }
+#if FTLC_CUDA
+    if (!prog.main && !opt.assembly && !opt.reactor && !Cuda::device()) {
+#else
     if (!prog.main && !opt.assembly && !opt.reactor) {
+#endif
         link_again(prog, {}, "main");
         fatal("undefined reference to 'main'");
     }
+#if FTLC_CUDA
+    if (!prog.main && !Cuda::device())
+#else
     if (!prog.main)
+#endif
     {
         auto exported = [&](const Func* f) {
             auto it = prog.host_names.find(const_cast<Func*>(f));
@@ -3477,14 +4001,26 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         lo.units = &unit_names;
     }
     UnorderedSet<const Func*> reached;
+#if !FTLC_CUDA
     if (warn_on(Warn::UnusedFunction)) lo.reached = &reached;
+#endif
+#if FTLC_CUDA
+    if (const Cuda::LinkWarnings said; warn_on(Warn::UnusedFunction)) lo.reached = &reached;
+#endif
     Vec<IR::UndefinedUse> undefined_uses;
     lo.undefined = &undefined_uses;
     lo.link = !opt.assembly;
+#if FTLC_CUDA
+    if (Cuda::device()) lo.link = false;
+#endif
     static const Program* linked = nullptr;
     linked = &prog;
     if (!dropped_members.empty()) IR::undefined_vars_hook = [] { link_again(*linked, {}); };
     IR::Module mod = IR::lower(prog, lo);
+#if FTLC_CUDA
+    if (Cuda::device()) return finish_device_pass(opt, mod, write_deps, deps);
+    if (Cuda::on()) finish_host_pass(opt, mod, deps, system_deps, !emitters.empty());
+#endif
     if (opt.pgo != Options::Pgo::None) {
         String path = opt.profile.empty() ? opt.output + ".ftlprof" : opt.profile;
         if (String cwd = current_dir(); !path.starts_with("/") && !cwd.empty()) path = cwd + "/" + path;
@@ -3496,7 +4032,11 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
             using enum IR::ProfileUse::State;
             IR::ProfileUse use = IR::attach_profile(mod, path);
             u32 off = use.close + use.lost;
+#if FTLC_CUDA
+            if ((use.state != Used || off) && link_warns()) {
+#else
             if ((use.state != Used || off) && !Ftl::diag_no_warnings()) {
+#endif
                 String shown = opt.profile.empty() ? opt.output + ".ftlprof" : opt.profile;
                 String why = use.state == Absent   ? ": no profile: the result is the plain build"
                            : use.state == Foreign ? ": the profile is another program's: ignored; record it again with "
@@ -3515,7 +4055,12 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
             }
         }
     }
+#if !FTLC_CUDA
     if (lo.reached) report_unused_functions(prog, reached);
+#endif
+#if FTLC_CUDA
+    if (const Cuda::LinkWarnings said; lo.reached) report_unused_functions(prog, reached);
+#endif
     if (undefined_uses.empty()) release_ast();
     auto t3 = stamp();
     Ftl::LoopStats l3 = loops();
@@ -3558,7 +4103,11 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     if (facts) IR::Facts::on = true, IR::Facts::begin(mod);
     String kept;
     bool same_program = false;
+#if FTLC_CUDA
+    if (cache_session && !Cuda::on() && !opt.emit_ir && undefined_uses.empty() && !co.debug && !inline_notes
+#else
     if (cache_session && !opt.emit_ir && undefined_uses.empty() && !co.debug && !inline_notes
+#endif
         && IR::module_key(mod, cache_session->program)) {
         Hasher h;
         h.field("ftlc program 1").field(cache_session->funcs.salt);
@@ -3671,13 +4220,28 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
             }
         }
         if (opt.deps) {
+#if FTLC_CUDA
+            const String named = dependency_output(opt, opt.output);
+            String d = opt.dep_target.empty() ? make_quote(named) : opt.dep_target;
+#else
             String d = opt.dep_target.empty() ? make_quote(opt.output) : opt.dep_target;
+#endif
             for (const String& f : outputs) d += " \\\n " + make_quote(f);
             d += ":";
+#if FTLC_CUDA
+            if (opt.cuda) {
+                for (const char* input : opt.inputs) d += " \\\n " + make_quote(input);
+            } else if (units)
+#else
             if (units)
+#endif
                 for (const Unit& u : *units) d += " \\\n " + make_quote(u.shown.empty() ? u.path : u.shown);
             else d += " \\\n " + make_quote(opt.input);
+#if FTLC_CUDA
+            write_deps(std::move(d), deps, named);
+#else
             write_deps(std::move(d), deps, opt.output);
+#endif
         }
     }
     auto t5 = stamp();
@@ -3738,6 +4302,10 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     return 0;
 }
 
+#if FTLC_CUDA
+#include "driver/openmp.cpp"
+
+#endif
 int compile_main(Options& opt);
 
 int replay(const Ftl::BuildCache::Result& r) {
@@ -3776,7 +4344,12 @@ StringView uncached_variable() {
     static constexpr StringView changes_output[] = {"FTLC_BUILD_STAMP=", "FTLC_CHECK_TARGET_IR=",
         "FTLC_DEMAND_ALL=", "FTLC_IMAGE_RECORDS=", "FTLC_LIBIMAGE=", "FTLC_OPTMEMO=", "FTLC_PASS_CLAIMS=", "FTLC_PGO_DEBUG=",
         "FTLC_PROFILE=", "FTLC_RTMEMO_", "FTLC_STRUCT_DISPATCH=", "FTLC_STRUCT_STATS=", "FTLC_STRUCT_VERIFY=", "FTLC_SYMS=",
+#if FTLC_CUDA
+        "FTLC_TARGET_OPS=", "FTLC_VERIFY_MEMO=", "FTLC_WASM_LOCALS=",
+        "FTLC_CUDA_DEVICE_IR=", "FTLC_CUDA_DIR="};
+#else
         "FTLC_TARGET_OPS=", "FTLC_VERIFY_MEMO=", "FTLC_WASM_LOCALS="};
+#endif
     for (char** e = environ; *e; ++e) {
         StringView v(*e);
         if (any_of(changes_output, [&](StringView a) { return v.starts_with(a); }))
@@ -3806,6 +4379,9 @@ bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache:
     Ftl::Hasher h;
     h.field("ftlc build cache 1").field(id).field(Ftl::target_name()).field(cwd);
     h.add_u64(Ftl::diag_color());
+#if FTLC_CUDA
+    add_libraries(h);
+#endif
     h.add_u64(opt.quote_count).add_u64(opt.system_from).add_u64(opt.include_dirs.size());
     for (const String& d : opt.include_dirs) h.field(d);
     h.add_u64(embed_dirs.size());
@@ -3899,6 +4475,12 @@ int main_on_large_stack(int argc, char** argv) {
     argc = rsp_argc, argv = rsp_argv;
     if (argc >= 2 && std::strcmp(argv[1], "help") == 0) help(argc > 2 ? argv[2] : nullptr);
     if (argc >= 2 && std::strcmp(argv[1], "run") == 0) return Run::main(argc, argv, 2, false);
+#if FTLC_CUDA
+    for (const char* c : {"upgrade", "install", "uninstall"})
+        if (argc >= 2 && std::strcmp(argv[1], c) == 0)
+            return std::fprintf(stderr, "ftlc-cuda: error: %s: ftlc-cuda is installed and updated by ftlc: use `ftlc %s` "
+                                "(`ftlc upgrade` updates ftlc-cuda with ftlc)\n", c, c), 1;
+#endif
     if (argc >= 2 && std::strcmp(argv[1], "upgrade") == 0)
         return argc > 2 && (!std::strcmp(argv[2], "--help") || !std::strcmp(argv[2], "-h")) ? Upgrade::help()
                                                                                          : Upgrade::main(argc, argv);
@@ -3926,6 +4508,9 @@ int main_on_large_stack(int argc, char** argv) {
     }
     WpArgs wp = expand_wp_options(argc, argv);
     Options opt = parse_args(wp.argc, wp.argv);
+#if FTLC_CUDA
+    record_gpus(opt, argc, argv);
+#endif
     catch_crashes(opt.inputs);
     if (wp.source_dep_target && opt.deps && opt.input)
         opt.dep_target = make_quote(source_stem(opt.input) + ".o");
@@ -4112,8 +4697,20 @@ static int compile_sources(const Vec<const char*>& sources, int width, Compile&&
 }
 #endif
 
+#if FTLC_CUDA
+#if FTLC_CUDA
+#include "cuda/driver/units.cpp"
+#include "cuda/driver/link.cpp"
+#include "cuda/driver/archive.cpp"
+#endif
+
+#endif
 int compile_main(Options& opt) {
     using namespace Ftl;
+#if FTLC_CUDA
+    if (opt.archive) return write_archive(opt);
+    Cuda::needed = start_over_with_cuda;
+#endif
     if (opt.assembly && !opt.preprocess && !opt.syntax_only) {
         if (opt.inputs.size() > 1 && opt.output_set && opt.output != "-"
             && any_of(opt.inputs, [&](const char* in) { return asm_extension(in) == 2; }))
@@ -4202,6 +4799,14 @@ int compile_main(Options& opt) {
                 continue;
             }
             opt.input = in;
+#if FTLC_CUDA
+            if (FTLC_CUDA && opt.deps_only && cuda_input(opt, in)) {
+                if (opt.inputs.size() == 1) return write_cuda_dependencies(opt, in);
+                status = max(status, forked("CUDA dependencies", [&] { return write_cuda_dependencies(opt, in); }));
+                continue;
+            }
+            if (FTLC_CUDA && (opt.cuda || is_cuda_path(in)) && !Ftl::Cuda::on()) define_cuda_in_text(opt, in);
+#endif
             if (opt.inputs.size() == 1) return compile(opt, nullptr, nullptr);
             status = max(status, forked("-E of several sources", [&] { return compile(opt, nullptr, nullptr); }));
         }
@@ -4219,6 +4824,9 @@ int compile_main(Options& opt) {
             usage("cannot specify '-o' with '-c' and several files", nullptr);
         auto one = [&](const char* in) {
             String out = opt.output_set ? opt.output : source_stem(in) + ".o";
+#if FTLC_CUDA
+            if (opt.cuda || is_cuda_path(in)) return compile_cuda_object(opt, in, out.c_str(), sources.size() == 1);
+#endif
             Vec<Unit> units;
             units.push_back(unit_from_source(opt, in));
             opt.input = in;
@@ -4236,44 +4844,107 @@ int compile_main(Options& opt) {
         }
         return status;
     }
+#if FTLC_CUDA
+    opt.cuda |= std::ranges::any_of(opt.inputs, is_cuda_path);
+    if (opt.cuda) return compile_cuda(opt);
+#endif
     Vec<Vec<Unit>> lib_units(opt.libs.size());
     Vec<String> lib_paths(opt.libs.size());
     bool libs_linked = false;
+#if FTLC_CUDA
+    String missing_lib;
+    auto no_library = [](const String& name) {
+        Ftl::fatal(
+            "-l%s: FTLC does not link prebuilt libraries (it builds a program and its dependencies from source): "
+            "add the library's sources to the command", name.c_str()
+        );
+    };
+#endif
     for (usize l = 0; l < opt.libs.size() && !opt.assembly; ++l) {
         const String& name = opt.libs[l].second;
         for (const String& dir : opt.lib_dirs)
             if (String p = dir + "/" + (name.starts_with(':') ? name.substr(1) : "lib" + name + ".a"); file_exists(p)) {
+#if FTLC_CUDA
+                if (opt.whole_lib(l) || !contains(lib_paths.begin(), lib_paths.begin() + l, p))
+                    read_objects(p.c_str(), lib_units[l], runtime_library(name) || cuda_library(name),
+                                 opt.whole_lib(l));
+#else
                 if (!contains(lib_paths.begin(), lib_paths.begin() + l, p))
                     read_objects(p.c_str(), lib_units[l], runtime_library(name));
+#endif
                 lib_paths[l] = std::move(p);
                 break;
             }
+#if FTLC_CUDA
+        if (lib_paths[l].empty() && !runtime_library(name)) {
+            if (!cuda_library(name) && name != "gomp") no_library(name);
+            if (missing_lib.empty()) missing_lib = name;
+        }
+#else
         if (lib_paths[l].empty() && !runtime_library(name))
             Ftl::fatal(
                 "-l%s: FTLC does not link prebuilt libraries (it builds a program and its dependencies from source): "
                 "add the library's sources to the command", name.c_str()
             );
+#endif
         libs_linked |= !lib_units[l].empty();
     }
+#if FTLC_CUDA
+    if (!missing_lib.empty() && std::ranges::none_of(opt.inputs, is_object_path)) no_library(missing_lib);
+#endif
     if (opt.inputs.size() == 1 && !is_object_path(opt.input) && !libs_linked
+#if FTLC_CUDA
+        && (opt.assembly || opt.emit_ir || !uses_openmp(opt, {}))
+#endif
         && input_lang(opt, opt.input) < Options::Lang::Asm)
         return compile(opt, nullptr, nullptr);
     Vec<Unit> units;
+#if !FTLC_CUDA
     bool sources = false;
+#endif
     StringSet archives;
+#if FTLC_CUDA
+    auto first_mention = [&](const String& p, bool whole) {
+        return !p.ends_with(".a") || archives.insert(canonical_path(p) + (whole ? " whole" : "")).second;
+#else
     auto first_mention = [&](const String& p) {
         return !p.ends_with(".a") || archives.insert(canonical_path(p)).second;
+#endif
     };
     for (usize k = 0; k <= opt.inputs.size(); ++k) {
         for (usize l = 0; l < opt.libs.size(); ++l)
+#if FTLC_CUDA
+            if (opt.libs[l].first == k && !lib_units[l].empty() && first_mention(lib_paths[l], opt.whole_lib(l)))
+#else
             if (opt.libs[l].first == k && !lib_units[l].empty() && first_mention(lib_paths[l]))
+#endif
                 std::ranges::move(lib_units[l], std::back_inserter(units));
         if (k == opt.inputs.size()) break;
         const char* in = opt.inputs[k];
+#if FTLC_CUDA
+        if (!is_object_path(in))
+            units.push_back(unit_from_source(opt, in, &opt.include_dirs, k)), units.back().fresh = true;
+        else if (first_mention(in, opt.whole_input(k)))
+            read_objects(in, units, !provided_library(in).empty(), opt.whole_input(k));
+    }
+    mark_members(units), drop_members(units);
+    for (const Unit& u : units)
+        if (!u.object.empty()) check_headers(u);
+    if (!Ftl::diag_cxx_std_given()) {
+        int year = 0;
+        for (const Unit& u : units) year = max(year, u.cxx_std);
+        if (year) Ftl::diag_set_cxx_std(year);
+#else
         if (!is_object_path(in)) units.push_back(unit_from_source(opt, in, &opt.include_dirs, k)), units.back().fresh = sources = true;
         else if (first_mention(in)) read_objects(in, units);
+#endif
     }
+#if FTLC_CUDA
+    if (std::ranges::any_of(units, cuda_unit)) return opt.cuda = true, compile_cuda(opt);
+    if (!missing_lib.empty()) no_library(missing_lib);
+#else
     select_members(units);
+#endif
     if (opt.level_default) {
         int objects = -1;
         for (const Unit& u : units) objects = u.fresh ? objects : max(objects, u.opt_level);
@@ -4290,6 +4961,11 @@ int compile_main(Options& opt) {
         if (opt.explicit_static)
             Ftl::diag_driver_message(false, "-static has no effect with -fdlopen from an input object: the program is a dynamic executable that glibc's loader starts");
     }
+#if FTLC_CUDA
+    silence_objects(units);
+    if (!opt.assembly && !opt.emit_ir && uses_openmp(opt, units))
+        declare_openmp_library(units), add_openmp_library(opt, units);
+#else
     bool all_w = std::all_of(units.begin(), units.end(), [](const Unit& u) { return u.no_warnings; });
     if (!sources || all_w) {
         Ftl::diag_set_no_warnings(true);
@@ -4300,6 +4976,7 @@ int compile_main(Options& opt) {
             if (!u.fresh) quiet.push_back(u.shown.empty() ? u.path : u.shown);
         Ftl::diag_set_quiet_files(std::move(quiet));
     }
+#endif
     return compile(opt, &units, nullptr);
 }
 
@@ -4486,7 +5163,18 @@ int main(int argc, char** argv) {
     argc = int(words.size());
     words.push_back(nullptr), argv = words.data();
 #endif
+#if FTLC_CUDA
+    bool own_command = false;
+    for (const char* c : {"help", "run", "upgrade", "install", "uninstall"})
+        own_command |= argc >= 2 && std::strcmp(argv[1], c) == 0;
+    if (FTLC_CUDA && !own_command) take_nvcc_words(argc, argv);
+#endif
     main_argc = argc, main_argv = argv;
+#if FTLC_CUDA
+#if FTLC_CUDA
+    if (argc >= 2 && std::strcmp(argv[1], "cmake") == 0 && argc <= 3) return write_cmake(argc > 2 ? argv[2] : nullptr);
+#endif
+#endif
 #if defined(__FTLC__)
 #if defined(__x86_64__) && defined(__linux__)
     if (argc < 0) __ftl_cpu_gate();

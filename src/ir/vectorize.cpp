@@ -1285,6 +1285,9 @@ class FloatVectorizer : public LoopDriver<FloatVectorizer> {
                     peaks[k].push_back(vec(v, op, {p, x})), add_operand(p, peaks[k].back());
                     continue;
                 }
+#if FTLC_CUDA
+                scur[k] = ordered_sum(vb, scur[k], x, f32_);
+#else
                 Inst* halves[2] = {x, nullptr};
                 if (vt_ == Ty::V256) {
                     halves[1] = vb.make(Op::VOp, Ty::V128, {x});
@@ -1313,6 +1316,7 @@ class FloatVectorizer : public LoopDriver<FloatVectorizer> {
                         if (f32_) scur[k] = vb.make(Op::FRound32, Ty::F64, {scur[k]});
                     }
                 }
+#endif
             }
         }
         if (counter) {
@@ -7121,7 +7125,17 @@ bool vectorize_loops(Function& f, bool avx2, bool zmm, bool fma, bool size, cons
         usize calls = 0;
         bool ymm = false;
         for (const Inst* i : insts_of(f)) calls += i->op == Op::Call, ymm |= i->ty == Ty::V256;
+#if FTLC_CUDA
+        if (!ymm && calls > 64) {
+            compute_rpo(f), compute_dominators(f), compute_loop_depth(f);
+            usize repeated = 0;
+            for (const Block* b : f.blocks)
+                if (b->loop_depth) repeated += usize(std::ranges::count(b->insts, Op::Call, &Inst::op));
+            avx2 = repeated <= 64;
+        }
+#else
         if (!ymm && calls > 64) avx2 = false;
+#endif
     }
 
     bool retyped = target_has_neon && copy_floats_as_ints(f);

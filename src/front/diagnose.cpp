@@ -683,6 +683,9 @@ void Parser::check_std_prefix(usize at) {
         for (Vec<Type*> todo{c}; c && c->is_struct() && !todo.empty();) {
             Type* k = todo.back();
             todo.pop_back();
+#if FTLC_CUDA
+            if (t.sym == (k->sd->tmpl ? k->sd->tmpl->name : k->sd->ctor_name ? k->sd->ctor_name : k->sd->name)) return;
+#endif
             if (k->sd->outer && k->sd->outer->is_struct()) todo.push_back(k->sd->outer);
             for (const Field& f : k->sd->fields)
                 if (f.name == S___base && Types::display(f.ty).starts_with(inst)) return;
@@ -711,12 +714,21 @@ void Parser::suggest_identifier(StringView name) {
     if (cxx() && pos_ >= 3 && toks_[pos_ - 2].kind == Tok::ColonColon && interner().name(toks_[pos_ - 1].sym) == name
         && toks_[pos_ - 3].kind == Tok::Ident && toks_[pos_ - 3].sym == S_std)
         std_header_of({}, &sg);
+#if FTLC_CUDA
+    for (u32 sym = first_non_keyword_sym(), end = u32(min<usize>(table_.size(), interner().size())); sym < end; ++sym) {
+#else
     for (u32 sym = first_non_keyword_sym(); sym < table_.size(); ++sym) {
+#endif
         bool dropped = library_left_out(lx_.lib_load, sym);
         if (table_[sym].empty() && !pending(sym) && !frame_entry(sym, false) && !dropped) continue;
+#if FTLC_CUDA
+        const Entry* e = pending(sym) ? nullptr : lookup(sym);
+        if (!e && !dropped && !pending(sym)) continue;
+#else
         bool demand = table_[sym].empty() && sym < decl_pending_.size() && (decl_pending_[sym] & 3) == 2;
         const Entry* e = demand ? nullptr : lookup(sym);
         if (!e && !dropped) continue;
+#endif
         StringView n = interner().name(sym);
         if (n.find_first_of("<:.~ ") != StringView::npos) continue;
         sg.consider(n.data(), n.size(), !e || e->rt ? 1 : 0);

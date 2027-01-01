@@ -192,7 +192,13 @@ template <class T, class... Ts>
     fatal_fmt(nullptr, fmt.text, {FmtArg(a), FmtArg(as)...});
 }
 void write_output_file(const char* path, std::initializer_list<StringView> parts, bool executable);
+#if !FTLC_CUDA
 String current_dir();
+#endif
+#if FTLC_CUDA
+void write_output_file(const char* path, Span<const StringView> parts, bool executable);
+String current_dir();
+#endif
 extern String* output_copy;
 bool read_regular_file(const String& path, String& out, int open_flags = 0, bool any_kind = false);
 bool read_fd(int fd, String& out, bool any_kind = false);
@@ -238,6 +244,9 @@ struct LineMapEntry {
 };
 void set_line_map(const Vec<LineMapEntry>* map);
 const LineMapEntry* line_map_find(const Vec<LineMapEntry>* map, u32 line);
+#if FTLC_CUDA
+const LineMapEntry* line_map_entry(u32 line, u32* end);
+#endif
 struct LineMark {
     u32 from;
     i64 delta;

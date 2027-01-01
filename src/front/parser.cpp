@@ -1,10 +1,61 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
+#if FTLC_CUDA
+
+#include "cuda/front/cuda.h"
+#endif
 #include "front/parser_impl.h"
 
 namespace Ftl {
 
+#if FTLC_CUDA
+static bool same_layout(const Type* a, const Type* b) {
+    const bool indirect = a->base != nullptr;
+    for (; a->base && b->base; a = a->base, b = b->base);
+    return a->size == b->size || (indirect && (!a->size || !b->size));
+}
+
+void Parser::link_functions_by_name() {
+    UnorderedMap<u32, Vec<Func*>> wanted;
+    for (Func* f : prog_.funcs)
+        if ((f->cls || Cuda::on()) && f->referenced && !f->body && !f->lazy && !f->link && !f->runtime
+            && !f->is_virtual)
+            wanted[f->name].push_back(f);
+    if (wanted.empty()) return;
+    for (Func* d : prog_.funcs) {
+        const bool visible = d->cls || !(d->runtime || d->attrs & FnAttr::Internal);
+        auto it = d->body && visible ? wanted.find(d->name) : wanted.end();
+        if (it == wanted.end()) continue;
+        for (Func* f : it->second) {
+            if (f->link || !f->cls != !d->cls) continue;
+            if (f->cls ? f->cls->size != d->cls->size : f->ns != d->ns) continue;
+            if (f->const_method != d->const_method || f->vol_method != d->vol_method) continue;
+            if (Types::signature(f) == Types::signature(d)
+                && std::ranges::equal(f->ty->params, d->ty->params, same_layout)
+                && same_layout(f->ty->base, d->ty->base))
+                f->link = d, use(d);
+        }
+    }
+}
+
+void Parser::link_statics_by_name() {
+    UnorderedMap<u32, Var*> defined;
+    for (Var* v : prog_.globals)
+        if (v->undefined && interner().name(v->name).contains("::")) defined[v->name] = nullptr;
+    if (defined.empty()) return;
+    for (Var* v : prog_.globals)
+        if (auto it = !v->undefined ? defined.find(v->name) : defined.end(); it != defined.end()) it->second = v;
+    std::erase_if(prog_.globals, [&](Var* v) {
+        Var* d = v->undefined ? defined[v->name] : nullptr;
+        if (!d || Types::str(v->ty) != Types::str(d->ty)) return false;
+        v->alias = d, v->undefined = false;
+        prog_.global_aliases.push_back(v);
+        return true;
+    });
+}
+
+#endif
 Program Parser::run() {
     if (has_exc_) init_exceptions();
     install_diag_context();
@@ -24,6 +75,11 @@ Program Parser::run() {
         if (pos_ >= lazy_decl_end_ && pos_ < user_start_ && !in_c_lib()
             && (defer_prelude_alias() || defer_prelude_function()))
             continue;
+#if FTLC_CUDA
+        if (Cuda::on() && pos_ >= user_start_ && in_cuda_header()
+            && (defer_prelude_function(true) || defer_cuda_extern()))
+            continue;
+#endif
         lib_prefix_ = pos_ < user_start_;
         if (recoverable()) guarded_top_level();
         else top_level();
@@ -75,6 +131,16 @@ Program Parser::run() {
         while (first->link) first = first->link;
         link_to(f, first, true);
     }
+#if FTLC_CUDA
+    UnorderedMap<Func*, Func*> defined;
+    for (auto [f, first] : c_retyped_)
+        if (f->body) defined[first] = f;
+    for (auto [f, first] : c_retyped_) {
+        Func* def = defined.contains(first) ? defined[first] : first;
+        while (def->link) def = def->link;
+        link_to(first, def), link_to(f, def);
+    }
+#endif
     if (unit_langs_) set_lang(lib_cxx_);
     if (unit_langs_ || !c_view_first_.empty())
         for (Func* f : prog_.funcs)
@@ -100,6 +166,9 @@ Program Parser::run() {
     prog_.roots.push_back(rt(HookId::rt_exit));
     if (!target_start_hook.empty() && runtime_func(target_start_hook))
         prog_.roots.push_back(rt(target_start_hook));
+#if FTLC_CUDA
+    if (Cuda::device()) use_runtime_compiled_names();
+#endif
     if (profiling)
         for (const char* f : {"__ftl_prof_flush", "__ftl_prof_fork", "__ftl_prof_thread", "__ftl_prof_thread_exit"})
             prog_.roots.push_back(rt(f));
@@ -117,6 +186,10 @@ Program Parser::run() {
         }
     define_decl_only_instances();
     program_end_ = true;
+#if FTLC_CUDA
+    if (Cuda::device()) use_device_math();
+    else if (Cuda::on()) point_to_managed();
+#endif
     f64 fv;
     for (auto [init, g, loc, name, instance] : constexpr_dyn_)
         if (i64 v; (!instance || g->referenced)
@@ -243,6 +316,9 @@ Program Parser::run() {
         list = std::move(order);
     }
     drain_lazy();
+#if FTLC_CUDA
+    if (tu_count_ && cxx()) link_functions_by_name();
+#endif
     finish_gates();
     if (!fp_cast_sites_.empty()) [[unlikely]]
         warn_fp_casts();
@@ -264,14 +340,23 @@ Program Parser::run() {
     if constexpr (target_has_host_names)
         if (!prog_.main && global_init_ && !global_init_->body->list().empty()) prog_.roots.push_back(global_init_);
     std::erase(prog_.globals, nullptr);
+#if FTLC_CUDA
+    if (tu_count_ && cxx()) link_statics_by_name();
+#endif
     prog_.vec_layout = hook(HookId::vec_layout);
     prog_.str_layout = hook(HookId::str_layout);
     prog_.vec_grow[0] = hook(HookId::rt_vec_reserve);
     prog_.vec_grow[1] = hook(HookId::rt_vec_grow);
     if (view_on_) prog_.view = build_view();
+#if FTLC_CUDA
+    if (Cuda::on()) finish_cuda();
+#endif
     prog_.fn_ids = first_func_id + i64(func_by_id_.size()) - 1;
     prog_.first_fn_id = first_func_id;
     prog_.fn_by_id = func_by_id_;
+#if FTLC_CUDA
+    if (FTLC_CUDA && !func_of_number_.empty()) name_numbers();
+#endif
     return std::move(prog_);
 }
 
@@ -719,8 +804,14 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
         }
         return k > from && t[k].kind == Tok::Lt && t[k - 1].kind == Tok::KwTemplate;
     };
+#if FTLC_CUDA
+    static const u32 sym_tu_end = interner().intern("__ftl_tu_end");
+#endif
     auto leads_decl = [&](bool param = false) {
         Tok k = w == from ? Tok::Semi : t[w - 1].kind;
+#if FTLC_CUDA
+        if (k == Tok::Ident && t[w - 1].sym == sym_tu_end) return true;
+#endif
         return k == Tok::Semi || k == Tok::LBrace || k == Tok::RBrace || (param && (k == Tok::LParen || k == Tok::Comma));
     };
     auto in_class_body = [&] {
@@ -897,7 +988,9 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
     };
     usize region_next = 0, region_filed = SIZE_MAX;
     LexResult::AttrRec region{};
+#if !FTLC_CUDA
     static const u32 sym_tu_end = interner().intern("__ftl_tu_end");
+#endif
     auto enter_regions = [&](usize i) {
         if ((region.fn || region.isa) && t[i].kind == Tok::Ident && t[i].sym == sym_tu_end)
             region = {};
@@ -951,19 +1044,36 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
             usize n = t.size(), ns = special.size();
             const u8* sp = special.data();
             usize s = i;
+#if FTLC_CUDA
+            const Token *first = t.data(), *last = first + n;
+            auto special_token = [&](const Token* x) {
+                if (x->kind == Tok::Ident) return x->sym < ns && sp[x->sym];
+                return x->kind == Tok::LBrack && x + 1 < last && x[1].kind == Tok::LBrack;
+#else
             auto special_at = [&](usize i) {
                 Tok k = t[i].kind;
                 return k == Tok::Ident ? t[i].sym < ns && sp[t[i].sym]
                                        : k == Tok::LBrack && i + 1 < n && t[i + 1].kind == Tok::LBrack;
+#endif
             };
             if (marked) {
                 usize by = from - marks_from + (n - from - unit_size), at = n;
                 for (; mark < mark_end; ++mark)
+#if FTLC_CUDA
+                    if (at = *mark + by; at >= i && special_token(first + at)) break;
+#else
                     if (at = *mark + by; at >= i && special_at(at)) break;
+#endif
                     else at = n;
                 i = min(at, stop);
             } else {
+#if FTLC_CUDA
+                const Token *x = first + i, *end = first + stop;
+                while (x < end && !special_token(x)) ++x;
+                i = usize(x - first);
+#else
                 while (i < stop && !special_at(i)) ++i;
+#endif
             }
             if (w != s) std::memmove(&t[w], &t[s], (i - s) * sizeof(Token));
             w += i - s;
@@ -1091,7 +1201,12 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     if (a == "ms_abi") fatal_unsupported(t[i].loc(), Unsupported::ms_abi);
                     if (a == "scalar_storage_order") fatal_unsupported(t[i].loc(), Unsupported::scalar_storage_order);
                     if (a == "strub") fatal_unsupported(t[i].loc(), Unsupported::strub);
+#if FTLC_CUDA
+                    if (a == "ext_vector_type" && !Cuda::ignored_vector_type(t[i].loc()))
+                        fatal_unsupported(t[i].loc(), Unsupported::ext_vector_type);
+#else
                     if (a == "ext_vector_type") fatal_unsupported(t[i].loc(), Unsupported::ext_vector_type);
+#endif
                     if (i + 2 < t.size() && t[i + 2].kind == Tok::StrLit && (a == "alias" || a == "section"))
                         (a == "alias" ? alias_of : section) = interner().intern(lx.strings[t[i + 2].str]) + 1;
                     if constexpr (target_has_host_names) host_name_attr(lx, i, a, host);
@@ -1531,14 +1646,40 @@ void set_target_vector_bytes(int bytes) { target_vector_bytes = bytes; }
 u32 Parser::read_of_line(u32 line) const {
     if (line >= diag_foreign_base) [[unlikely]]
         return parse_setup.foreign_reads ? line : 0;
+#if FTLC_CUDA
+    if (!parse_setup.line_reads) return 0;
+    if (line - read_from_ < read_lines_) return read_known_;
+#endif
     const auto& lr = *parse_setup.line_reads;
     auto it = std::ranges::upper_bound(lr, line, {}, &Pair<u32, u32>::first);
+#if FTLC_CUDA
+    read_from_ = it == lr.begin() ? 0 : std::prev(it)->first;
+    read_lines_ = (it == lr.end() ? diag_foreign_base : it->first) - read_from_;
+    return read_known_ = it == lr.begin() ? 0 : std::prev(it)->second;
+#else
     return it == lr.begin() ? 0 : std::prev(it)->second;
+#endif
 }
 
 bool Parser::reads_have(const Vec<u32>& reads, u32 read) const {
+#if FTLC_CUDA
+    if (read < diag_foreign_base) [[likely]] {
+        const Vec<Vec<u32>>& exact = *parse_setup.exact_reads;
+        if (std::less<>{}(&reads, exact.data()) || !std::less<>{}(&reads, exact.data() + exact.size()))
+            return std::ranges::binary_search(reads, read);
+        const usize unit = static_cast<usize>(&reads - exact.data());
+        if (unit >= read_bits_.size()) read_bits_.resize(exact.size());
+        Vec<u64>& bits = read_bits_[unit];
+        if (bits.empty()) {
+            bits.resize(reads.empty() ? 1 : reads.back() / 64 + 1);
+            for (u32 r : reads) bits[r / 64] |= u64{1} << r % 64;
+        }
+        return read / 64 < bits.size() && bits[read / 64] >> read % 64 & 1;
+    }
+#else
     if (read < diag_foreign_base) [[likely]]
         return std::ranges::binary_search(reads, read);
+#endif
     const auto& fr = *parse_setup.foreign_reads;
     u32 first = 0;
     for (const auto& [b, at] : fr)
@@ -1608,6 +1749,40 @@ u32 Parser::seq_included(usize pos) const {
     return r == decl_ranges_.begin() ? 0 : std::prev(r)->seq;
 }
 
+#if FTLC_CUDA
+u32 Parser::reading_unit() const {
+    const bool here = !foreign_pos() || unit_has_read_of(toks_[pos_].line);
+    return here ? u32(tu_count_) : unit_of(copied_from(pos_));
+}
+
+u32 Parser::unit_of(usize pos) const {
+    auto it = std::ranges::upper_bound(unit_starts_, pos);
+    return it == unit_starts_.begin() ? 0 : u32(it - unit_starts_.begin() - 1);
+}
+
+bool Parser::places_seen(const Places& at, u32 unit) const {
+    if (unit >= parse_setup.exact_reads->size()) return true;
+    const Vec<u32>& reads = (*parse_setup.exact_reads)[unit];
+    auto sees = [&](Pair<u32, u32> e) { return e.first == unit || (e.second && reads_have(reads, e.second)); };
+    const u32 n = static_cast<u32>(at.size());
+    if (at.known_size != n || at.known_unit != unit) {
+        u32 k = n;
+        while (k && !sees(at[k - 1])) --k;
+        at.known_size = n, at.known_unit = unit, at.known_at = k ? k - 1 : n;
+    }
+    if (at.known_at == n) return false;
+    if (unit != tu_count_ || foreign_pos() || class_inst_depth_ || (fn_ && fn_->inst_depth)) return true;
+    auto reached = [&](Pair<u32, u32> e) { return e.first == unit || read_reached(e.second, true); };
+    return reached(at[at.known_at]) || any_of(at, [&](Pair<u32, u32> e) { return sees(e) && reached(e); });
+}
+
+bool Parser::unseen_here(const Places& at, bool instantiation) const {
+    u32 unit = reading_unit();
+    if (places_seen(at, unit)) return false;
+    if (!instantiation || unit == tu_count_) return true;
+    const bool instantiating = class_inst_depth_ || template_text_ || (fn_ && (fn_->inst_depth || fn_->cls));
+    return !instantiating || !places_seen(at, u32(tu_count_));
+#else
 bool Parser::unseen_exact(const void* p) const {
     auto it = tu_view_decls_.find(p);
     if (it == tu_view_decls_.end() || foreign_pos() || tu_count_ >= parse_setup.exact_reads->size()) return false;
@@ -1615,6 +1790,7 @@ bool Parser::unseen_exact(const void* p) const {
     return none_of(it->second, [&](Pair<u32, u32> e) {
         return e.first == tu_count_ || (e.second && reads_have(reads, e.second));
     });
+#endif
 }
 
 bool Parser::anon_ns_unseen(u32 id) const {
@@ -1628,13 +1804,19 @@ bool Parser::anon_ns_unseen(u32 id) const {
 bool Parser::ns_view_hides(u64 id) const {
     if (id < ns_view_seen_.size() && ns_view_seen_[id] == tu_count_ + 1) return false;
     view_late_ = false;
+#if FTLC_CUDA
+    if (view_hides(ns_view_key(id))) return true;
+#else
     if (view_hides(ns_view_key(id), false, true)) return true;
+#endif
     if (!view_late_ && !foreign_pos() && !class_inst_depth_ && !(fn_ && fn_->inst_depth)) {
         if (id >= ns_view_seen_.size()) ns_view_seen_.resize(nss_.size());
         ns_view_seen_[id] = u32(tu_count_ + 1);
     }
     return false;
 }
+#if FTLC_CUDA
+#else
 bool Parser::fn_view_hides(Func* f) {
     if (f->view_exact) [[unlikely]]
         return foreign_pos() || class_inst_depth_ || (fn_ && fn_->inst_depth) ? f->exact_older : unseen_exact(f);
@@ -1645,11 +1827,21 @@ bool Parser::fn_view_hides(Func* f) {
     v.push_back({static_cast<u32>(tu_count_), 0});
     return false;
 }
+#endif
+#if FTLC_CUDA
+bool Parser::view_hides(const void* p, bool enums, bool instantiation) const {
+    if (in_runtime() || !cxx()) return false;
+    const auto& views = enums ? tu_view_enums_ : tu_view_decls_;
+#else
 bool Parser::hidden_in(const UnorderedMap<const void*, Vec<Pair<u32, u32>>>& views, const void* p, bool exact) const {
     if (foreign_pos() || class_inst_depth_ || (fn_ && fn_->inst_depth) || in_runtime() || !cxx()
         || tu_count_ >= parse_setup.unit_reads->size())
         return false;
+#endif
     auto it = views.find(p);
+#if FTLC_CUDA
+    return it != views.end() && unseen_here(it->second, instantiation);
+#else
     if (it == views.end()) return false;
     const Vec<u32>& reads = (*parse_setup.unit_reads)[tu_count_];
     for (usize i = it->second.size(); i--;)
@@ -1672,6 +1864,7 @@ bool Parser::fn_name_hidden(u32 sym, const Entry& x) const {
     for (const TemplateDef* t = td; t; t = t->next)
         if (!template_hidden(const_cast<TemplateDef*>(t))) return false;
     return true;
+#endif
 }
 
 bool Parser::lang_at(usize pos) const {
@@ -1719,6 +1912,42 @@ void Parser::end_translation_unit() {
         }
     };
     make_virtuals(unit_member_defs_ ? 0 : poly_unit_start_);
+#if FTLC_CUDA
+    UnorderedSet<u32> own_names;
+    for (const auto& [sym, p] : tu_local_) own_names.insert(sym);
+    for (const auto& [sym, f] : tu_main_funcs_) own_names.insert(sym);
+    for (const UnitUndo& u : unit_undo_)
+        if (u.kind == UnitEdit::Var || u.kind == UnitEdit::Entry) own_names.insert(u.key);
+    auto uses_own_name = [&](usize pos) {
+        const usize end = toks_[pos].kind == Tok::LBrace ? closer(pos) : pos;
+        return std::ranges::any_of(toks_.begin() + pos, toks_.begin() + end, [&](const Token& t) {
+            return t.kind == Tok::Ident && own_names.contains(t.sym);
+        });
+    };
+    for (bool more = !own_names.empty(); more;) {
+        more = false;
+        bool waiting = false;
+        for (usize i = poly_unit_start_; i < poly_classes_.size(); ++i) {
+            const StructDef* sd = poly_classes_[i]->sd;
+            auto elsewhere = [](const Func* m) {
+                return m->is_virtual && !m->is_pure && !m->implicit && !m->body && !m->lazy && !m->queued;
+            };
+            if (sd->tmpl || any_of(sd->methods, elsewhere)) continue;
+            for (Func* m : sd->methods)
+                if (m->is_virtual && !m->body && !m->queued && !m->runtime && m->lazy && uses_own_name(m->lazy->pos))
+                    if (sd->has_objects) m->queued = more = true, lazy_queue_.push_back(m);
+                    else waiting = true;
+        }
+        for (usize i = poly_unit_start_; waiting && i < poly_classes_.size(); ++i)
+            if (poly_classes_[i]->sd->tmpl && poly_classes_[i]->sd->has_objects)
+                for (Func* m : poly_classes_[i]->sd->methods)
+                    if (m->is_virtual && !m->body && !m->queued && !m->runtime && m->lazy) {
+                        m->queued = more = true;
+                        lazy_queue_.push_back(m);
+                    }
+        drain_lazy();
+    }
+#endif
     for (bool more = true; more;) {
         more = false;
         usize queued = lazy_queue_.size();
@@ -1737,23 +1966,41 @@ void Parser::end_translation_unit() {
     if (!contracts_.empty()) check_undefined_contracts();
     finish_noproto_calls(false);
     bool group_end = unit_langs_ ? lang_at(pos_ - 1) != lang_at(pos_) || !lang_at(pos_ - 1) : !cxx();
+#if !FTLC_CUDA
     if (group_end) {
+#endif
+#if FTLC_CUDA
+    const usize own = tu_local_.size();
+    if (group_end) {
+#endif
         for (auto& [sym, v] : header_statics_) erase_if(table_[sym], [&](const Entry& e) { return !e.depth && e.p == v; });
         header_statics_.clear();
         tu_local_.insert(tu_local_.end(), group_local_.begin(), group_local_.end());
         tu_tags_.insert(tu_tags_.end(), group_tags_.begin(), group_tags_.end());
         group_local_.clear();
         group_tags_.clear();
+#if FTLC_CUDA
+        drop_group_deferred();
+#endif
     }
     forget_all_lookups();
     unit_usings_end();
     unit_funcs_end();
+#if FTLC_CUDA
+    for (usize k = 0; k < tu_local_.size(); ++k) {
+        const auto [sym, p] = tu_local_[k];
+#else
     for (auto& [sym, p] : tu_local_) {
+#endif
         auto& st = table_[sym];
         for (usize i = st.size(); i-- > 0;)
             if (st[i].depth == 0 && st[i].p == p) {
                 Func* kept = nullptr;
                 bool fn = st[i].kind == EntryKind::Func;
+#if FTLC_CUDA
+                if (cxx())
+                    tu_prev_names_[sym].push_back({k < own ? u32(tu_count_) : group_first_, u32(tu_count_), st[i]});
+#endif
                 if (fn || st[i].kind == EntryKind::Template) {
                     Func** tail = &kept;
                     Func* f = fn ? static_cast<Func*>(p) : static_cast<TemplateDef*>(p)->plain;
@@ -1790,8 +2037,16 @@ void Parser::end_translation_unit() {
         }
         auto p = tu_tag_pos_.find(t);
         usize at = p != tu_tag_pos_.end() ? p->second : SIZE_MAX;
+#if FTLC_CUDA
+        Vec<TagVersion>& versions = tu_prev_tags_[key];
+        auto prev = std::ranges::find(versions, t, &TagVersion::t);
+        if (prev == versions.end()) prev = versions.insert(prev, TagVersion{{t, at}, {}});
+        if (prev->pos == SIZE_MAX) prev->pos = at;
+        prev->units.push_back(u32(tu_count_));
+#else
         auto [prev, fresh] = tu_prev_tags_.try_emplace(key, TuTag{t, at});
         if (!fresh && prev->second.t == t && prev->second.pos == SIZE_MAX) prev->second.pos = at;
+#endif
         if (!group_tags_.empty()) tu_tag_pos_.erase(t);
     }
     if (group_tags_.empty()) tu_tag_pos_.clear();
@@ -1808,7 +2063,12 @@ void Parser::end_translation_unit() {
     tu_enums_.clear();
     tu_unit_defs_built_ = false;
     ++tu_count_;
+#if FTLC_CUDA
+    if (group_end) group_first_ = u32(tu_count_);
+    tu_start_ = pos_, tu_start_seq_ = decl_seq_;
+#else
     tu_start_ = pos_;
+#endif
     tu_starts_.push_back(pos_);
     for (usize k = 1; k < nss_.size(); ++k)
         if (nss_[k].sym == 0) {
@@ -1816,6 +2076,9 @@ void Parser::end_translation_unit() {
                 interner().intern("(tu" + std::to_string(tu_count_) + "-anonymous" + std::to_string(k) + ")");
             nss_[k].inl = false;
         }
+#if FTLC_CUDA
+    unit_usings_begin();
+#endif
     forget_all_lookups();
 }
 
@@ -1877,6 +2140,10 @@ void Parser::unit_usings_end() {
         return at > tu_start_ && in_tu_main(toks_[at - 1].loc()) && !in_group_header(toks_[at - 1].loc());
     };
     erase_if(using_std_at_, own);
+#if FTLC_CUDA
+    erase_if(using_std_top_, own);
+    erase_if(global_lib_usings_at_, [&](const auto& u) { return own(u.second); });
+#endif
     bool any = using_std_ && using_std_at_.empty();
     using_std_ = !using_std_at_.empty();
     for (NsInfo& n : nss_) {
@@ -1893,6 +2160,18 @@ void Parser::unit_usings_end() {
     note_lookup_change();
 }
 
+#if FTLC_CUDA
+void Parser::unit_usings_begin() {
+    if (using_std_at_.empty() && global_lib_usings_at_.empty() && global_lib_usings_.empty()) return;
+    auto seen = [&](usize at) { return !parse_setup.exact_reads || unit_has_read_of(toks_[at - 1].line); };
+    using_std_ = any_of(using_std_at_, seen);
+    global_lib_usings_.clear();
+    for (const auto& [sym, at] : global_lib_usings_at_)
+        if (seen(at)) global_lib_usings_.insert(sym);
+    note_lookup_change();
+}
+
+#endif
 void Parser::undo_unit_edits(Vec<UnitUndo>& log) {
     if (log.empty()) return;
     note_lookup_change();
@@ -1955,6 +2234,13 @@ void Parser::unit_funcs_end() {
     if (!lx_.collect_uses.empty()) tu_main_funcs_.clear();
     overload_index_.clear();
     for (auto& [sym, f] : tu_main_funcs_) {
+#if FTLC_CUDA
+        if (cxx()) {
+            Entry own(EntryKind::Func, 0, f, 0, false, f->ns);
+            own.seq = f->seq;
+            tu_prev_names_[sym].push_back({u32(tu_count_), u32(tu_count_), own});
+        }
+#endif
         bool gone = (f->attrs & FnAttr::Internal) || (deleted_templates_ && deleted_specs_.contains(f));
         if ((!gone && (tu_hdr_redeclared_.contains(f) || f->extern_c || f->c_linkage)) || f->cls || f->runtime
             || f->inst_of || f->tmpl_inst)
@@ -2001,16 +2287,36 @@ Func* Parser::unhide_func(u32 name, Type* ty, const ParamCv& pcv) {
 void Parser::unit_header_statics() {
     UnorderedMap<Var*, Var*> copies;
     for (auto& [sym, v] : header_statics_) {
+#if FTLC_CUDA
+        if (v->tls_dyn || !v->global) continue;
+        if (v->header_code_use) {
+            if (cxx() && v->is_const)
+                if (auto e = std::ranges::find(table_[sym], static_cast<void*>(v), &Entry::p); e != table_[sym].end()) {
+                    tu_prev_names_[sym].push_back({u32(tu_count_), u32(tu_count_), *e});
+                    tu_prev_names_[sym].back().entry.p = arena().make<Var>(*v);
+                }
+            continue;
+        }
+        if (Cuda::on() && Cuda::space_of(v) != Cuda::Space::None) continue;
+#else
         if (v->tls_dyn || !v->global || v->header_code_use) continue;
+#endif
         auto& st = table_[sym];
         usize i = st.size();
         while (i > 0 && !(st[i - 1].depth == 0 && st[i - 1].p == v)) --i;
         if (i == 0) continue;
+#if FTLC_CUDA
+        if (cxx()) tu_prev_names_[sym].push_back({u32(tu_count_), u32(tu_count_), st[i - 1]});
+#endif
         Var* c = new_var(sym, v->ty);
         *c = *v;
         c->id = -1;
         c->referenced = c->addr_taken = false;
         prog_.globals.push_back(c);
+#if FTLC_CUDA
+        if (auto it = Cuda::variable_symbols.find(v); it != Cuda::variable_symbols.end())
+            Cuda::variable_symbols[c] = String(it->second);
+#endif
         while (i-- > 0)
             if (st[i].depth == 0 && st[i].p == v) st[i].p = c;
         copies[v] = c;
@@ -2078,8 +2384,102 @@ void Parser::set_lang(bool cxx) {
     }
 }
 
+#if FTLC_CUDA
+static void name_nested_std(LexResult& lx, usize from) {
+    static const u32 std_sym = interner().intern("std"), nested = interner().intern("std ");
+    auto& t = lx.tokens;
+    auto ident = [&](usize k, u32 sym) { return t[k].kind == Tok::Ident && t[k].sym == sym; };
+    struct Open {
+        String path;
+        bool holds;
+    };
+    Vec<Open> open;
+    Vec<String> owners;
+    Vec<Pair<String, String>> aliases;
+    auto resolved = [&](String path) {
+        for (const auto& [alias, target] : aliases)
+            if (path.starts_with(alias)) return target + path.substr(alias.size());
+        return path;
+    };
+    bool any = false;
+    for (const Token *at = t.data(), *x = at + from, *end = at + t.size(); x + 2 < end && !any; ++x)
+        if (x->kind == Tok::KwNamespace)
+            any = x[2].kind == Tok::ColonColon
+                || (x[2].kind == Tok::LBrace && x > at + from + 1 && ident(usize(x - at) + 1, std_sym));
+    if (!any) return;
+    Open pending{};
+    bool named = false;
+    for (usize k = from; k + 1 < t.size(); ++k) {
+        if (t[k].kind == Tok::KwNamespace) {
+            usize j = k + 1, last = 0;
+            for (;; j += 2) {
+                if (t[j].kind == Tok::KwInline) ++j;
+                if (t[j].kind != Tok::Ident) break;
+                last = j;
+                if (t[j + 1].kind != Tok::ColonColon) break;
+            }
+            if (last && t[last + 1].kind == Tok::LBrace) {
+                pending = open.empty() ? Open{} : open.back();
+                for (usize n = k + 1; n <= last; ++n) {
+                    if (t[n].kind != Tok::Ident) continue;
+                    if (t[n].sym == std_sym && !pending.path.empty()) {
+                        t[n].sym = nested;
+                        if (!std::ranges::contains(owners, pending.path)) owners.push_back(pending.path);
+                        for (Open& o : open) o.holds |= o.path.starts_with(pending.path);
+                        pending.holds = true;
+                    }
+                    pending.path += String(interner().name(t[n].sym)) + "::";
+                    pending.holds |= std::ranges::contains(owners, pending.path);
+                }
+                named = true;
+                k = last;
+                continue;
+            }
+            if (last == k + 1 && t[last + 1].kind == Tok::Assign) {
+                String target;
+                for (usize n = last + 2; t[n].kind == Tok::Ident || t[n].kind == Tok::ColonColon; ++n)
+                    if (t[n].kind == Tok::Ident) target += String(interner().name(t[n].sym)) + "::";
+                aliases.push_back({String(interner().name(t[last].sym)) + "::", resolved(target)});
+            }
+        }
+        if (t[k].kind == Tok::LBrace) {
+            open.push_back(named ? pending : open.empty() ? Open{} : open.back());
+            named = false;
+        } else if (t[k].kind == Tok::RBrace) {
+            if (!open.empty()) open.pop_back();
+        } else if (ident(k, std_sym) && !t[k].suffix) {
+            if (k > from && t[k - 1].kind == Tok::ColonColon) {
+                usize b = k;
+                while (b >= from + 2 && t[b - 1].kind == Tok::ColonColon && t[b - 2].kind == Tok::Ident) b -= 2;
+                String chain;
+                for (usize n = b; n < k; n += 2) chain += String(interner().name(t[n].sym)) + "::";
+                chain = resolved(std::move(chain));
+                auto ends = [](const String& whole, const String& part) {
+                    if (!whole.ends_with(part)) return false;
+                    return whole.size() == part.size() || whole[whole.size() - part.size() - 1] == ':';
+                };
+                auto named = [&](const String& o) { return ends(o, chain) || ends(chain, o); };
+                if (!chain.empty() && std::ranges::any_of(owners, named))
+                    t[k].sym = nested;
+            } else if (!open.empty() && open.back().holds) {
+                t[k].sym = nested;
+            }
+        }
+    }
+}
+
+#endif
 Program parse(LexResult& lx, usize user_start, bool cxx) {
     Types::init();
+#if FTLC_CUDA
+    if (lx.openmp) OpenMP::rewrite_tokens(lx, user_start, cxx, parse_setup.unit_langs);
+    if (Cuda::on() && !Cuda::rewrite_tokens(lx, user_start)) {
+        Program nothing;
+        nothing.strings = &lx.strings;
+        return nothing;
+    }
+    name_nested_std(lx, user_start);
+#endif
     if (!lx.marks.covers(user_start, lx.tokens.size())) lx.marks.words = LexResult::WordsAll;
     strip_attributes(lx, user_start, cxx);
     if (lx.plugin_attr_lists) lx.marks.words = LexResult::WordsAll;
@@ -2115,6 +2515,10 @@ u32 Parser::last_function_named(u32 name) {
 }
 
 bool Parser::link_earlier_unit_instance(Func* f) {
+#if FTLC_CUDA
+    if (internal_template(f->inst_of)) return false;
+    const bool defined = f->lazy && toks_[f->lazy->pos].kind != Tok::Semi;
+#endif
     auto key = [](Func* x) {
         for (const auto& [k, i] : x->inst_of->func_inst)
             if (i == x) return String(k);
@@ -2127,7 +2531,12 @@ bool Parser::link_earlier_unit_instance(Func* f) {
     reverse(named);
     String sig = Types::signature(f), fk = key(f);
     for (Func* g : named)
+#if FTLC_CUDA
+        if (g != f && g->name == f->name && g->inst_of && g->inst_of != f->inst_of
+            && !(defined && (f->inst_of->file_own || g->inst_of->file_own)) && g->body && !g->runtime
+#else
         if (g != f && g->name == f->name && g->inst_of && g->inst_of != f->inst_of && g->body && !g->runtime
+#endif
             && same_type(g->ty, f->ty) && Types::signature(g) == sig && key(g) == fk) {
             f->link = g;
             f->lazy = nullptr;
@@ -2137,6 +2546,39 @@ bool Parser::link_earlier_unit_instance(Func* f) {
     return false;
 }
 
+#if FTLC_CUDA
+bool Parser::specialized_later(const Func* f, const LazyBody* lazy) {
+    if (specializations_.empty()) {
+        specializations_[0];
+        for (usize k = user_start_; k + 2 < toks_.size(); ++k)
+            if (toks_[k].kind == Tok::KwTemplate && toks_[k + 1].kind == Tok::Lt && toks_[k + 2].kind == Tok::Gt) {
+                const usize head = k;
+                for (; toks_[k].kind != Tok::LBrace && toks_[k].kind != Tok::Semi && toks_[k].kind != Tok::Eof; ++k) {
+                    if (toks_[k].kind != Tok::Ident) continue;
+                    Vec<usize>& at = specializations_[toks_[k].sym];
+                    if (at.empty() || at.back() != head) at.push_back(head);
+                }
+            }
+    }
+    auto it = specializations_.find(f->inst_of->name);
+    if (it == specializations_.end()) return false;
+    auto names = [&](usize head, const Type* t) {
+        String want = t->is_struct() && t->sd ? String(interner().name(t->sd->name)) : Types::str(t);
+        for (; toks_[head].kind != Tok::LBrace && toks_[head].kind != Tok::Semi; ++head) {
+            String word = spell_token(lx_, toks_[head]);
+            if (want.starts_with(word)) want.erase(0, word.size() + (want.size() > word.size()));
+            if (want.empty()) return true;
+        }
+        return false;
+    };
+    return any_of(it->second, [&](usize head) {
+        return head >= pos_ && std::ranges::all_of(lazy->bindings, [&](const auto& b) {
+            return !b.second.ty || names(head, b.second.ty);
+        });
+    });
+}
+
+#endif
 void Parser::define_decl_only_instances() {
     if (!decl_only_members_.empty()) {
         Vec<Pair<Func*, usize>> members = std::move(decl_only_members_);
@@ -2154,7 +2596,16 @@ void Parser::define_decl_only_instances() {
     decl_only_insts_.clear();
     for (auto [f, lazy] : pending) {
         if (f->body || f->lazy || f->link) continue;
+#if !FTLC_CUDA
         if (link_earlier_unit_instance(f)) continue;
+#endif
+#if FTLC_CUDA
+        if (link_earlier_unit_instance(f)) continue;
+        if (specialized_later(f, lazy)) {
+            decl_only_insts_.push_back({f, lazy});
+            continue;
+        }
+#endif
         TemplateDef* td = f->inst_of;
         TemplateDef* sv_def = td->def;
         f->lazy = lazy;

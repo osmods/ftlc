@@ -211,7 +211,14 @@ Stmt* Parser::try_stmt(SrcLoc loc, Vec<Stmt*>* prefix, bool rethrow, const TryPa
     Stmt* t = mk_stmt(StmtKind::Try, loc);
     t->expr = rethrow ? int_lit(0, int_type) : exc_cleanup();
     usize saved = exc_boundary_;
+#if FTLC_CUDA
+    if (!rethrow) {
+        exc_boundary_ = live_.size();
+        open_tries_.push_back({live_.size(), temps_.size(), saved});
+    }
+#else
     if (!rethrow) exc_boundary_ = live_.size();
+#endif
     Func* outer_try = try_fn_;
     u32 outer_try_depth = try_depth_;
     try_fn_ = fn_;
@@ -230,6 +237,9 @@ Stmt* Parser::try_stmt(SrcLoc loc, Vec<Stmt*>* prefix, bool rethrow, const TryPa
             dtor_members_in_try_ = true;
         }
     }
+#if FTLC_CUDA
+    if (!rethrow) open_tries_.pop_back();
+#endif
     try_fn_ = outer_try;
     try_depth_ = outer_try_depth;
     Var* cap_level = new_temp(int_type, loc);

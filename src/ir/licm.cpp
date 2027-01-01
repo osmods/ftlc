@@ -82,13 +82,34 @@ static void reassociate_for_licm(Function& f, const Vec<Block*>& body, Vec<u8>& 
             if (i->op == Op::Add)
                 for (int s = 0; s < 2; ++s)
                     if (!in(i->ops[s]) && !plus_const(i->ops[s], i->ops[1 - s])
+#if FTLC_CUDA
+                        && !mixes_spaces(i->ops[s], i->ops[1 - s]) && split(i->ops[1 - s], &inv, &var, x, k)) {
+                        if (machine.int_offsets && ty == Ty::I32 && (inv->is_const() || i->ops[s]->is_const()) && i->nsw
+                            && i->ops[1 - s]->nsw)
+                            break;
+#else
                         && split(i->ops[1 - s], &inv, &var, x, k)) {
+#endif
                         Inst* p = i->ops[s];
+#if FTLC_CUDA
+                        const Inst* o = i->ops[1 - s];
+                        const bool exact = ty == Ty::I32 && (i->nsw || i->whole) && o->op == Op::Add
+                            && (o->nsw || o->whole || o->step);
+                        uses[o->id] = 0;
+#else
                         uses[i->ops[1 - s]->id] = 0;
+#endif
                         Inst* pi = before(Op::Add, p, inv);
+#if FTLC_CUDA
+                        if (!pi->is_const()) pi->step = exact;
+#endif
                         if (!pi->is_const()) pi->int_addr = i->int_addr;
                         set_operands(i, {pi, var});
+#if FTLC_CUDA
+                        i->drop_ub_flags(), i->whole = exact;
+#else
                         i->drop_ub_flags();
+#endif
                         touched.push_back(i);
                         break;
                     }
@@ -446,11 +467,22 @@ bool hoist_loop_invariants(const Module& m, Function& f, bool calls_only, bool* 
                     if (ok && rounds_by_mode(i)) ok = !has_calls();
                     if (ok && rounding_math && raises_fp_flag(i)) ok = on_entry();
                     if (!calls_only && i->op == Op::Load && !writes.clobbers_load(ai, i)
+#if FTLC_CUDA
+                        && ((in_object(m, i)
+                             && (dominates_all(x, exiting)
+                                 || (!x->cold && base_offset(i->ops[0], false).base->op == Op::Alloca)))
+                            || on_entry()
+#else
                         && ((dominates_all(x, exiting) && in_object(m, i)) || on_entry()
+#endif
                             || dereferenceable_at(f, i->ops[0], ty_size(i->mem), pre, body.size() <= 8 && !x->cold,
                                                   !x->cold && !big && !has_calls(), walk_stack, walk_seen)))
                         ok = true;
+#if FTLC_CUDA
+                    if (hoistable_call(i, calls_only) && (on_entry() || (i->callee->ptx && machine.never_traps && !x->cold))
+#else
                     if (hoistable_call(i, calls_only) && on_entry()
+#endif
                         && ((pure_call(i) && (i->callee->attrs & FnAttr::Const)) || reads_unwritten(ai, writes, i)))
                         ok = true;
                     if (!calls_only && !ok && is_div(i->op) && on_entry()) ok = true;
@@ -467,7 +499,11 @@ bool hoist_loop_invariants(const Module& m, Function& f, bool calls_only, bool* 
                         inst_in_loop[i->id] = 0;
                         continue;
                     }
+#if FTLC_CUDA
+                    if ((i->nsw || i->inbounds) && !on_entry()) i->leave_branch(machine.never_traps);
+#else
                     if ((i->nsw || i->inbounds) && !on_entry()) i->drop_ub_flags();
+#endif
                     pre->insert_before_terminator(i);
                     moved.push_back(i);
                     inst_in_loop[i->id] = 0;

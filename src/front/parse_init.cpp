@@ -113,7 +113,15 @@ Expr* Parser::initializer() {
 
 Expr* Parser::designated_element() {
     bool field = is(Tok::Dot) && peek(1).kind == Tok::Ident;
+#if FTLC_CUDA
+    bool idx = is(Tok::LBrack);
+    if (idx && cxx()) {
+        usize after = closer(pos_) + 1;
+        idx = toks_[after].kind == Tok::Assign && toks_[pos_ + 1].kind != Tok::RBrack;
+    }
+#else
     bool idx = !cxx() && is(Tok::LBrack);
+#endif
     bool gnu = is(Tok::Ident) && peek(1).kind == Tok::Colon;
     if (!field && !idx && !gnu) return initializer();
     SrcLoc loc = peek().loc();

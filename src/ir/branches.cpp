@@ -438,7 +438,11 @@ bool fold_dominated_branches(Function& f, bool null_facts, bool* signs) {
                 return c->op == Op::Ne;
         }
         if ((c->op == Op::Eq || c->op == Op::Ne) && c->ops.size() == 2 && c->ops[1]->is_const(0)
+#if FTLC_CUDA
+            && c->ops[0]->op == Op::Add && c->ops[0]->ty == Ty::I64 && c->ops[0]->inbounds)
+#else
             && c->ops[0]->op == Op::Add && c->ops[0]->inbounds)
+#endif
             for (const Inst* x : c->ops[0]->ops)
                 if (!x->is_const() && x->op != Op::Add && x->op != Op::Sub && known_nonzero(x)) return c->op == Op::Ne;
         if (facts.empty() || !int_compare(c)) return -1;

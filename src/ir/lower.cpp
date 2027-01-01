@@ -1,11 +1,18 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
+#if FTLC_CUDA
+
+#include "cuda/front/cuda.h"
+#endif
 #include "ir/lower.h"
 
 #include "front/unsupported.h"
 #include "ir/alias.h"
 #include "ir/passes.h"
+#if FTLC_CUDA
+#include "ir/util.h"
+#endif
 #include "ir/x86_vops.h"
 
 #include <atomic>
@@ -399,8 +406,15 @@ class Lowerer {
             gl.zero = g->crelocs().empty()
                 && (!g->has_init || std::all_of(gl.data.begin(), gl.data.end(), [](u8 b) { return b == 0; }));
             gl.tls = g->tls;
+#if FTLC_CUDA
+            const bool device_const = Cuda::on() && cuda_global(prog, g, gl);
+#endif
             gl.lazy_guard = g->lazy_guard;
+#if FTLC_CUDA
+            gl.readonly = (g->ro_image || device_const) && !g->tls && !g->lazy_guard && !has_mutable(g->ty);
+#else
             gl.readonly = g->ro_image && !g->tls && !g->lazy_guard && !has_mutable(g->ty);
+#endif
             mod.lazy_guards |= g->lazy_guard;
             for (auto& r : g->crelocs()) {
                 if (r.target && r.target->weak_undef) [[unlikely]] {
@@ -483,6 +497,9 @@ class Lowerer {
             for (usize k = 0; k < mod.strings.size(); ++k)
                 if (mod.strings[k].capacity() >= Program::large_string && !mod.string_used[k])
                     String().swap(mod.strings[k]);
+#if FTLC_CUDA
+        if (Cuda::device()) add_device_links(prog, mod);
+#endif
         if (!undefined_vars.empty() && opts.link) report_undefined_vars(undefined_vars);
         UnorderedSet<const Func*> uncallable;
         if (!undefined.empty()) uncallable = never_taken(sh, mod, seen, undefined);
@@ -526,6 +543,9 @@ class Lowerer {
         mod.main = prog.main ? LowerShared::node_of(prog.main).irf : nullptr;
         if (prog.exc_active) mod.exc_flag = prog.exc_active->id;
         mod.fn_ids = prog.fn_ids;
+#if FTLC_CUDA
+        if (!prog.fn_by_number.empty()) find_used_numbers(prog, mod);
+#endif
         mod.coroutines = prog.has_coroutines;
         mod.gnu_vectors = prog.gnu_vectors;
         if (opts.reached)
@@ -591,6 +611,10 @@ class Lowerer {
         };
         for (usize k = 0; k < prog.fn_by_id.size(); ++k)
             if (out.contains(prog.fn_by_id[k]) && !idle(prog.fn_by_id[k])) ids[prog.first_fn_id + i64(k)] = prog.fn_by_id[k];
+#if FTLC_CUDA
+        for (const auto& [number, g] : prog.fn_by_number)
+            if (out.contains(g.f) && !idle(g.f)) ids[number] = g.f;
+#endif
         auto taken = [&](i64 v) {
             if (auto it = ids.find(v); it != ids.end()) out.erase(it->second), ids.erase(it);
         };
@@ -751,6 +775,9 @@ class Lowerer {
     Vec<Inst*> setjmps_;
     Vec<Inst*> setjmp_marks_;
 
+#if FTLC_CUDA
+
+#endif
     Function* make_ir_function(Func* f) {
         Function* irf = arena().make<Function>();
         irf->name = String(interner().name(f->name));
@@ -765,7 +792,11 @@ class Lowerer {
             irf->ret_align = u8(std::min<u32>(f->ty->base->align, 16));
             irf->sret_size = f->ty->base->size;
         }
+#if FTLC_CUDA
+        if (f->body && !f->va && !f->dispatcher && (!f->runtime || (target_has_neon && f->tmpl_inst)) && !(f->attrs & FnAttr::Naked))
+#else
         if (f->body && !f->va && !f->dispatcher && (!f->runtime || (target_has_neon && f->tmpl_inst)))
+#endif
             for (usize i = f->hidden; i < f->ty->params.size(); ++i) {
                 Type* p = f->ty->params[i];
                 SmallVec<Function::RetPiece, 2> ps;
@@ -776,6 +807,9 @@ class Lowerer {
                         {static_cast<u8>(i), u8(max<u32>(p->align, 8)), rp});
             }
         if (f->va) irf->params.push_back(Ty::I64);
+#if FTLC_CUDA
+        if (Cuda::device()) [[unlikely]] device_function(f, irf);
+#endif
         irf->is_runtime = f->runtime;
         irf->c_runtime = f->c_runtime;
         irf->grows = f->runtime && f->name && (f->name == prog_.vec_grow[0] || f->name == prog_.vec_grow[1]);
@@ -785,7 +819,11 @@ class Lowerer {
         irf->in_class = f->in_class || f->constexpr_kind == 2;
         irf->weak_inline = f->inline_out_of_class;
         irf->exc_entry_clear = f->may_throw || f->exc_checks;
+#if FTLC_CUDA
+        irf->keeps_exc_flag = f == prog_.throw_point || (!f->may_throw && (f->body || !f->exc_checks));
+#else
         irf->keeps_exc_flag = !f->may_throw && (f->body || !f->exc_checks);
+#endif
         if (f->dispatcher) irf->dispatch_arg = i8(f->fp_id);
         irf->fnptr_thunk = f->fp_thunk;
         if (f->dispatcher && f->body && !f->body->clist().empty() && f->body->clist()[0]->kind == StmtKind::Switch)
@@ -818,6 +856,10 @@ class Lowerer {
     }
     Function* func_of(Func* f) {
         while (f->link) f = f->link;
+#if FTLC_CUDA
+        if (f->runtime && !prog_.device_math.empty()) [[unlikely]]
+            if (Func* d = device_version(f)) f = d;
+#endif
         std::atomic_ref<void*> slot(f->lower_node);
         if (auto* n = static_cast<const LowerShared::Node*>(slot.load(std::memory_order_acquire))) {
             refs_.nodes.push_back(n->index);
@@ -876,6 +918,10 @@ class Lowerer {
         return g;
     }
     Inst* var_addr(const Var* v) {
+#if FTLC_CUDA
+        if (!prog_.managed.empty()) [[unlikely]]
+            if (Inst* at = managed_addr(v)) return at;
+#endif
         return sh_.section_at.empty() ? global_addr(v->id) : section_addr(v);
     }
     [[gnu::noinline, gnu::cold]] Inst* section_addr(const Var* v) {
@@ -1086,7 +1132,14 @@ class Lowerer {
         return sd->std_vector || sd->vec_members || (prog_.vec_layout && sd->name == prog_.vec_layout)
             || (strings && (sd->std_string || (prog_.str_layout && sd->name == prog_.str_layout)));
     }
+#if FTLC_CUDA
+#include "cuda/ir/lower_members.h"
+#endif
     Inst* load(const Type* t, Inst* addr, u8 tb = TbaaAny, bool vol = false) {
+#if FTLC_CUDA
+        if (!packed_at_.empty()) [[unlikely]]
+            if (Inst* l = packed_load(t, addr, tb, vol)) return l;
+#endif
         if (barrier_access(t, vol)) {
             Ty ft = t->kind == TypeKind::Double ? Ty::F64 : t->kind == TypeKind::Float ? Ty::F32 : Ty::I64;
             Inst* r = asm_op(AsmOp::AtomicLoad, access_width(t), {iconst(0, Ty::I64), addr}, ft);
@@ -1100,6 +1153,10 @@ class Lowerer {
         l->mem_signed = !t->is_unsigned() && !(target_ptr_size == 4 && t->kind == TypeKind::Ref);
         l->tbaa = tb;
         l->boolean = t->kind == TypeKind::Bool;
+#if FTLC_CUDA
+        l->pointer = Cuda::device() && (t->kind == TypeKind::Ptr || t->kind == TypeKind::Ref)
+            && t->base->kind != TypeKind::Func;
+#endif
         return l;
     }
     void store_imm(const Type* t, Inst* base, i64 off, i64 v) {
@@ -1107,6 +1164,9 @@ class Lowerer {
         store(t, offset(base, off), c);
     }
     void store(const Type* t, Inst* addr, Inst* v, u8 tb = TbaaAny, bool vol = false) {
+#if FTLC_CUDA
+        if (!packed_at_.empty() && packed_store(t, addr, v, tb, vol)) [[unlikely]] return;
+#endif
         if (barrier_access(t, vol)) {
             if (t->kind == TypeKind::Float) v = to_f32(v);
             if (t->atomic && (v->ty == Ty::F32 || v->ty == Ty::F64)) v = emit(Op::Bitcast, v->ty == Ty::F32 ? Ty::I32 : Ty::I64, {v});
@@ -1140,6 +1200,10 @@ class Lowerer {
     }
 
     void lower_func(Func* src, Function* f) {
+#if FTLC_CUDA
+        if (Cuda::device() && src->runtime && !src->user_def) [[unlikely]]
+            if (Cuda::replaced_function(f->name) || Cuda::trapping_function(f->name)) return;
+#endif
         f_ = f;
         src_ = src;
         ub_ = prog_.ubsan && !src->runtime;
@@ -1158,7 +1222,11 @@ class Lowerer {
         vol_objs_ = prog_.has_volatile || src->vol_locals
             || (src->c_runtime && prog_.cxx && (src->rt_vol || prog_.rt_vol_global));
         f->user_body = src->user_def;
+#if FTLC_CUDA
+        tbaa_ = opts_.strict_aliasing && !src->c_runtime && !Cuda::device();
+#else
         tbaa_ = opts_.strict_aliasing && !src->c_runtime;
+#endif
         vec_tbaa_ = opts_.strict_aliasing && src->c_runtime;
         entry_ = cur_ = new_block();
         i32 id = 0;
@@ -1166,17 +1234,44 @@ class Lowerer {
         slots_.resize(id, nullptr);
         for (Var* v : src->locals)
             if (!v->alias && !v->in_return_slot && !v->at_ptr) {
+#if FTLC_CUDA
+                u32 align = max<u32>(v->ty->align, v->align);
+                if (Cuda::pass == Cuda::Pass::Host && v->ty->is_aggregate() && v->ty->size >= 16)
+                    align = max<u32>(align, 16);
+                slots_[v->id] = new_alloca(v->ty->size, align);
+#else
                 slots_[v->id] = new_alloca(v->ty->size, max<u32>(v->ty->align, v->align));
+#endif
                 if (v->is_temp == Var::call_copy) [[unlikely]] slots_[v->id]->call_copy = true;
             }
         Vec<Inst*> args;
         for (usize i = 0; i < src->params.size(); ++i) {
+#if FTLC_CUDA
+            const Type* param = src->params[i]->ty;
+            const bool in_place = f->kernel && f->kernel->params[i].grid_constant && param->kind != TypeKind::Ref;
+            Inst* a = in_place ? emit(Op::Arg, ptr_ty) : mark_narrow(emit(Op::Arg, abi_ty(param)), param);
+#else
             Inst* a = mark_narrow(emit(Op::Arg, abi_ty(src->params[i]->ty)), src->params[i]->ty);
+#endif
             a->imm = i64(i);
             args.push_back(a);
+#if FTLC_CUDA
+            if (in_place) {
+                slots_[src->params[i]->id] = a, f->params[i] = ptr_ty;
+                continue;
+            }
+            if (src->params[i]->restrict_ptr
+                || (Cuda::restrict_kernels && prog_.kernels.contains(src) && param->is_ptr())) {
+#else
             if (src->params[i]->restrict_ptr) {
+#endif
                 f->restrict_params.resize(src->params.size(), 0);
+#if FTLC_CUDA
+                const Type* p = src->params[i]->ty;
+                f->restrict_params[i] = (Types::pointee_cv(p) & Type::cv_const) ? 2 : 1;
+#else
                 f->restrict_params[i] = 1;
+#endif
             }
             if (const Type* t = src->params[i]->ty; t->kind == TypeKind::Ref && t->base && t->base->size) {
                 f->deref_params.resize(src->params.size(), 0);
@@ -1206,7 +1301,12 @@ class Lowerer {
         pun_ptr_.clear();
         for (usize i = 0; i < src->params.size(); ++i) {
             Var* p = src->params[i];
+#if FTLC_CUDA
+            if (slots_[p->id] != args[i])
+                store(p->ty->kind == TypeKind::Ref ? ref_word() : p->ty, slots_[p->id], args[i]);
+#else
             store(p->ty->kind == TypeKind::Ref ? ref_word() : p->ty, slots_[p->id], args[i]);
+#endif
         }
         Inst* alloca_mark = nullptr;
         if (src->uses_alloca && prog_.alloca_mark) {
@@ -1545,7 +1645,18 @@ class Lowerer {
                 for (Stmt* c : s->clist()) stmt(c);
                 break;
             case StmtKind::Empty: break;
+#if FTLC_CUDA
+            case StmtKind::Expr: {
+                const auto outer = landings_.end() - s->tries_left;
+                const Vec<Block*> left(outer, landings_.end());
+                landings_.erase(outer, landings_.end());
+                value(s->expr);
+                landings_.insert(landings_.end(), left.begin(), left.end());
+                break;
+            }
+#else
             case StmtKind::Expr: value(s->expr); break;
+#endif
             case StmtKind::Decl: decl(s); break;
             case StmtKind::If: {
                 Block* t = new_block();
@@ -1694,8 +1805,18 @@ class Lowerer {
         Block* body_b = new_block();
         Block* latch = new_block();
         Block* exit = new_block();
+#if FTLC_CUDA
+        Block* top = nullptr;
+        if (c && !is_do) {
+            if (Cuda::device()) br(top = new_block()), set_block(top);
+            const usize rest = f_->blocks.size();
+            loop_cond(c, body_b, exit);
+            if (top && !polls(rest)) top = nullptr;
+        } else br(body_b);
+#else
         if (c && !is_do) loop_cond(c, body_b, exit);
         else br(body_b);
+#endif
         jump_scopes_.push_back({exit, latch});
         int hint = body->likely ? body->likely : c && !is_do ? expected_branch_direction(c) : 0;
         usize first = f_->blocks.size();
@@ -1709,7 +1830,12 @@ class Lowerer {
             if (dbg_) [[unlikely]] mark_line(step->loc.line);
             value(step);
         }
+#if FTLC_CUDA
+        if (top) br(top);
+        else if (c) loop_cond(c, body_b, exit);
+#else
         if (c) loop_cond(c, body_b, exit);
+#endif
         else br(body_b);
         if (Inst* t = cur_->terminator(); unroll && t && t->op == Op::CondBr) set_imm(t, unroll);
         set_block(exit);
@@ -1863,12 +1989,20 @@ class Lowerer {
         }
         if (e->kind == ExprKind::InitList) {
             if (!whole_elements(v->ty, e) && (v->ty->needs_zero_init() || !zero_padding(slot, v->ty, e)))
+#if FTLC_CUDA
+                zero_object(slot, v->ty);
+#else
                 zero_fill(slot, v->ty->size);
+#endif
             init_list(slot, v->ty, e);
             return;
         }
         if (e->kind == ExprKind::Str && v->ty->kind == TypeKind::Array) {
+#if FTLC_CUDA
+            zero_object(slot, v->ty);
+#else
             zero_fill(slot, v->ty->size);
+#endif
             store_string(slot, e->ival, v->ty->size);
             return;
         }
@@ -1946,6 +2080,9 @@ class Lowerer {
         store(Types::int_type, exc_flag_addr(), iconst(1, Ty::I32));
     }
     void exc_check(Expr* cleanup, bool always = false) {
+#if FTLC_CUDA
+        if (Cuda::device()) return;
+#endif
         Block* l = new_block();
         Block* cont = new_block();
         if (always) {
@@ -2025,6 +2162,9 @@ class Lowerer {
         }
         u32 o = 0;
         Inst* z = nullptr;
+#if FTLC_CUDA
+        if (Cuda::device()) return device_fill(addr, size);
+#endif
         for (; o + 8 <= size; o += 8) {
             if (!z) z = iconst(0, Ty::I64);
             store(Types::long_type, offset(addr, o), z);
@@ -2035,12 +2175,20 @@ class Lowerer {
     }
 
     void zero_owning(Inst* addr, const Type* t) {
+#if FTLC_CUDA
+        if (!t->zero_parts()) return zero_object(addr, t);
+#else
         if (!t->zero_parts()) return zero_fill(addr, t->size);
+#endif
         for (const BaseSpec& b : t->sd->bases)
             if (b.ty->needs_zero_init()) zero_owning(offset(addr, b.offset), b.ty);
         for (const Field& f : t->sd->fields)
             if (f.ty->needs_zero_init()) {
+#if FTLC_CUDA
+                if (f.variant) zero_object(offset(addr, f.offset), f.ty);
+#else
                 if (f.variant) zero_fill(offset(addr, f.offset), f.ty->size);
+#endif
                 else zero_owning(offset(addr, f.offset), f.ty);
             }
     }
@@ -2132,28 +2280,52 @@ class Lowerer {
         bool vol = m->ty->vol || (m->a && vol_lvalue(m));
         if (s.lo == 0 && s.hi >= u->size) return {u, addr, m->bit_offset, {0, u->size, s.room}, vol};
         if (n == 1 || n == 2 || n == 4)
+#if FTLC_CUDA
+            return {word_type(n), bit_at(addr, s.lo, n), m->bit_offset - 8 * static_cast<int>(s.lo), {0, n, n}, vol};
+#else
             return {word_type(n), offset(addr, s.lo), m->bit_offset - 8 * int(s.lo), {0, n, n}, vol};
+#endif
         return {u, addr, m->bit_offset, s, vol};
     }
     u8 bit_tbaa(const Expr* m, const BitWord& w) const { return w.u == bit_unit(m->ty) ? tbaa_of(m, w.u) : TbaaAny; }
     Inst* bit_read(const Expr* m, Inst* addr) {
         BitSpan s = bit_span(m);
         if (Type* part = bit_part(m, s.room))
+#if FTLC_CUDA
+            return load(part, bit_at(addr, m->bit_offset / 8, part->size), tbaa_of(m, bit_unit(m->ty)),
+                        m->a && vol_lvalue(m));
+#else
             return load(part, offset(addr, m->bit_offset / 8), tbaa_of(m, bit_unit(m->ty)), m->a && vol_lvalue(m));
+#endif
         BitWord w = bit_word(m, addr, s);
         return bit_extract(bit_load(m, w), m, w.off);
     }
+#if FTLC_CUDA
+    static u32 bit_piece(u32 off, u32 hi) {
+        u32 p = 4;
+        while (hi - off < p || (!machine.any_alignment && off % p)) p /= 2;
+        return p;
+    }
+#endif
     Inst* bit_load(const Expr* m, const BitWord& w) {
         if (w.s.lo == 0 && w.s.hi >= w.u->size) return load(w.u, w.addr, bit_tbaa(m, w), w.vol);
         Ty t = value_ty(w.u);
         Inst* r = nullptr;
+#if FTLC_CUDA
+        for (u32 off = w.s.lo, p; off < w.s.hi; off += p) {
+            p = bit_piece(off, w.s.hi);
+            Inst* x = load(word_type(p), bit_at(w.addr, off, p), TbaaAny, w.vol);
+#else
         for (u32 off = w.s.lo, p = 4; p; p /= 2) {
             if (w.s.hi - off < p) continue;
             Inst* x = load(word_type(p), offset(w.addr, off), TbaaAny, w.vol);
+#endif
             if (t == Ty::I64) x = emit(Op::ZExt, Ty::I64, {x});
             if (off) x = emit(Op::Shl, t, {x, iconst(8 * off, t)});
             r = r ? emit(Op::Or, t, {r, x}) : x;
+#if !FTLC_CUDA
             off += p;
+#endif
         }
         return r;
     }
@@ -2162,7 +2334,12 @@ class Lowerer {
         u64 mask = m->bit_width >= 64 ? ~0ULL : ((1ULL << m->bit_width) - 1);
         if (Type* part = bit_part(m, s.room)) {
             Inst* nv = narrow(v, part);
+#if FTLC_CUDA
+            store(part, bit_at(addr, m->bit_offset / 8, part->size), nv, tbaa_of(m, bit_unit(m->ty)),
+                  m->a && vol_lvalue(m));
+#else
             store(part, offset(addr, m->bit_offset / 8), nv, tbaa_of(m, bit_unit(m->ty)), m->a && vol_lvalue(m));
+#endif
             return nv;
         }
         BitWord w = bit_word(m, addr, s);
@@ -2176,17 +2353,29 @@ class Lowerer {
         if (w.s.lo == 0 && w.s.hi >= w.u->size) {
             store(w.u, w.addr, nu, bit_tbaa(m, w), w.vol);
         } else {
+#if FTLC_CUDA
+            for (u32 off = w.s.lo, p; off < w.s.hi; off += p) {
+                p = bit_piece(off, w.s.hi);
+#else
             for (u32 off = w.s.lo, p = 4; p; p /= 2) {
                 if (w.s.hi - off < p) continue;
+#endif
                 Inst* x = off ? emit(Op::Shr, t, {nu, iconst(8 * off, t)}) : nu;
                 if (x->ty == Ty::I64) x = emit(Op::Trunc, Ty::I32, {x});
+#if FTLC_CUDA
+                store(word_type(p), bit_at(w.addr, off, p), narrow(x, word_type(p)), TbaaAny, w.vol);
+#else
                 store(word_type(p), offset(w.addr, off), narrow(x, word_type(p)), TbaaAny, w.vol);
                 off += p;
+#endif
             }
         }
         return bit_extract(nu, m, w.off);
     }
     void init_list(Inst* base, Type* ty, Expr* list) {
+#if FTLC_CUDA
+        const u32 align = !machine.any_alignment ? align_at(base, ty) : 0;
+#endif
         for (usize i = 0; i < list->cargs().size(); ++i) {
             Type* et;
             i64 off;
@@ -2199,6 +2388,9 @@ class Lowerer {
             }
             Expr* a = list->cargs()[i];
             Inst* addr = offset(base, off);
+#if FTLC_CUDA
+            if (align) [[unlikely]] limit_align(addr, et->bitw ? bit_unit(et) : et, align_after(align, off));
+#endif
             if (ty->is_struct() && ty->sd->fields[i].bit_width) {
                 if (a->kind == ExprKind::InitList) continue;
                 Expr m;
@@ -2233,6 +2425,9 @@ class Lowerer {
     Inst* copy(Inst* dst, Inst* src, const Type* t, u32 bytes = 0) {
         if (!bytes) bytes = t->size;
         if (t->empty_class() || !bytes) return nullptr;
+#if FTLC_CUDA
+        if (Cuda::device()) [[unlikely]] return copy_on_device(dst, src, t, bytes);
+#endif
         Inst* m = emit(Op::MemCopy, Ty::None, {dst, src});
         m->imm = bytes;
         u64 isa = f_ && f_->low_isa ? f_->low_isa : target_isa_bits;
@@ -2256,7 +2451,7 @@ class Lowerer {
             return c->imm;
         };
         if constexpr (!target_has_x86_vector_ops) {
-            if ((n == "__builtin_ftl_vop" && !target_has_neon) || n == "__builtin_ftl_vop3" || n == "__builtin_ftl_vopk"
+            if (((n == "__builtin_ftl_vop" || n == "__builtin_ftl_vop3") && !target_has_neon) || n == "__builtin_ftl_vopk"
                 || n == "__builtin_ftl_vmload" || n == "__builtin_ftl_vmstore" || n == "__builtin_ftl_vmaskload"
                 || n == "__builtin_ftl_vmaskstore" || (n == "__builtin_ftl_vtoint" && !target_has_neon) || n == "__builtin_ftl_vgop"
                 || n == "__builtin_ftl_vtest"
@@ -2333,6 +2528,9 @@ class Lowerer {
         }
         if (n == "__builtin_ftl_vprefetch" && e->cargs().size() == 2) {
             Inst* p = value(e->cargs()[0]);
+#if FTLC_CUDA
+            if (Cuda::device()) return p;
+#endif
             Inst* r = emit(Op::VMem, Ty::None, {p});
             r->imm = constant(e->cargs()[1]) & 7;
             return r;
@@ -2658,12 +2856,30 @@ class Lowerer {
                     return iconst(0, ptr_ty);
                 if (e->var->undefined && !names_statics(e->var->ty)) [[unlikely]]
                     refs_.undefined.push_back(e->var);
+#if FTLC_CUDA
+                if (Cuda::device() && e->var->global) [[unlikely]] note_host_variable(e);
+#endif
                 return e->var->global ? var_addr(e->var) : var_slot(e->var);
+#if FTLC_CUDA
+            case ExprKind::Deref:
+            case ExprKind::Member: {
+                bool member = e->kind == ExprKind::Member;
+                if (member && ub_ && e->a->kind == ExprKind::Deref && san(SanNull | SanAlignment)) [[unlikely]]
+#else
             case ExprKind::Deref: return value(e->a);
             case ExprKind::Member:
                 if (ub_ && e->a->kind == ExprKind::Deref && san(SanNull | SanAlignment)) [[unlikely]]
+#endif
                     return ub_member_addr(e);
+#if FTLC_CUDA
+                Inst* address = member ? offset(addr(e->a), e->ival) : value(e->a);
+                if (Cuda::device()) [[unlikely]]
+                    limit_align(address, e->bit_width ? bit_unit(e->ty) : e->ty, known_align(e));
+                return address;
+            }
+#else
                 return offset(addr(e->a), e->ival);
+#endif
             case ExprKind::Comma: value(e->a); return addr(e->b);
             case ExprKind::Str: {
                 refs_.strings.push_back(i32(e->ival));
@@ -2973,8 +3189,19 @@ class Lowerer {
             return emit(Op::SIToF, Ty::F64, {v});
         }
         if (ft == Ty::F64) {
+#if FTLC_CUDA
+            if (tt == Ty::I32 && (!to->is_unsigned() || (to->size < 4 && !Cuda::device())))
+                return narrow(emit(Op::FToSI, Ty::I32, {v}), to);
+#else
             if (tt == Ty::I32 && (!to->is_unsigned() || to->size < 4)) return narrow(emit(Op::FToSI, Ty::I32, {v}), to);
+#endif
             Inst* i = emit(Op::FToSI, Ty::I64, {v});
+#if FTLC_CUDA
+            if (Cuda::device() && to->is_unsigned()) {
+                if (tt == Ty::I32) return i->imm = fp_to_u32_saturated, narrow(emit(Op::Trunc, Ty::I32, {i}), to);
+                return i->imm = fp_to_u64_saturated, i;
+            }
+#endif
             i->nsw = tt == Ty::I32;
             if (tt == Ty::I64 && to->is_unsigned()) {
                 Inst* hi = emit(Op::FToSI, Ty::I64, {emit(Op::FSub, Ty::F64, {v, fconst(9223372036854775808.0)})});
@@ -3039,7 +3266,13 @@ class Lowerer {
                 if (e->kind == ExprKind::Member && e->bit_width) return bit_read(e, a);
                 if (ub_) [[unlikely]]
                     return ub_load(e, a);
+#if FTLC_CUDA
+                Inst* l = load(e->ty, a, tbaa_of(e, e->ty), vol_lvalue(e));
+                if (Cuda::device()) [[unlikely]] note_member_align(e);
+                return l;
+#else
                 return load(e->ty, a, tbaa_of(e, e->ty), vol_lvalue(e));
+#endif
             }
             case ExprKind::AddrOf:
                 if (e->vec_elem && ub_ && e->a->kind == ExprKind::Deref && !array_element(e->a) && san(SanNull))
@@ -3061,8 +3294,15 @@ class Lowerer {
             case ExprKind::BitAnd: case ExprKind::BitOr: case ExprKind::BitXor: {
                 bool ub = ub_ && !e->vec_elem;
                 Expr* rhs = ub ? ub_operand(e) : e->b;
+#if FTLC_CUDA
+                Inst* first = e == update_ ? value(rhs) : nullptr;
+#endif
                 Inst* a = value(e->a);
+#if FTLC_CUDA
+                Inst* b = first ? first : value(rhs);
+#else
                 Inst* b = value(rhs);
+#endif
                 Ty ty = value_ty(e->ty);
                 if (ub) [[unlikely]]
                     ub_binary(e, a, b, rhs->ty);
@@ -3107,7 +3347,11 @@ class Lowerer {
             case ExprKind::Assign: {
                 if (e->b->kind == ExprKind::InitList) {
                     Inst* dst = addr(e->a);
+#if FTLC_CUDA
+                    if (!e->a->ty->empty_class() && !zero_padding(dst, e->a->ty, e->b)) zero_object(dst, e->a->ty);
+#else
                     if (!e->a->ty->empty_class() && !zero_padding(dst, e->a->ty, e->b)) zero_fill(dst, e->a->ty->size);
+#endif
                     init_list(dst, e->a->ty, e->b);
                     return dst;
                 }
@@ -3140,8 +3384,14 @@ class Lowerer {
                     if (vol_dst) asm_barrier({dst});
                     return dst;
                 }
+#if FTLC_CUDA
+                if (Cuda::device()) [[unlikely]] note_update(e);
+#endif
                 Inst* v = value(e->b);
                 Inst* a = addr(e->a);
+#if FTLC_CUDA
+                if (Cuda::device()) [[unlikely]] note_packed_pointer(e);
+#endif
                 if (tbaa_ && e->a->kind == ExprKind::Var && !e->a->var->global && e->b->kind == ExprKind::Cast
                     && usize(e->a->var->id) < slots_.size() && pun_addr(e->b)) [[unlikely]] {
                     if (pun_ptr_.size() <= usize(e->a->var->id)) pun_ptr_.resize(slots_.size(), 0);
@@ -3156,6 +3406,9 @@ class Lowerer {
                     return v;
                 }
                 store(e->a->ty, a, v, tbaa_of(e->a, e->a->ty), vol_lvalue(e->a));
+#if FTLC_CUDA
+                if (Cuda::device()) [[unlikely]] note_member_align(e->a);
+#endif
                 return v;
             }
             case ExprKind::Cast: {
@@ -3168,7 +3421,18 @@ class Lowerer {
                 Inst* r = convert(v, e->a->ty, e->ty);
                 return e->a->ty->bitw == e->ty->bitw && e->a->ty->kind == e->ty->kind ? r : narrow_bitint(r, e->ty);
             }
+#if FTLC_CUDA
+            case ExprKind::Comma: {
+                if (e->a->kind == ExprKind::Comma) return comma_chain(e);
+                Inst* first = value(e->a);
+                if (Cuda::device() && first && first->op == Op::Call
+                    && first->callee->name == "__cudaPushCallConfiguration") [[unlikely]]
+                    return device_launch(first, e->b);
+                return value(e->b);
+            }
+#else
             case ExprKind::Comma: return e->a->kind == ExprKind::Comma ? comma_chain(e) : (value(e->a), value(e->b));
+#endif
             case ExprKind::StmtExpr:
                 stmt(e->stmt);
                 if (terminated()) set_block(new_block());
@@ -3222,6 +3486,10 @@ class Lowerer {
                         return iconst(0, Ty::I64);
                     }
                 if (Inst* v = vector_builtin(e)) return v;
+#if FTLC_CUDA
+                if (Cuda::on()) [[unlikely]]
+                    if (Inst* v = cuda_call(e)) return v;
+#endif
                 if (!e->fn->body && !e->fn->link && !e->fn->ty->base->is_aggregate()
                     && (e->fn->attrs & FnAttr::Weak)) {
                     for (Expr* a : e->cargs()) value(a);
@@ -3246,7 +3514,11 @@ class Lowerer {
                     early.resize(args.size());
                     if (id) early[0] = value(args[0]);
                     early[id + 1] = value(args[id + 1]);
+#if FTLC_CUDA
+                    if (args_right_to_left() && !src_->runtime && effects_need_order(args, first)
+#else
                     if (target_args_right_to_left && !src_->runtime && effects_need_order(args, first)
+#endif
                         && std::all_of(args.begin() + first, args.end(), scalar_temporaries_only)) {
                         for (usize i = args.size(); i-- > first;) early[i] = value(args[i]);
                     } else {
@@ -3254,6 +3526,13 @@ class Lowerer {
                     }
                     early[id] = value(args[id]);
                 } else if (src_->runtime) {
+#if FTLC_CUDA
+                } else if (args_before_object(e, args)) {
+                    early.assign(args.size(), nullptr);
+                    const usize first = e->fn->hidden + id_first;
+                    for (usize i = first; i < args.size(); ++i) early[i] = value(args[i]);
+                    for (usize i = 0; i < first; ++i) early[i] = value(args[i]);
+#endif
                 } else if (((e->fn->hidden && args.size() == e->fn->hidden + 1u && e->fn->method && !e->op_by_name
                                 && is_assign_op(interner().name(e->fn->method)))
                                || (!e->fn->method && args.size() == e->fn->hidden + 2u
@@ -3265,8 +3544,13 @@ class Lowerer {
                     early.assign(args.size(), nullptr);
                     early.back() = value(args.back());
                     for (usize i = 0; i + 1 < args.size(); ++i) early[i] = value(args[i]);
+#if FTLC_CUDA
+                } else if (usize first = e->fn->hidden + id_first; args_right_to_left() && args.size() >= first + 2
+                           && !(e->fn->is_ctor && e->braced) && effects_need_order(args, first)
+#else
                 } else if (usize first = e->fn->hidden + id_first; target_args_right_to_left && args.size() >= first + 2
                            && !e->fn->is_ctor && effects_need_order(args, first)
+#endif
                            && !is_left_first_op(operator_name(interner().name(e->fn->name)))) {
                     bool scalar = true;
                     for (usize i = first; i < args.size() && scalar; ++i) scalar = scalar_temporaries_only(args[i]);
@@ -3313,8 +3597,16 @@ class Lowerer {
                     emit(Op::Store, Ty::None, {sj_slot, mark})->mem = Ty::I64;
                     setjmp_marks_.push_back(sj_slot);
                 }
+#if FTLC_CUDA
+                if (e->own_stream)
+                    emit(Op::Call, Ty::None, {iconst(1, Ty::I32)})->callee = func_of(prog_.default_stream);
+#endif
                 c->block = cur_;
                 cur_->insts.push_back(c);
+#if FTLC_CUDA
+                if (e->own_stream)
+                    emit(Op::Call, Ty::None, {iconst(0, Ty::I32)})->callee = func_of(prog_.default_stream);
+#endif
                 if (sj_slot) {
                     Inst* top = emit(Op::Load, Ty::I64, {sj_slot});
                     top->mem = Ty::I64;

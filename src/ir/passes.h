@@ -48,10 +48,23 @@ void propagate_equalities(Function& f);
 bool hoist_loop_invariants(const Module& m, Function& f, bool calls_only = false, bool* renumber = nullptr);
 bool reassociate_loop_chains(Function& f, bool self_loops = false);
 bool reassociate_by_height(Function& f);
+#if FTLC_CUDA
+#else
 bool unswitch_loops(Function& f);
+#endif
+#if FTLC_CUDA
+bool unswitch_loops(Function& f, usize scale = 1);
+#endif
 bool promote_loop_loads(Function& f, bool reuse_only = false);
+#if !FTLC_CUDA
 bool promote_vector_buffers(Function& f);
+#endif
+#if FTLC_CUDA
+bool promote_vector_buffers(Function& f);
+bool promote_loop_memory(const Module& m, Function& f, bool early = false, bool unrolled = false);
+#else
 bool promote_loop_memory(const Module& m, Function& f, bool early = false);
+#endif
 bool merge_duplicate_phis(Function& f);
 bool eliminate_dead_stores(const Module& m, Function& f);
 bool drop_stores_of_loaded_values(Function& f);
@@ -74,9 +87,18 @@ bool merge_equality_chains(Function& f);
 bool drop_implied_tests(Function& f);
 [[nodiscard]] bool never_returns(const Function* callee);
 bool end_noreturn_blocks(Function& f);
+#if FTLC_CUDA
+#endif
 bool infer_noreturn(Module& m);
+#if FTLC_CUDA
+void infer_exc_always(Module& m);
+#endif
 bool fold_exception_flag(const Module& m, Function& f);
+#if FTLC_CUDA
+bool thread_decided_branches(Function& f, bool copy_joins = false, bool in_loops = true);
+#else
 bool thread_decided_branches(Function& f, bool copy_joins = false);
+#endif
 bool decision_op(Op op);
 bool if_convert(Function& f, bool wide, bool floats = false, bool extremes = false);
 bool clamp_conversions(Function& f);
@@ -113,17 +135,25 @@ bool vectorize_byte_row(Function& f, Block* b);
 bool vectorize_records(Function& f);
 int lane_candidates(const Function& f);
 bool vectorize_lanes(Function& f, const Module* m, bool narrow);
+#if FTLC_CUDA
+#endif
 bool vectorize_lanes(Function& f, const Module* m, Block* b);
 bool neon_shift_immediates(const Module& m, Function& f);
 bool align_fill_loops(Function& f);
 bool slp_vectorize(const Module& m, Function& f);
 bool slp_vectorize_int(const Module& m, Function& f);
 bool slp_vectorize_f32x4(const Module& m, Function& f);
+#if FTLC_CUDA
+bool merge_constant_stores(Function& f, bool* fresh_loads = nullptr, bool narrow_locals = false);
+#else
 bool merge_constant_stores(Function& f, bool* fresh_loads = nullptr);
+#endif
 bool narrow_floats(Function& f);
 bool narrow_float_candidate(const Inst* i);
 bool float_phi_webs(Function& f);
 bool fold_extensions(Function& f);
+#if !FTLC_CUDA
+#endif
 bool entered_below(Block* from, const Inst* start, const Inst* bound, bool is_unsigned);
 Inst* guard_trip_wrap(Function& f, Block* g, Inst* ok, Inst* bound, Inst* start);
 Inst* guard_walk_trip(Function& f, Block* g, Inst* d, i64 step, i64 count, Inst** elems = nullptr);
@@ -175,7 +205,11 @@ bool drop_shift_masks(Function& f);
 bool compare_tested_bits(Function& f);
 bool merge_equal_addresses(Function& f);
 bool lower_target_ops(Function& f, bool optimized = true);
+#if FTLC_CUDA
+inline constexpr i64 fp_to_u64 = 1, fp_to_u64_saturated = 2, fp_to_i64_saturated = 3, fp_to_u32_saturated = 4;
+#else
 inline constexpr i64 fp_to_u64 = 1, fp_to_u64_saturated = 2, fp_to_i64_saturated = 3;
+#endif
 bool fold_load_extensions(Function& f, bool& exts, bool& low_half_roots);
 bool fold_load_extensions(Function& f, const Vec<Inst*>& cands, const Vec<u32>& uses, bool cross = false);
 bool load_extension_candidate(const Inst* i);
@@ -237,6 +271,10 @@ bool load_through_alloca_phis(Function& f);
 bool merge_zero_stores(Function& f, bool avx2 = false);
 struct Sroa {
     bool vectors = true, scalars = true, small = false, fields = false, promote = false;
+#if FTLC_CUDA
+    bool copies = false;
+    i64 largest = split_local_max;
+#endif
 };
 bool sroa(Function& f, Sroa how = {});
 bool widen_local_fields(Function& f);
