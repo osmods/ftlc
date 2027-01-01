@@ -3,7 +3,14 @@
 
 #include "front/parser_impl.h"
 
+#if FTLC_CUDA
+#include "cuda/front/cuda.h"
+
+#endif
 namespace Ftl {
+#if FTLC_CUDA
+
+#endif
 namespace {
 
 static bool owns_var(Func* f, Var* v) { return contains(f->locals, v); }
@@ -110,6 +117,18 @@ Type* Parser::ref_capture_elems(const Var* v, Type* vt, Expr* e) {
     return c ? Types::array(Types::qual(vt->base, vt->base->cv | Type::cv_const), vt->count) : vt;
 }
 
+#if FTLC_CUDA
+bool Parser::shared_by_team(Var* v, usize level) const {
+    for (; level > 0 && !owns_var(lambdas_[level - 1]->fn, v); --level) {
+        const LambdaCtx* around = lambdas_[level - 1];
+        if (around->task) continue;
+        const auto named = std::ranges::find(around->explicit_caps, v, &Pair<Var*, bool>::first);
+        return around->team || (named != around->explicit_caps.end() ? !named->second : around->default_val);
+    }
+    return false;
+}
+
+#endif
 Expr* Parser::captured_ref(Var* v, usize level, SrcLoc loc) {
     LambdaCtx* L = lambdas_[level];
     LambdaCtx::Cap* cap = nullptr;
@@ -120,6 +139,9 @@ Expr* Parser::captured_ref(Var* v, usize level, SrcLoc loc) {
         for (auto& [ev, r] : L->explicit_caps)
             if (ev == v) by_ref = r;
         bool is_this = v->name == S_this || v == this_var_;
+#if FTLC_CUDA
+        if (L->task) by_ref |= shared_by_team(v, level);
+#endif
         if (is_this) by_ref = false;
         Expr* init = nullptr;
         for (auto& [iv, ie] : L->init_exprs)
@@ -143,7 +165,12 @@ Expr* Parser::captured_ref(Var* v, usize level, SrcLoc loc) {
         bool fc = (!by_ref && vt->kind != TypeKind::Ptr && !(v->cv & Var::closure_const) && ((v->cv & Var::obj_const) || captured_const(v, vt)))
             || (copy_this && !made_const && (v->cv & Var::pointee_const));
         Type* et = by_ref ? ref_capture_elems(v, vt, init) : vt;
+#if FTLC_CUDA
+        Type* object = rcv ? Types::qual(et, et->cv | rcv) : et;
+        Type* ft = !by_ref ? vt : !cxx() && c_const_obj(init) ? const_ptr(et) : ptr(object);
+#else
         Type* ft = by_ref ? ptr(rcv ? Types::qual(et, et->cv | rcv) : et) : vt;
+#endif
         closure_field(L, v->name, ft, fc, vol && !by_ref);
         L->caps.push_back({v, u32(L->cls->sd->fields.size() - 1), by_ref, init, {}});
         cap = &L->caps.back();
@@ -160,10 +187,21 @@ Expr* Parser::captured_ref(Var* v, usize level, SrcLoc loc) {
     }
     Expr* r = cap->by_ref ? pointee_obj(fd.ty->base, m) : m;
     if (!vla_types_.empty())
+#if FTLC_CUDA
+        if (auto it = vla_types_.find(v); it != vla_types_.end()) vla_exprs_[r] = it->second;
+#else
         if (auto it = vla_types_.find(v); it != vla_types_.end()) vla_exprs_[r] = vla_in_lambda(it->second, level, loc);
+#endif
     return r;
 }
 
+#if FTLC_CUDA
+Expr* Parser::vla_bound(const Type* t) {
+    Expr* n = t->vla();
+    if (n->kind != ExprKind::Var || n->var->global || lambdas_.empty()) return n;
+    if (fn_ != lambdas_.back()->fn || owns_var(fn_, n->var)) return n;
+    return captured_ref(n->var, lambdas_.size() - 1, n->loc);
+#else
 Type* Parser::vla_in_lambda(Type* t, usize level, SrcLoc loc) {
     if (t->kind != TypeKind::Array) return t;
     Type* c = arena().make<Type>();
@@ -171,6 +209,7 @@ Type* Parser::vla_in_lambda(Type* t, usize level, SrcLoc loc) {
     c->base = vla_in_lambda(t->base, level, loc);
     if (t->vla() && t->vla()->kind == ExprKind::Var && !t->vla()->var->global) c->set_vla(captured_ref(t->vla()->var, level, loc));
     return c;
+#endif
 }
 
 void Parser::lambda_specifiers(bool* nx, bool* mut, u8* flags, bool* strict, Type* fty, ListRef<Var*> params) {
@@ -227,16 +266,34 @@ Expr* Parser::lambda(SrcLoc loc) {
 
 Expr* Parser::lambda_expr(SrcLoc loc) {
     bool coro_body = pos_ == coro_lambda_pos_;
+#if FTLC_CUDA
+    const u8 suffix = expect(Tok::LBrack).suffix;
+#else
     expect(Tok::LBrack);
+#endif
     LambdaCtx* L = arena().make<LambdaCtx>();
+#if FTLC_CUDA
+    L->team = suffix & OpenMP::SufTeam;
+    L->task = suffix & OpenMP::SufTask;
+#endif
     Type* st = arena().make<Type>();
     st->kind = TypeKind::Struct;
     st->sd = arena().make<StructDef>();
+#if FTLC_CUDA
+    const bool by_place = Cuda::on() && !in_runtime();
+    st->sd->name = interner().intern("__lambda" + (by_place ? cuda_lambda_id(loc) : std::to_string(lambda_counter_++)));
+#else
     st->sd->name = interner().intern("__lambda" + std::to_string(lambda_counter_++));
+#endif
     st->sd->is_closure = true;
     if (tu_main_lines_ && !in_runtime()) st->sd->def_pos = u32(pos_), st->sd->def_unit = u32(tu_count_);
     if (!is(Tok::RBrack)) st->sd->sm.deleted |= SmMoveAssign | SmCtor;
     st->sd->closure_of = fn_;
+#if FTLC_CUDA
+    if (Cuda::on() && !in_runtime() && fn_) [[unlikely]]
+        if (auto& all = Cuda::closures[fn_]; !std::ranges::contains(all, st->sd->name, &StructDef::name))
+            all.push_back(st->sd);
+#endif
     st->sd->ns = cur_ns_;
     if (fn_ && cxx()) {
         usize k = closer(pos_ - 1) + 1;
@@ -375,6 +432,9 @@ Expr* Parser::lambda_expr(SrcLoc loc) {
         init_vars.push_back({sym, tv});
         L->explicit_caps.insert(L->explicit_caps.begin() + (init_at[ci] + ci), {tv, false});
     }
+#if FTLC_CUDA
+    if (Cuda::on() && !in_runtime()) [[unlikely]] note_lambda_side(st->sd);
+#endif
     if (is(Tok::Lt)) {
         --pos_;
         TemplateDef* td = parse_template_header();
@@ -478,6 +538,22 @@ Expr* Parser::lambda_expr(SrcLoc loc) {
     close_closure(L);
     Var* tmp = prvalue_temp(st, loc);
     Expr* init = nullptr;
+#if FTLC_CUDA
+    if (L->task && !vla_types_.empty())
+        for (auto& c : L->caps) {
+            const auto array = vla_types_.find(c.var);
+            if (c.by_ref || array == vla_types_.end()) continue;
+            Type* const type = array->second;
+            Var* own = new_temp(c.init->ty, loc);
+            vla_types_[own] = type;
+            Var* built = own->rare.own().dtor_flag = new_temp(int_type, loc);
+            auto set_built = [&](int value) { return assign(var_ref(built, loc), int_lit(value, int_type, loc)); };
+            init = comma(init, comma(set_built(0), assign(var_ref(own, loc), vla_storage(type, 0, loc))));
+            live_.push_back({own, depth(), false, true});
+            init = comma(init, comma(vla_copy(own, c.init, loc), set_built(1)));
+            c.init = var_ref(own, loc);
+        }
+#endif
     usize cap_mark = live_.size();
     Expr* prev = nullptr;
     for (auto& c : L->caps) {
@@ -486,7 +562,12 @@ Expr* Parser::lambda_expr(SrcLoc loc) {
         Expr* m = member(var_ref(tmp, loc), fd);
         if (live_.size() > cap_mark)
             add_elem_cleanup(c.init, cap_mark);
+#if FTLC_CUDA
+        const bool src_const = L->task && copy_takes_const(c.init->ty);
+        init = comma(init, capture_init(m, c.init, c.by_ref, loc, {.src_const = src_const}));
+#else
         init = comma(init, capture_init(m, c.init, c.by_ref, loc));
+#endif
         prev = c.by_ref ? nullptr : m;
     }
     live_.resize(cap_mark);
@@ -495,13 +576,27 @@ Expr* Parser::lambda_expr(SrcLoc loc) {
     return comma(init, var_ref(tmp, loc));
 }
 
+#if FTLC_CUDA
+Expr* Parser::capture_init(Expr* m, Expr* src, bool by_ref, SrcLoc loc, CopyPart part) {
+#else
 Expr* Parser::capture_init(Expr* m, Expr* src, bool by_ref, SrcLoc loc) {
+#endif
     if (by_ref) return assign(m, addr_of(src));
     if (m->ty->is_class()) {
         Expr* el = elide_into(m, src);
+#if FTLC_CUDA
+        if (el) return el;
+        if (part.src_const) src->ty = Types::qual(src->ty, Type::cv_const);
+        return copy_into(m, src, loc, true);
+#else
         return el ? el : copy_into(m, src, loc, true);
+#endif
     }
+#if FTLC_CUDA
+    if (m->ty->kind == TypeKind::Array) return copy_array(m, src, loc, true, false, part);
+#else
     if (m->ty->kind == TypeKind::Array) return copy_array(m, src, loc, true);
+#endif
     return copy_owning(m, src, loc, true);
 }
 
@@ -556,6 +651,9 @@ Expr* Parser::generic_lambda(LambdaCtx* L, Vec<Pair<u32, Var*>>& init_vars, SrcL
     Type* st = L->cls;
     GenericLambda* g = arena().make<GenericLambda>();
     g->outer_fn = fn_;
+#if FTLC_CUDA
+    g->member_fn = member_fn_;
+#endif
     g->param_pos = pos_;
     bool no_params = td && !is(Tok::LParen);
     if (no_params) {
@@ -787,8 +885,10 @@ Expr* Parser::generic_lambda(LambdaCtx* L, Vec<Pair<u32, Var*>>& init_vars, SrcL
                 see_unevaluated(v);
                 continue;
             }
+#if !FTLC_CUDA
             StringView n = interner().name(v->name);
             if (n.starts_with("__") && in_runtime() && v != this_var_) continue;
+#endif
             const Entry* e = lookup(v == this_var_ ? S_this : v->name);
             if (!e || e->kind != EntryKind::Var || e->p != v) continue;
             if (captured(v) || constexpr_image_of_.contains(v)) continue;
@@ -801,7 +901,12 @@ Expr* Parser::generic_lambda(LambdaCtx* L, Vec<Pair<u32, Var*>>& init_vars, SrcL
                 const Entry* e = lookup(sym);
                 if (!e || e->depth != d || e->kind != EntryKind::Var) continue;
                 Var* v = static_cast<Var*>(e->p);
+#if !FTLC_CUDA
                 if (v->global || (in_runtime() && interner().name(sym).starts_with("__"))) continue;
+#endif
+#if FTLC_CUDA
+                if (v->global) continue;
+#endif
                 if (!v->bf() && !owns_var(fn_, v) && !mentioned(sym)) see_unevaluated(v);
                 if (v->bf() ? !v->bf()->bit_width || v->bf_obj()->global : !in_lambda || owns_var(fn_, v)) continue;
                 const bool self = v->name == S_this || sym == S_this;
@@ -1290,6 +1395,9 @@ void Parser::lambda_body(GenericLambda* g, Type* cls, Func* f, Vec<Var*>& params
     bind_lambda_outer(g, tb);
     Override mf_depth(member_fn_depth_, g->outer_cls ? depth() : member_fn_depth_);
     Override mf_class(member_fn_class_, g->outer_cls ? g->outer_cls : member_fn_class_);
+#if FTLC_CUDA
+    Override mf(member_fn_, g->outer_cls ? g->member_fn : member_fn_);
+#endif
     push_scope();
     bool caps_this = any_of(g->caps, [&](const auto& c) { return c.name == S_this; });
     cur_class_ = !caps_this && g->outer_cls && g->outer_cls->is_struct() ? g->outer_cls : nullptr;
@@ -1501,6 +1609,9 @@ usize Parser::constrained_auto_at(usize k) const {
     k = past_qualifier_ids(k);
     if (toks_[k].kind != Tok::Ident) return 0;
     ++k;
+#if FTLC_CUDA
+    if (toks_[k].kind == Tok::Lt && !(k = concept_args_end(k))) return 0;
+#else
     if (toks_[k].kind == Tok::Lt)
         for (int d = 0; toks_[k].kind != Tok::Eof && toks_[k].kind != Tok::LBrace && toks_[k].kind != Tok::Semi; ++k) {
             Tok t = toks_[k].kind;
@@ -1510,6 +1621,7 @@ usize Parser::constrained_auto_at(usize k) const {
                 break;
             }
         }
+#endif
     if (k > s && toks_[k].kind == Tok::Ident && toks_[k].sym == S_decltype && toks_[k + 1].kind == Tok::LParen
         && toks_[k + 2].kind == Tok::KwAuto && toks_[k + 3].kind == Tok::RParen)
         return k + 3;

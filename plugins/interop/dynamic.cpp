@@ -175,7 +175,7 @@ void PluginParser::ftlx_import(Func* f, String symbol) {
     f->locals = f->params;
     f->lazy = nullptr;
     Expr* target = ftlx_fn_word(f);
-    ext().quiet_ = Plugin::class_tables && (f->is_noexcept || !ftlx_may_raise(f));
+    ext().quiet_ = Ftlx::class_tables && (f->is_noexcept || !ftlx_may_raise(f));
     if (ftlx_marshalled(f->ty, 0)) ext().marshalled.insert(f), ftlx_marshal_call(f, f->ty, sret, n, target);
     else ftlx_direct_call(f, f->ty, 0, n, target);
     ext().quiet_ = false;
@@ -281,7 +281,7 @@ void PluginParser::ftlx_dynamic_start() {
                 ext().kept_.push_back(f);
                 ext().exports.push_back({h == HookId::rt_tls_init ? "__ftl_x_tls_init" : "__ftl_x_tls_fini", ftlx_id(f)});
             }
-        if (Plugin::class_tables && (!system || Ftlx::dyn.unit) && (prog_.cxx || unit_langs_))
+        if (Ftlx::class_tables && (!system || Ftlx::dyn.unit) && (prog_.cxx || unit_langs_))
             ext().exports.push_back({"__ftl_x_std_init", ftlx_id(ftlx_std_init())});
         if (!system) return;
     }
@@ -289,7 +289,7 @@ void PluginParser::ftlx_dynamic_start() {
     {
         Override in_init(fn_, global_init_func());
         usize at = global_init_->body->list().size();
-        if (Plugin::class_tables && !system)
+        if (Ftlx::class_tables && !system)
             global_init_->body->list().push_back(expr_stmt(call(ftlx_rt("__ftl_x_std_first"), {func_address(ftlx_std_init(), loc)}, loc), loc));
         global_init_->body->list().push_back(expr_stmt(call(ftlx_rt(system ? "__ftl_x_s_start" : "__ftl_x_start"), {}, loc), loc));
         if (Ftlx::dyn.own_memory) global_init_->body->list().push_back(expr_stmt(call(ftlx_rt("__ftl_x_o_start"), {}, loc), loc));
@@ -339,7 +339,7 @@ bool PluginParser::ftlx_statics() {
 }
 
 bool PluginParser::ftlx_dynamic() {
-    if (!Plugin::dynamic_image || prog_.roots.empty()) return false;
+    if (!Ftlx::dynamic_image || prog_.roots.empty()) return false;
     Ftlx::ProgramExt& x = ext();
     bool changed = !ext().dynamic_started_;
     if (!ext().dynamic_started_) {
@@ -356,7 +356,7 @@ bool PluginParser::ftlx_dynamic() {
         if (Ftlx::dyn.export_all && !Ftlx::dyn.shared && !Ftlx::dyn.system)
             for (StringView n : ftlx_public_names)
                 ext().wanted_.insert(n.starts_with("__ftl_x_c_") ? String(n.substr(10)) : ftlx_symbol(n));
-        if (Plugin::class_tables && (prog_.cxx || unit_langs_)) init_exceptions();
+        if (Ftlx::class_tables && (prog_.cxx || unit_langs_)) init_exceptions();
         Vec<String> names;
         for (const String& s : ext().wanted_)
             if (!s.contains('(')) names.push_back(s);  // (the others are C++ functions)
@@ -393,7 +393,7 @@ bool PluginParser::ftlx_dynamic() {
         String n(interner().name(f->name));
         if (!ftlx_c_named(f)) {
             ftlx_other_form(f);
-            n = Plugin::class_tables && (!f->body || !ftlx_everywhere(f) || ftlx_for_others(f)) ? ftlx_cxx_name(f) : String();
+            n = Ftlx::class_tables && (!f->body || !ftlx_everywhere(f) || ftlx_for_others(f)) ? ftlx_cxx_name(f) : String();
             if (n.empty()) continue;
         }
         const bool c_inline = f->declared_inline && ftlx_c_named(f);
@@ -430,7 +430,7 @@ bool PluginParser::ftlx_dynamic() {
             changed = true;
         }
     }
-    if (Plugin::itanium && cxx()) changed |= ftlx_gnu_classes();
+    if (Ftlx::itanium && cxx()) changed |= ftlx_gnu_classes();
     if (Ftlx::dyn.export_all && !Ftlx::dyn.shared && !Ftlx::dyn.system)
         for (Var* v : ext().rt_vars_)
             if (String n = ftlx_symbol(interner().name(v->name)); ftlx_mutable(v) && ext().wanted_.insert(n).second) {
@@ -445,12 +445,12 @@ bool PluginParser::ftlx_dynamic() {
         String n(interner().name(v->name));
         // (std::string s; is _Z1sB5cxx11)
         // (std::string s; is _Z1sB5cxx11)
-        if (Plugin::itanium && !ext().ns_tags_.empty() && !extern_c_vars_.contains(v->name))
+        if (Ftlx::itanium && !ext().ns_tags_.empty() && !extern_c_vars_.contains(v->name))
             if (const String tags = ftlx_gnu_tags(v->ty, nullptr, 0, nullptr); !tags.empty()) n = "_Z" + std::to_string(n.size()) + n + tags;
         if (v->weak_undef && Ftlx::dyn.shared && v->referenced) v->weak_undef = false, v->undefined = true, x.optional.insert(n);
         if (v->undefined) {
             if (!v->referenced || !(Ftlx::dyn.shared || ext().offered_.contains(n))) continue;
-            if (v->tls_undef && Plugin::class_tables) ftlx_touch_import(n);
+            if (v->tls_undef && Ftlx::class_tables) ftlx_touch_import(n);
             v->undefined = v->tls_undef = false;
             x.var_imports[v] = n;
         } else {
@@ -459,11 +459,11 @@ bool PluginParser::ftlx_dynamic() {
             if (Ftlx::dyn.meets()) ftlx_unit_name(n, ext().weak_vars_.contains(v), Ftlx::dyn.hidden(v->name));
             if (!Ftlx::dyn.unit && Ftlx::dyn.shared && Ftlx::dyn.hidden(v->name)) continue;
             x.var_exports.push_back({n, v});
-            if (v->tls && Plugin::class_tables) ftlx_touch_export(n);
+            if (v->tls && Ftlx::class_tables) ftlx_touch_export(n);
         }
         changed = true;
     }
-    if (Plugin::class_tables) changed |= ftlx_cxx_variables();
+    if (Ftlx::class_tables) changed |= ftlx_cxx_variables();
     if (Ftlx::dyn.none) ftlx_no_libc();
     if (Ftlx::dyn.system) {
         changed |= ftlx_thread_exit();
@@ -500,7 +500,7 @@ Expr* PluginParser::ftlx_call_outside(Func* f, Vec<Expr*>& args, SrcLoc loc) {
 bool PluginParser::ftlx_outside(const Func* f) {
     if (ftlx_system_variadic(f)) return true;
     if (f->ty->variadic && f->c_runtime && !f->user_def && !f->cls && !in_runtime() && !Ftlx::dyn.libs.empty() && ftlx_replaced(interner().name(f->name))) return true;
-    return Plugin::dynamic_image && f->ty->variadic && !f->runtime && !f->body && !f->lazy && (Plugin::class_tables || !f->cls);
+    return Ftlx::dynamic_image && f->ty->variadic && !f->runtime && !f->body && !f->lazy && (Ftlx::class_tables || !f->cls);
 }
 
 }

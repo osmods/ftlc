@@ -6,9 +6,15 @@
 #include "ir/alias.h"
 #include "ir/cfg.h"
 #include "ir/util.h"
+#if FTLC_CUDA
+#include "cuda/cuda.h"
+#endif
 
 namespace Ftl::IR {
 
+#if FTLC_CUDA
+#include "cuda/ir/other_paths.h"
+#endif
 static bool promote_allocas_impl(Function& f, bool& lifetime_seen, const Vec<Inst*>* only);
 bool promote_allocas(Function& f, const Vec<Inst*>* only) {
     bool lifetime_seen = false;
@@ -38,7 +44,11 @@ static bool promote_allocas_impl(Function& f, bool& lifetime_seen, const Vec<Ins
     auto pun_int = [](Ty mem) { return mem == Ty::F32 ? Ty::I32 : mem == Ty::F64 ? Ty::I64 : mem; };
     auto punnable = [](Ty mem, Ty ty) {
         return ((mem == Ty::I32 || mem == Ty::I64) && ty == mem)
+#if FTLC_CUDA
+            || ((mem == Ty::F32 || mem == Ty::F64) && ty == Ty::F64) || (mem == Ty::F32 && ty == Ty::F32);
+#else
             || ((mem == Ty::F32 || mem == Ty::F64) && ty == Ty::F64);
+#endif
     };
     for (usize k = 0; k < allocas.size(); ++k) slot_of[allocas[k]->id] = i32(k);
     BlockMap<u8> accessed(f);
@@ -82,11 +92,25 @@ static bool promote_allocas_impl(Function& f, bool& lifetime_seen, const Vec<Ins
             Inst* l = i->op == Op::Load ? i : i->ops[1];
             if (l->op != Op::Load || (i->op == Op::Store && l->mem != i->mem)) continue;
             if (pass == 0 && i->op == Op::Load) {
+#if FTLC_CUDA
+                if (sl[s].load_signed < 0) {
+                    sl[s].load_signed = l->mem_signed;
+                } else if (sl[s].load_signed != l->mem_signed) {
+                    sl[s].ok = machine.tuned_for_cpus;
+                    sl[s].load_signed = 1;
+                    sl[s].both_signs = true;
+                }
+#else
                 if (sl[s].load_signed < 0) sl[s].load_signed = l->mem_signed;
                 else if (sl[s].load_signed != l->mem_signed) sl[s].load_signed = 1, sl[s].both_signs = true;
+#endif
             } else if (pass == 1 && i->op == Op::Store && sl[s].load_signed >= 0
                 && sl[s].load_signed != l->mem_signed) {
+#if FTLC_CUDA
+                sl[s].ok = machine.tuned_for_cpus, sl[s].both_signs = true;
+#else
                 sl[s].both_signs = true;
+#endif
             }
         }
     i32 np = 0;
@@ -141,7 +165,11 @@ static bool promote_allocas_impl(Function& f, bool& lifetime_seen, const Vec<Ins
     placed.assign(nb, {});
     for (usize k = 0; k < allocas.size(); ++k) {
         i32 p = sl[k].promo;
+#if FTLC_CUDA
+        if (p < 0 || (machine.tuned_for_cpus && !(sl[k].live_in || sl[k].punned & 2))) continue;
+#else
         if (p < 0 || !(sl[k].live_in || sl[k].punned & 2)) continue;
+#endif
         work.assign(def_blocks.begin() + def_at[p], def_blocks.begin() + def_at[p + 1]);
         for (Block* b : work) placed[b->id].work = p;
         while (!work.empty()) {
@@ -228,7 +256,11 @@ static bool promote_allocas_impl(Function& f, bool& lifetime_seen, const Vec<Ins
                     if (mixed && ty_size(i->mem) < ty_size(v->ty)) v = convert(i, Op::Trunc, Ty::I32, v);
                     if (i->ty != v->ty) {
                         v = convert(i, Op::Bitcast, i->mem, v);
+#if FTLC_CUDA
+                        if (i->mem == Ty::F32 && i->ty == Ty::F64) v = convert(i, Op::FExt, Ty::F64, v);
+#else
                         if (i->mem == Ty::F32) v = convert(i, Op::FExt, Ty::F64, v);
+#endif
                     }
                     if (const Slot& a = *slot_at[p]; a.both_signs && i->mem_signed != (a.load_signed > 0))
                         v = convert(i, extension(i->mem, i->mem_signed), v->ty, v);
@@ -242,7 +274,11 @@ static bool promote_allocas_impl(Function& f, bool& lifetime_seen, const Vec<Ins
                     Inst* v = rep.resolve(i->ops[1]);
                     Ty st = sl[slot].val;
                     if (!i->lifetime && v->ty != st) {
+#if FTLC_CUDA
+                        if (i->mem == Ty::F32 && v->ty == Ty::F64) v = convert(i, Op::FTrunc, Ty::F32, v);
+#else
                         if (i->mem == Ty::F32) v = convert(i, Op::FTrunc, Ty::F32, v);
+#endif
                         if (v->ty != pun_int(i->mem)) v = convert(i, Op::Bitcast, pun_int(i->mem), v);
                         if ((sl[slot].punned & 2) && ty_size(i->mem) < ty_size(st)) {
                             Inst* old = cur[p];
@@ -265,7 +301,11 @@ static bool promote_allocas_impl(Function& f, bool& lifetime_seen, const Vec<Ins
                             if (x->is_const()) return x->imm < lo || x->imm > hi;
                             if (x->op >= Op::SExt8 && x->op <= Op::ZExt16)
                                 return leaves(x->op <= Op::ZExt8, x->op == Op::SExt8 || x->op == Op::SExt16);
+#if FTLC_CUDA
+                            if (machine.tuned_for_cpus && x->op == Op::Phi && usize(x->id) >= n) {
+#else
                             if (x->op == Op::Phi && usize(x->id) >= n) {
+#endif
                                 const Slot& a = *slot_at[x->imm];
                                 return a.load_signed < 0 || leaves(a.mem == Ty::I8, a.load_signed > 0);
                             }
@@ -334,6 +374,10 @@ static bool promote_allocas_impl(Function& f, bool& lifetime_seen, const Vec<Ins
             set_imm(phi, 0);
             rep.resolve_ops(phi);
         }
+#if FTLC_CUDA
+    if (machine.threads_in_step && np)
+        take_other_paths(phi_blocks, phi_at, undef[0]->id, undef[np - 1]->id, rep, kill);
+#endif
     if (!inserts.empty()) {
         InstMap<u32> first(f, ~0u);
         for (usize k = inserts.size(); k-- > 0;) first[inserts[k].first] = u32(k);

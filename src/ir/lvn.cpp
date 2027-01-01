@@ -619,6 +619,12 @@ void local_value_numbering(const Module& m, Function& f) {
         i32 lo, hi;
         site.c = c;
         site.addr = addr, site.bbase = nullptr, site.bw = w;
+#if FTLC_CUDA
+        if (ai.frozen(c)) [[unlikely]] {
+            site.form = UForm, site.width_failed = true;
+            return VKey{tag | 128 | 64, addr->id, 0, 0, Op::Load, ty};
+        }
+#endif
         site.width_failed = c != AliasInfo::unknown_class && off != AliasInfo::unknown_offset;
         if (c == AliasInfo::unknown_class) {
             lo = hi = typed_ver(tv.v0, tb);
@@ -1012,7 +1018,19 @@ void local_value_numbering(const Module& m, Function& f) {
                         run_start = tv;
                         run.clear();
                     }
+#if FTLC_CUDA
+                    Inst* from = i->ops[1];
+                    if (machine.any_alignment || from->op != Op::Load || from->mem != i->mem) from = nullptr;
+                    auto copy_key = [&] {
+                        return load_key(from->ops[0], from->mem, from->mem_signed, from->ty, from->tbaa, site_tmp);
+                    };
+                    if (from && table.find(copy_key()) != from) from = nullptr;
+#endif
                     clobber(i->ops[0], ty_size(i->mem), i->tbaa);
+#if FTLC_CUDA
+                    if (from)
+                        if (usize slot; !table.find_slot(copy_key(), slot)) table.insert_at(slot, copy_key(), from);
+#endif
                     if (run_base) run.push_back({tv, soff, ty_size(i->mem)});
                     Ty m = i->mem;
                     VKey base{};
@@ -1103,6 +1121,9 @@ void local_value_numbering(const Module& m, Function& f) {
             }
             if (Inst* hit = table.find_or_insert(k, i)) {
                 if (!i->nsw) hit->nsw = false, touch(hit);
+#if FTLC_CUDA
+                hit->whole = hit->whole && (i->whole || i->nsw), hit->step = hit->step && i->step;
+#endif
                 if (i->int_addr && !hit->int_addr) hit->int_addr = true, touch(hit);
                 rep.set(i, hit), kill(i), changed = true;
             }

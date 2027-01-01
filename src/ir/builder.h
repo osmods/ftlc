@@ -41,6 +41,8 @@ struct IRBuilder {
         c->imm = const_imm(ty, v);
         return place(c);
     }
+#if FTLC_CUDA
+#endif
     Inst* entry_const(Ty ty, i64 v) {
         Inst* c = f.new_inst(Op::Const, ty);
         c->imm = const_imm(ty, v);

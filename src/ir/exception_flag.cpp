@@ -55,12 +55,21 @@ struct FlagFlow {
         out0[id] = out1[id] = s;
         out_val[id] = const_cast<Inst*>(cur);
         const Inst* t = b->terminator();
+#if FTLC_CUDA
+        if (s == Top || !cur || !t || t->op != Op::CondBr || b->succs.size() != 2 || b->succs[0] == b->succs[1])
+#else
         if (s != Unknown || !cur || !t || t->op != Op::CondBr || b->succs.size() != 2 || b->succs[0] == b->succs[1])
+#endif
             return;
         if (!zero_test(t->ops[0], cur)) return;
         bool ne = t->ops[0]->op == Op::Ne;
+#if FTLC_CUDA
+        out0[id] = s == Unknown || s == (ne ? Set : Clear) ? (ne ? Set : Clear) : Top;
+        out1[id] = s == Unknown || s == (ne ? Clear : Set) ? (ne ? Clear : Set) : Top;
+#else
         out0[id] = ne ? Set : Clear;
         out1[id] = ne ? Clear : Set;
+#endif
     }
     Known edge(const Block* p, const Block* b) const {
         auto id = usize(p->id);
@@ -94,7 +103,11 @@ struct FlagFlow {
                 else
                     for (const Block* p : s->preds)
                         if (k == Unknown || (k = meet(k, edge(p, s))) == Unknown) break;
+#if FTLC_CUDA
+                if (k == Top || (k == in[sid] && (out0[sid] != Top || out1[sid] != Top))) continue;
+#else
                 if (k == in[sid] && out0[sid] != Top) continue;
+#endif
                 in[sid] = k;
                 if (!queued[sid]) queued[sid] = 1, work.push_back(s);
             }
@@ -209,8 +222,13 @@ bool fold_flag(Function& f, i64 flag, bool lazy_guard) {
     return any;
 }
 
+#if FTLC_CUDA
+bool only_accessed(const Function& f, i64 g, bool& loads) {
+    loads = false;
+#else
 bool only_accessed(const Function& f, i64 g) {
     bool loads = false;
+#endif
     for (const Inst* i : insts_of(f)) {
         for (usize k = 0; k < i->ops.size(); ++k) {
             const Inst* o = i->ops[k];
@@ -219,15 +237,56 @@ bool only_accessed(const Function& f, i64 g) {
             loads |= i->op == Op::Load;
         }
     }
+#if FTLC_CUDA
+    return true;
+#else
     return loads;
+#endif
 }
 
 }
 
+#if FTLC_CUDA
+void infer_exc_always(Module& m) {
+    if (m.exc_flag < 0) return;
+    constexpr usize max_blocks = 40;
+    Vec<Function*> open;
+    bool loads = false;
+    for (Function* f : m.funcs)
+        if (!f->blocks.empty() && f->blocks.size() <= max_blocks && !f->keeps_exc_flag && !f->exc_always
+            && only_accessed(*f, m.exc_flag, loads))
+            open.push_back(f);
+    for (bool again = true; again;) {
+        again = false;
+        erase_if(open, [&](Function* f) {
+            FlagFlow ff{*f, m.exc_flag, false, {}, {}, {}, {}};
+            ff.solve();
+            bool returns = false;
+            for (const Block* b : f->blocks)
+                if (const Inst* t = b->terminator(); t && t->op == Op::Ret && ff.in[b->id] != Top) {
+                    returns = true;
+                    if (ff.out0[b->id] != Set) return false;
+                }
+            f->exc_always = returns;
+            again |= returns;
+            return true;
+        });
+    }
+}
+
+#endif
 bool fold_exception_flag(const Module& m, Function& f) {
     if (f.blocks.empty() || (m.exc_flag < 0 && !m.lazy_guards)) return false;
+#if FTLC_CUDA
+    bool any = false, loads = false;
+    if (m.exc_flag >= 0 && only_accessed(f, m.exc_flag, loads) && loads) {
+        if (thread_decided_branches(f)) simplify_cfg(f), eliminate_dead_code(f);
+        any |= fold_flag(f, m.exc_flag, false);
+    }
+#else
     bool any = false;
     if (m.exc_flag >= 0 && only_accessed(f, m.exc_flag)) any |= fold_flag(f, m.exc_flag, false);
+#endif
     if (!m.lazy_guards) return any;
     Vec<i64> guards;
     for (const Inst* i : insts_of(f))
@@ -236,7 +295,11 @@ bool fold_exception_flag(const Module& m, Function& f) {
             guards.push_back(i->imm);
     sort_unique(guards);
     for (i64 g : guards)
+#if FTLC_CUDA
+        if (only_accessed(f, g, loads) && loads) any |= fold_flag(f, g, true);
+#else
         if (only_accessed(f, g)) any |= fold_flag(f, g, true);
+#endif
     return any;
 }
 

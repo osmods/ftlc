@@ -304,9 +304,7 @@ struct Plugin {
     const char* entries[8] = {};
     const char* uses[4] = {};
     const void* userdata = nullptr;
-#ifdef FTLC_PLUGINS
-    const Hooks* hooks = nullptr;
-#endif
+    const Hooks* hooks = nullptr;  // (only in an ftlc that is built with plugins)
 };
 
 inline constexpr usize registry_max = 64;
@@ -317,7 +315,7 @@ struct Registrar {
     static void add(const Plugin& p) noexcept {
         if (registry_count == registry_max) __builtin_trap();
 #ifdef FTLC_PLUGINS
-        if (p.hooks && std::exchange(hooks, p.hooks)) __builtin_trap();
+        if (p.hooks) take(*p.hooks);
 #endif
         usize i = registry_count++;
         auto before = [](const char* a, const char* b) {

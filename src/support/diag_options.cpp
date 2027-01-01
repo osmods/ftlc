@@ -274,9 +274,18 @@ void diag_resolve_warning_groups(bool cxx) {
 }
 
 void diag_set_werror(bool on) { diag_state().werror = on; }
+#if FTLC_CUDA
+static int cxx_std_year = 0;
+#else
 static int cxx_std_year = 2023;
+#endif
 void diag_set_cxx_std(int year) { cxx_std_year = year; }
+#if FTLC_CUDA
+int diag_cxx_std() { return cxx_std_year ? cxx_std_year : 2023; }
+bool diag_cxx_std_given() { return cxx_std_year != 0; }
+#else
 int diag_cxx_std() { return cxx_std_year; }
+#endif
 static bool known_warning(StringView n) {
     bool known = is_group(n);
     for (int i = 0; i < warn_count; ++i) known |= n == warn_names[i];

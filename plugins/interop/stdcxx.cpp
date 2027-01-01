@@ -9,12 +9,12 @@ void PluginParser::ftlx_other_std(LexResult& lx, usize from) {
     for (usize k = from; k < lx.tokens.size(); ++k)
         if (Token& t = lx.tokens[k]; t.kind == Tok::Ident && (t.sym == S_std || t.sym == S_ranges || t.sym == S_views))
             t.sym = t.sym == S_std ? other : t.sym == S_ranges ? ranges : views;  // (std::ranges::x is a name of its own in upstream's library too)
-    Plugin::std_symbol = other;
+    Plugin::library.std_symbol = other;
 }
 
 // The program's namespace std, or -1.
 isize PluginParser::ftlx_std_ns() const {
-    const Entry* e = Plugin::other_std ? lookup_in(0, Plugin::std_symbol) : nullptr;
+    const Entry* e = Ftlx::other_std ? lookup_in(0, Plugin::library.std_symbol) : nullptr;
     return e && e->kind == EntryKind::Namespace ? isize(e->value) : -1;
 }
 // A type of the program's std that the language itself needs; HEADER is where it is.
@@ -28,7 +28,7 @@ Type* PluginParser::ftlx_std_type(StringView name, const char* header, SrcLoc lo
 // <=>: inside, the parser computes with upstream's three types, numbers with a category. What the program sees is the class of <compare>.
 constexpr const char* ftlx_ordering_names[] = {"strong_ordering", "weak_ordering", "partial_ordering"};
 int PluginParser::ftlx_ordering_kind(const Type* t) const {
-    if (!Plugin::other_std || !t || !t->is_struct() || !t->sd || in_runtime()) return ordering_kind(t);
+    if (!Ftlx::other_std || !t || !t->is_struct() || !t->sd || in_runtime()) return ordering_kind(t);
     const isize ns = ftlx_std_ns();
     if (ns < 0 || t->sd->ns != u32(ns) || t->sd->outer || t->sd->fields.empty()) return -1;
     for (int k = 0; k < 3; ++k)
@@ -37,7 +37,7 @@ int PluginParser::ftlx_ordering_kind(const Type* t) const {
 }
 // The class's object as upstream's number, and back.
 Expr* PluginParser::ftlx_ordering_in(Expr* e) {
-    if (!e || !Plugin::other_std || !e->ty->is_struct()) return e;
+    if (!e || !Ftlx::other_std || !e->ty->is_struct()) return e;
     const int k = ftlx_ordering_kind(Types::unqual(e->ty));
     if (k < 0) return e;
     const Field& f = e->ty->sd->fields[0];
@@ -79,7 +79,7 @@ Func* PluginParser::ftlx_beside_library(Func* f, const Entry& was) {
     return f;
 }
 Expr* PluginParser::ftlx_ordering_out(Expr* e, Type* as) {
-    const int own = Plugin::other_std && e && !in_runtime() ? ordering_kind(Types::unqual(e->ty)) : -1;
+    const int own = Ftlx::other_std && e && !in_runtime() ? ordering_kind(Types::unqual(e->ty)) : -1;
     if (own < 0) return e;
     const int k = as ? ftlx_ordering_kind(Types::unqual(as)) : own;
     if (k < 0) return e;
