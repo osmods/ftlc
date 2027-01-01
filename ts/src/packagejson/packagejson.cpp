@@ -110,8 +110,7 @@ struct Json {
                 v.type = JSONValueTypeString;
                 v.text = str();
                 break;
-            case 't':
-            case 'f':
+            case 't': case 'f':
                 v.type = JSONValueTypeBoolean;
                 v.is_true = s[i] == 't';
                 word(v.is_true ? Str("true") : "false");
@@ -142,16 +141,10 @@ Fields parse(Str text) {
         Str name;
         JSONValue Fields::*field;
     } known[] = {{"name", &Fields::name},
-                 {"version", &Fields::version},
-                 {"type", &Fields::type},
-                 {"tsconfig", &Fields::ts_config},
-                 {"main", &Fields::main},
-                 {"types", &Fields::types},
-                 {"typings", &Fields::typings},
-                 {"typesVersions", &Fields::types_versions},
-                 {"imports", &Fields::imports},
-                 {"exports", &Fields::exports},
-                 {"dependencies", &Fields::dependencies},
+                 {"version", &Fields::version}, {"type", &Fields::type}, {"tsconfig", &Fields::ts_config},
+                 {"main", &Fields::main}, {"types", &Fields::types}, {"typings", &Fields::typings},
+                 {"typesVersions", &Fields::types_versions}, {"imports", &Fields::imports},
+                 {"exports", &Fields::exports}, {"dependencies", &Fields::dependencies},
                  {"peerDependencies", &Fields::peer_dependencies},
                  {"optionalDependencies", &Fields::optional_dependencies}};
     Json j{text};

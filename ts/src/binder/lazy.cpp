@@ -5,8 +5,7 @@ namespace Ast {
 static void build_node(Node* node) {
     auto file = get_source_file_of_node(node);
     auto p = Parser::get_parser();
-    p->initialize_state({.file_name = file->file_name(), .path_key = file->path_key()}, file->text(),
-                        Core::ScriptKindTS);
+    p->initialize_state({.file_name = file->file_name(), .path_key = file->path_key()}, file->text(), ScriptKindTS);
     p->context_flags = node->flags & NodeFlagsContextFlags;
     p->parsing_contexts = 1;
     p->scanner->reset_pos(node->pos());

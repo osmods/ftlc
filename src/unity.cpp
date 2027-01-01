@@ -30,15 +30,6 @@
 #include "front/sema_partial_order.cpp"
 #include "front/sema_lambdas.cpp"
 #include "front/sema_funcptr.cpp"
-#ifdef FTLC_EXT_FNPTR
-#include "ftlx/parser_both.cpp"
-#endif
-#ifdef FTLC_EXT_FNPTR
-#include "ftlx/fnptr/real_fnptr.cpp"
-#endif
-#ifdef FTLC_EXT_DYNAMIC
-#include "ftlx/dyn/dynamic.cpp"
-#endif
 #include "front/sema_exceptions.cpp"
 #include "front/sema_contracts.cpp"
 #include "front/sema_consteval.cpp"
@@ -47,9 +38,6 @@
 #include "plugin/collect.cpp"
 #include "plugin/load.cpp"
 #include "plugin/emit.cpp"
-#if defined(FTLC_PLUGINS)
-#include "ftlc_plugins.inc"
-#endif
 #include "front/explain_std.cpp"
 #include "front/diagnose.cpp"
 #include "front/type_display.cpp"
@@ -119,6 +107,7 @@
 #include "backend/regalloc.cpp"
 #endif
 #if defined(FTL_ARCH_X64)
+#include "ir/carries.cpp"
 #include "arch/x64/codegen.cpp"
 #elif defined(FTL_ARCH_A64)
 #include "arch/a64/codegen.cpp"
@@ -145,6 +134,9 @@
 #include "driver/vscode.cpp"
 #include "driver/upgrade.cpp"
 #include "driver/main.cpp"
+#if defined(FTLC_PLUGINS)
+#include "ftlc_plugins.inc"
+#endif
 #include "runtime_embed.cpp"
 #include "libimage_embed.cpp"
 static_assert(Ftl::lib_image_layout == Ftl::layout_hash);

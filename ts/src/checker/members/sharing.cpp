@@ -1,7 +1,7 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-bool claim_task(Ast::Node* node) {
+bool claim_task(Node* node) {
     if (repeating) repeated.add(node);
     if (claim(node) || repeating) return true;
     if (!sharing->left_out && !is_helper) {
@@ -11,9 +11,9 @@ bool claim_task(Ast::Node* node) {
     return false;
 }
 
-void check_shared_elements(Slice<Ast::Node*> nodes) {
+void check_shared_elements(Slice<Node*> nodes) {
     if (entering) return;
-    bool is_offered = false, is_whole = len(nodes) && Ast::is_source_file(nodes[0]->parent);
+    bool is_offered = false, is_whole = len(nodes) && is_source_file(nodes[0]->parent);
     for (int i = 0; i < len(nodes) && !sharing->is_done; ++i) {
         bool offers = !repeating && !is_offered && i < len(nodes) - 1 && (is_whole || SharedFile::idle);
         if (offers) {
@@ -26,16 +26,16 @@ void check_shared_elements(Slice<Ast::Node*> nodes) {
     }
 }
 
-void check_shared_deferred(Ast::SourceFile* file) {
+void check_shared_deferred(SourceFile* file) {
     auto links = source_file_links.get(file);
     int at = 0, offered = 0;
-    links->deferred_nodes.values()([&](Ast::Node* node) -> bool {
+    links->deferred_nodes.values()([&](Node* node) -> bool {
         if (sharing->is_done) return false;
         int first = max(offered, ++at), all = links->deferred_nodes.size();
         if (!repeating && all > first && (at == 1 || SharedFile::idle)) {
             auto rest = make_slice<SharedFile::Task>(0, all - first);
             int i = 0;
-            links->deferred_nodes.values()([&](Ast::Node* other) -> bool {
+            links->deferred_nodes.values()([&](Node* other) -> bool {
                 if (++i > first) rest.push({other, true});
                 return true;
             });
@@ -46,11 +46,11 @@ void check_shared_deferred(Ast::SourceFile* file) {
         return true;
     });
     if (entered_file != file) put_off = links->deferred_nodes.m, entered_file = file;
-    links->deferred_nodes = Collections::OrderedSet<Ast::Node*>{};
+    links->deferred_nodes = Collections::OrderedSet<Node*>{};
 }
 
-void enter(Ast::Node* task) {
-    Slice<Ast::Node*> around{};
+void enter(Node* task) {
+    Slice<Node*> around{};
     for (auto node = task->parent.get(); node && node->parent; node = node->parent) around.push(node);
     entering = true;
     for (int i = len(around) - 1; i >= 0; --i) {
@@ -68,7 +68,7 @@ void check_task(SharedFile::Task task) {
     else check_source_element(task.node);
 }
 
-Slice<Ast::Diagnostic*> finish_shared() {
+Slice<Diagnostic*> finish_shared() {
     auto links = source_file_links.get(sharing->file);
     links->type_checked = false;
     clear(repeated.m);
@@ -107,14 +107,14 @@ Slice<Ast::Diagnostic*> finish_shared() {
 
 void rest_if_too_large() {
     if (thread_bytes() - bytes_before < usize(64) << 20 || variance_claims) return;
-    while (!sharing->is_done || !Core::is_awaited()) usleep(1000);
+    while (!sharing->is_done || !is_awaited()) usleep(1000);
 }
 
 void help(SharedFile* shared) {
     auto file = shared->file;
     auto links = source_file_links.get(file);
     entered_file = file;
-    links->deferred_nodes.values()([&](Ast::Node* node) -> bool {
+    links->deferred_nodes.values()([&](Node* node) -> bool {
         put_off.add(node);
         return true;
     });
@@ -127,11 +127,11 @@ void help(SharedFile* shared) {
         check_task(task);
         produce_deferred_diagnostics();
         Slice<SharedFile::Task> more{};
-        links->deferred_nodes.values()([&](Ast::Node* node) -> bool {
+        links->deferred_nodes.values()([&](Node* node) -> bool {
             if (!is_claimed(node)) more.push({node, true});
             return true;
         });
-        links->deferred_nodes = Collections::OrderedSet<Ast::Node*>{};
+        links->deferred_nodes = Collections::OrderedSet<Node*>{};
         shared->mu.lock();
         if (!shared->is_done) {
             shared->had_help = true;

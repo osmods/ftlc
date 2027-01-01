@@ -11,7 +11,7 @@ struct Result {
     bool has_external_references{};
 };
 
-Result evaluate_template_expression(Ast::Node* expr, Ast::Node* location, Evaluator evaluate);
+Result evaluate_template_expression(Node* expr, Node* location, Evaluator evaluate);
 Str any_to_string(Any v);
 
 }

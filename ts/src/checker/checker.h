@@ -19,12 +19,11 @@ struct StackedType {
 };
 
 struct PropertyFilter {
-    Ast::SymbolMap* members{};
+    SymbolMap* members{};
     bool usable = false;
 };
 
-using MatchedProperties =
-    List<Tup2<const char*, Ast::Symbol*>, 16>;
+using MatchedProperties = List<Tup2<const char*, Symbol*>, 16>;
 template <class T> struct OrderedSet {
     HashMap<T, Unit> values_by_key{};
     Slice<T> values{};
@@ -41,7 +40,7 @@ struct TemporaryTypeSet : OrderedSet<Type*> {
 struct PropertyCount {
     Str name{};
     i32 count{};
-    P<Ast::Symbol> property{};
+    P<Symbol> property{};
 };
 
 struct FeatureMapEntry {
@@ -50,7 +49,7 @@ struct FeatureMapEntry {
 };
 
 struct DiagnosticDetails {
-    Diagnostics::Message* message{};
+    Message* message{};
     Slice<Any> args{};
 };
 
@@ -61,39 +60,39 @@ struct TypeResolution {
 };
 
 struct ContextualInfo {
-    P<Ast::Node> node{};
+    P<Node> node{};
     P<Type> t{};
     bool is_cache{};
     bool is_final{};
     bool has_apparent_type{};
-    Core::Tristate is_const_context{};
+    Tristate is_const_context{};
     P<Type> apparent_type{};
     u64 open_work{};
 };
 
 struct InferenceContextInfo {
-    P<Ast::Node> node{};
+    P<Node> node{};
     P<InferenceContext> context{};
 };
 
 struct EnumLiteralKey {
-    P<Ast::Symbol> enum_symbol{};
+    P<Symbol> enum_symbol{};
     Any value{};
     bool operator==(const EnumLiteralKey&) const = default;
     u64 hash() const { return hash_all(enum_symbol, value); }
 };
 
 struct EnumRelationKey {
-    Ast::SymbolId source_id{};
-    Ast::SymbolId target_id{};
+    SymbolId source_id{};
+    SymbolId target_id{};
     bool operator==(const EnumRelationKey&) const = default;
     u64 hash() const { return hash_all(source_id, target_id); }
 };
 
 struct SuggestionKey {
-    Ast::SymbolMap* symbols{};
+    SymbolMap* symbols{};
     Str name{};
-    Ast::SymbolFlags meaning{};
+    SymbolFlags meaning{};
     bool operator==(const SuggestionKey&) const = default;
     u64 hash() const { return mix_hash(mix_hash(hash_of(symbols), hash_of(name)), u64(meaning)); }
 };
@@ -150,7 +149,7 @@ struct CachedSignatureKey {
 };
 
 struct StringMappingKey {
-    P<Ast::Symbol> s{};
+    P<Symbol> s{};
     P<Type> t{};
     bool operator==(const StringMappingKey&) const = default;
     u64 hash() const { return hash_all(s, t); }
@@ -164,14 +163,14 @@ struct AssignmentReducedKey {
 };
 
 struct DiscriminatedContextualTypeKey {
-    Ast::NodeId node_id{};
+    NodeId node_id{};
     TypeId type_id{};
     bool operator==(const DiscriminatedContextualTypeKey&) const = default;
     u64 hash() const { return hash_all(node_id, type_id); }
 };
 
 struct InstantiationExpressionKey {
-    Ast::NodeId node_id{};
+    NodeId node_id{};
     TypeId type_id{};
     bool operator==(const InstantiationExpressionKey&) const = default;
     u64 hash() const { return hash_all(node_id, type_id); }
@@ -208,7 +207,7 @@ struct PropertiesTypesKey {
 };
 
 struct NonExistentPropertyKey {
-    P<Ast::Node> prop_node{};
+    P<Node> prop_node{};
     P<Type> containing_type{};
     bool is_unchecked_js{};
     bool operator==(const NonExistentPropertyKey&) const = default;
@@ -216,10 +215,15 @@ struct NonExistentPropertyKey {
 };
 
 struct FlowLoopKey {
-    P<Ast::FlowNode> flow_node{};
+    P<FlowNode> flow_node{};
     CacheHashKey ref_key{};
     bool operator==(const FlowLoopKey&) const = default;
     u64 hash() const { return hash_all(flow_node, ref_key); }
+};
+
+struct KnownFlowType {
+    P<Type> t{};
+    int depth{};
 };
 
 struct FlowLoopInfo {
@@ -277,7 +281,7 @@ struct InferenceInfo {
 };
 
 struct IntraExpressionInferenceSite {
-    P<Ast::Node> node{};
+    P<Node> node{};
     P<Type> t{};
 };
 
@@ -285,7 +289,7 @@ struct IterationTypes {
     P<Type> yield_type{};
     P<Type> return_type{};
     P<Type> next_type{};
-    bool has_types();
+    bool has_types() { return yield_type || return_type || next_type; }
     Type* get_type(IterationTypeKind type_kind);
 };
 
@@ -299,10 +303,10 @@ struct IterationTypesResolver {
     Func<Type*()> get_global_iterator_object_type{};
     Func<Type*()> get_global_generator_type{};
     Func<Slice<Type*>()> get_global_builtin_iterator_types{};
-    Func<Type*(Type*, Ast::Node*)> resolve_iteration_type{};
-    Diagnostics::Message* must_have_a_next_method_diagnostic{};
-    Diagnostics::Message* must_be_a_method_diagnostic{};
-    Diagnostics::Message* must_have_a_value_diagnostic{};
+    Func<Type*(Type*, Node*)> resolve_iteration_type{};
+    Message* must_have_a_next_method_diagnostic{};
+    Message* must_be_a_method_diagnostic{};
+    Message* must_have_a_value_diagnostic{};
     IterationTypes get_resolved_iteration_types(Type* yield_type, Type* return_type, Type* next_type);
 };
 
@@ -310,14 +314,14 @@ struct WideningContext {
     P<WideningContext> parent{};
     Str property_name{};
     Slice<Type*> siblings{};
-    Slice<Ast::Symbol*> resolved_properties{};
+    Slice<Symbol*> resolved_properties{};
     HashMap<Str, WideningContext*> child_contexts{};
     HashMap<Type*, Type*> widened_types{};
     WideningContext* get_child_context(Str property_name);
 };
 
 struct VarianceStackEntry {
-    P<Ast::Symbol> symbol{};
+    P<Symbol> symbol{};
     Slice<Type*> type_parameters{};
 };
 
@@ -325,7 +329,7 @@ struct ResolvingObjectType {
     P<Type> t{};
     P<TypeMapper> mapper{};
     Slice<Type*> base_types{};
-    P<Ast::SymbolMap> resolved_members{};
+    P<SymbolMap> resolved_members{};
 };
 
 struct Signature {
@@ -333,28 +337,28 @@ struct Signature {
     SignatureFlags flags{};
     i32 min_argument_count{};
     i32 resolved_min_argument_count{};
-    P<Ast::Node> declaration_{};
-    Arr<Ast::Symbol*> parameters{};
+    P<Node> declaration_{};
+    Arr<Symbol*> parameters{};
     P<Type> resolved_return_type{};
     P<Signature> target{};
     P<TypeMapper> mapper{};
     P<SignatureExtra> extra{};
     SignatureExtra* ensure_extra(Checker* c);
     void set_type_parameters(Checker* c, Slice<Type*> types);
-    void set_this_parameter(Checker* c, Ast::Symbol* parameter);
+    void set_this_parameter(Checker* c, Symbol* parameter);
     TypePredicate* get_resolved_type_predicate(Checker* c);
     void set_resolved_type_predicate(Checker* c, TypePredicate* predicate);
-    CompositeSignature* get_composite();
+    CompositeSignature* get_composite() { return extra ? +extra->composite : nullptr; }
     void set_composite(Checker* c, CompositeSignature* composite);
-    Type* get_isolated_signature_type();
-    Slice<Type*> type_parameters();
-    Ast::Node* declaration() { return declaration_; }
-    Ast::Symbol* this_parameter();
+    Type* get_isolated_signature_type() { return extra ? +extra->isolated_signature_type : nullptr; }
+    Slice<Type*> type_parameters() { return extra ? Slice<Type*>(extra->type_parameters) : nullptr; }
+    Node* declaration() { return declaration_; }
+    Symbol* this_parameter() { return extra ? +extra->this_parameter : nullptr; }
 };
 
 struct SignatureExtra {
     Arr<Type*> type_parameters{};
-    P<Ast::Symbol> this_parameter{};
+    P<Symbol> this_parameter{};
     P<TypePredicate> resolved_type_predicate{};
     P<Type> isolated_signature_type{};
     P<CompositeSignature> composite{};
@@ -364,9 +368,9 @@ struct IndexInfo {
     P<Type> key_type{};
     P<Type> value_type{};
     bool is_readonly{};
-    P<Ast::Node> declaration{};
-    P<Ast::Symbol> index_symbol{};
-    Slice<Ast::Node*> components{};
+    P<Node> declaration{};
+    P<Symbol> index_symbol{};
+    Slice<Node*> components{};
 };
 
 struct Type {
@@ -377,27 +381,27 @@ struct Type {
     bool long_inference{};
     bool kept_inference{};
     CheckerRef checker{};
-    P<Ast::Symbol> symbol_{};
+    P<Symbol> symbol_{};
     P<TypeAlias> alias{};
     TypeFlags flags() { return flags_; }
     ObjectFlags object_flags() { return object_flags_; }
-    IntrinsicType* as_intrinsic_type();
-    LiteralType* as_literal_type();
+    IntrinsicType* as_intrinsic_type() { return cast_type<IntrinsicType>(this, TypeKindIntrinsic); }
+    LiteralType* as_literal_type() { return cast_type<LiteralType>(this, TypeKindLiteral); }
     UniqueESSymbolType* as_unique_es_symbol_type();
-    TupleType* as_tuple_type();
+    TupleType* as_tuple_type() { return cast_type<TupleType>(this, TypeKindTuple); }
     InstantiationExpressionType* as_instantiation_expression_type();
-    MappedType* as_mapped_type();
-    ReverseMappedType* as_reverse_mapped_type();
-    EvolvingArrayType* as_evolving_array_type();
-    TypeParameter* as_type_parameter();
-    UnionType* as_union_type();
-    IntersectionType* as_intersection_type();
-    IndexType* as_index_type();
-    IndexedAccessType* as_indexed_access_type();
+    MappedType* as_mapped_type() { return cast_type<MappedType>(this, TypeKindMapped); }
+    ReverseMappedType* as_reverse_mapped_type() { return cast_type<ReverseMappedType>(this, TypeKindReverseMapped); }
+    EvolvingArrayType* as_evolving_array_type() { return cast_type<EvolvingArrayType>(this, TypeKindEvolvingArray); }
+    TypeParameter* as_type_parameter() { return cast_type<TypeParameter>(this, TypeKindTypeParameter); }
+    UnionType* as_union_type() { return cast_type<UnionType>(this, TypeKindUnion); }
+    IntersectionType* as_intersection_type() { return cast_type<IntersectionType>(this, TypeKindIntersection); }
+    IndexType* as_index_type() { return cast_type<IndexType>(this, TypeKindIndex); }
+    IndexedAccessType* as_indexed_access_type() { return cast_type<IndexedAccessType>(this, TypeKindIndexedAccess); }
     TemplateLiteralType* as_template_literal_type();
-    StringMappingType* as_string_mapping_type();
-    SubstitutionType* as_substitution_type();
-    ConditionalType* as_conditional_type();
+    StringMappingType* as_string_mapping_type() { return cast_type<StringMappingType>(this, TypeKindStringMapping); }
+    SubstitutionType* as_substitution_type() { return cast_type<SubstitutionType>(this, TypeKindSubstitution); }
+    ConditionalType* as_conditional_type() { return cast_type<ConditionalType>(this, TypeKindConditional); }
     ConstrainedType* as_constrained_type();
     StructuredType* as_structured_type();
     ObjectType* as_object_type();
@@ -405,18 +409,18 @@ struct Type {
     InterfaceType* as_interface_type();
     UnionOrIntersectionType* as_union_or_intersection_type();
     Slice<Type*> distributed();
-    Type* target();
+    INLINE Type* target() { return flags_ & TypeFlagsObject ? as_object_type()->target_.get() : other_target(); }
     SLOW Type* other_target();
     TypeMapper* mapper();
     SLOW TypeMapper* other_mapper();
     Slice<Type*> types();
-    InterfaceType* target_interface_type();
-    TupleType* target_tuple_type();
-    Ast::Symbol* symbol() { return symbol_; }
+    InterfaceType* target_interface_type() { return as_type_reference()->target_->as_interface_type(); }
+    TupleType* target_tuple_type() { return as_type_reference()->target_->as_tuple_type(); }
+    Symbol* symbol() { return symbol_; }
 };
 
 struct TypeBase : Type {
-    Type* as_type();
+    Type* as_type() { return &static_cast<Type&>(*this); }
 };
 
 struct LiteralType : TypeBase {
@@ -430,23 +434,23 @@ struct ConstrainedType : TypeBase {
 };
 
 struct StructuredType : ConstrainedType {
-    P<Ast::SymbolMap> members{};
-    Arr<Ast::Symbol*> properties{};
+    P<SymbolMap> members{};
+    Arr<Symbol*> properties{};
     P<StructuredTypeExtra> extra{};
     StructuredType* as_structured_type() { return this; }
     Slice<Signature*> call_signatures();
     Slice<Signature*> construct_signatures();
-    Ast::SymbolMap* member_names();
-    Ast::Symbol* get_member(Str name);
-    Ast::Symbol* get_member_at(int index);
+    SymbolMap* member_names();
+    Symbol* get_member(Str name);
+    Symbol* get_member_at(int index);
     bool has_member(Str name);
-    Ast::SymbolMap* get_members();
-    Ast::Symbol* get_property_at(int index);
-    Slice<Ast::Symbol*> get_properties();
+    SymbolMap* get_members();
+    Symbol* get_property_at(int index);
+    Slice<Symbol*> get_properties();
     bool has_properties();
     LazyState* get_lazy_state();
-    Slice<Signature*> get_signatures();
-    Slice<IndexInfo*> get_index_infos();
+    Slice<Signature*> get_signatures() { return extra ? Slice<Signature*>(extra->signatures) : nullptr; }
+    Slice<IndexInfo*> get_index_infos() { return extra ? Slice<IndexInfo*>(extra->index_infos) : nullptr; }
     StructuredTypeExtra* ensure_extra();
 };
 
@@ -457,7 +461,7 @@ struct ObjectType : StructuredType {
 };
 
 struct TypeReference : ObjectType {
-    P<Ast::Node> node{};
+    P<Node> node{};
     Arr<Type*> resolved_type_arguments{};
     P<LazyState> lazy{};
 };
@@ -470,7 +474,7 @@ struct InterfaceType : TypeReference {
     bool declared_members_resolved{};
     P<Type> resolved_base_constructor_type{};
     Arr<Type*> resolved_base_types{};
-    P<Ast::SymbolMap> declared_members{};
+    P<SymbolMap> declared_members{};
     Arr<Signature*> declared_call_signatures{};
     Arr<Signature*> declared_construct_signatures{};
     Arr<IndexInfo*> declared_index_infos{};
@@ -480,7 +484,7 @@ struct InterfaceType : TypeReference {
 };
 
 struct MappedType : ObjectType {
-    P<Ast::MappedTypeNode> declaration{};
+    P<MappedTypeNode> declaration{};
     P<Type> type_parameter{};
     P<Type> constraint_type{};
     P<Type> name_type{};
@@ -492,9 +496,9 @@ struct MappedType : ObjectType {
 
 struct UnionOrIntersectionType : StructuredType {
     Arr<Type*> types_{};
-    P<Ast::SymbolMap> property_cache{};
-    P<Ast::SymbolMap> property_cache_without_function_property_augment{};
-    Arr<Ast::Symbol*> resolved_properties{};
+    P<SymbolMap> property_cache{};
+    P<SymbolMap> property_cache_without_function_property_augment{};
+    Arr<Symbol*> resolved_properties{};
 };
 
 struct UnionType : UnionOrIntersectionType {
@@ -570,43 +574,43 @@ struct BaseMember {
 
 struct MemberLayout {
     u32 id{};
-    P<Ast::SymbolMap> members{};
+    P<SymbolMap> members{};
     Arr<BaseMember> bases{};
-    Arr<Ast::Symbol*> layout_properties{};
+    Arr<Symbol*> layout_properties{};
 };
 
 struct MappedSymbolLinkStore {
-    MappedSymbolLinks* get(Checker* c, Ast::Symbol* symbol);
-    bool has(Checker* c, Ast::Symbol* symbol);
+    MappedSymbolLinks* get(Checker* c, Symbol* symbol);
+    bool has(Checker* c, Symbol* symbol);
 };
 
 template <class V> struct SymbolLinkStore {
     using R = Stored<V>*;
-    Ast::SymbolIdGenerator gen{};
-    Core::LinkStore<u64, V> links{};
-    Core::PagedLinkStore<V> pages{};
-    R get(Ast::Symbol* symbol);
-    COLD R first(Ast::Symbol* symbol);
-    R known(Ast::Symbol* symbol);
-    bool has(Ast::Symbol* symbol);
-    R try_get(Ast::Symbol* symbol);
+    SymbolIdGenerator gen{};
+    LinkStore<u64, V> links{};
+    PagedLinkStore<V> pages{};
+    R get(Symbol* symbol);
+    COLD R first(Symbol* symbol);
+    R known(Symbol* symbol);
+    bool has(Symbol* symbol);
+    R try_get(Symbol* symbol);
 };
 
 struct NodeLinks {
     NodeCheckFlags flags{};
-    Core::Tristate declaration_requires_scope_change{};
+    Tristate declaration_requires_scope_change{};
     bool has_reported_statement_in_ambient_context{};
 };
 
 template <class V> struct NodeLinkStore {
     using R = Stored<V>*;
-    Ast::NodeIdGenerator gen{};
-    Core::LinkStore<u64, V> links{};
-    Core::PagedLinkStore<V> pages{};
-    R get(Ast::Node* node);
-    COLD R first(Ast::Node* node);
-    bool has(Ast::Node* node);
-    R try_get(Ast::Node* node);
+    NodeIdGenerator gen{};
+    LinkStore<u64, V> links{};
+    PagedLinkStore<V> pages{};
+    R get(Node* node);
+    COLD R first(Node* node);
+    bool has(Node* node);
+    R try_get(Node* node);
 };
 
 struct SignatureLinks {
@@ -616,7 +620,7 @@ struct SignatureLinks {
 };
 
 struct SymbolNodeLinks {
-    P<Ast::Symbol> resolved_symbol{};
+    P<Symbol> resolved_symbol{};
 };
 
 struct TypeNodeLinks {
@@ -651,41 +655,41 @@ struct SwitchStatementLinks {
 struct JsxElementLinks {
     JsxFlags jsx_flags{};
     P<Type> resolved_jsx_element_attributes_type{};
-    P<Ast::Symbol> jsx_namespace{};
-    P<Ast::Symbol> jsx_implicit_import_container{};
-    P<Ast::Node> first_jsx_tag_in_file{};
+    P<Symbol> jsx_namespace{};
+    P<Symbol> jsx_implicit_import_container{};
+    P<Node> first_jsx_tag_in_file{};
 };
 
 struct ComputedNameNodeLinks {
-    Core::Tristate has_name{};
+    Tristate has_name{};
     Str name{};
 };
 
 struct ValueSymbolLinks {
     P<Type> resolved_type{};
-    P<Ast::Symbol> target{};
+    P<Symbol> target{};
     P<TypeMapper> mapper{};
     P<ValueSymbolExtra> extra{};
     ValueSymbolExtra* ensure_extra(Checker* c);
-    Type* get_write_type();
-    Type* get_name_type();
-    Type* get_containing_type();
+    Type* get_write_type() { return extra ? +extra->write_type : nullptr; }
+    Type* get_name_type() { return extra ? +extra->name_type : nullptr; }
+    Type* get_containing_type() { return extra ? +extra->containing_type : nullptr; }
     void set_write_type(Checker* c, Type* typ);
     void set_name_type(Checker* c, Type* typ);
     void set_containing_type(Checker* c, Type* typ);
 };
 
-struct OwnSymbol : Ast::Symbol {
+struct OwnSymbol : Symbol {
     ValueSymbolLinks links{};
 };
 
 struct OwnSymbolWithData : OwnSymbol {
-    Ast::SymbolData own{};
+    SymbolData own{};
 };
 
 struct MappedSymbolLinks {
     P<Type> key_type{};
-    P<Ast::Symbol> synthetic_origin{};
+    P<Symbol> synthetic_origin{};
 };
 
 struct DeferredSymbolLinks {
@@ -695,25 +699,25 @@ struct DeferredSymbolLinks {
 };
 
 struct AliasSymbolLinks {
-    P<Ast::Symbol> immediate_target{};
-    P<Ast::Symbol> alias_target{};
+    P<Symbol> immediate_target{};
+    P<Symbol> alias_target{};
     bool referenced{};
-    P<Ast::Node> type_only_declaration{};
+    P<Node> type_only_declaration{};
 };
 
 struct ModuleSymbolLinks {
-    P<Ast::SymbolMap> resolved_exports{};
-    HashMap<Str, Ast::Node*> type_only_export_star_map{};
+    P<SymbolMap> resolved_exports{};
+    HashMap<Str, Node*> type_only_export_star_map{};
     bool exports_checked{};
 };
 
 struct LateBoundLinks {
-    P<Ast::Symbol> late_symbol{};
+    P<Symbol> late_symbol{};
 };
 
 struct ExportTypeLinks {
-    P<Ast::Symbol> target{};
-    P<Ast::Node> originating_import{};
+    P<Symbol> target{};
+    P<Node> originating_import{};
 };
 
 struct TypeAliasLinks {
@@ -746,27 +750,27 @@ struct MarkedAssignmentSymbolLinks {
 };
 
 struct ContainingSymbolLinks {
-    HashMap<Ast::NodeId, Slice<Ast::Symbol*>> extended_containers_by_file{};
-    Slice<Ast::Symbol*>* extended_containers{};
-    HashMap<AccessibleChainCacheKey, Slice<Ast::Symbol*>> accessible_chain_cache{};
+    HashMap<NodeId, Slice<Symbol*>> extended_containers_by_file{};
+    Slice<Symbol*>* extended_containers{};
+    HashMap<AccessibleChainCacheKey, Slice<Symbol*>> accessible_chain_cache{};
 };
 
 struct SourceFileLinks {
     bool type_checked{};
     bool unused_checked{};
-    P<Ast::Symbol> external_helpers_module{};
+    P<Symbol> external_helpers_module{};
     ExternalEmitHelpers requested_external_emit_helpers{};
-    Collections::OrderedSet<Ast::Node*> deferred_nodes{};
-    Slice<Ast::Node*> identifier_check_nodes{};
+    Collections::OrderedSet<Node*> deferred_nodes{};
+    Slice<Node*> identifier_check_nodes{};
     Str local_jsx_namespace{};
     Str local_jsx_fragment_namespace{};
-    P<Ast::Node> local_jsx_factory{};
-    P<Ast::Node> local_jsx_fragment_factory{};
+    P<Node> local_jsx_factory{};
+    P<Node> local_jsx_fragment_factory{};
     P<Type> jsx_fragment_type{};
 };
 
 struct DeclarationLinks {
-    Core::Tristate is_visible{};
+    Tristate is_visible{};
 };
 
 struct DeclarationFileLinks {
@@ -774,8 +778,8 @@ struct DeclarationFileLinks {
 };
 
 struct EmitResolverLinks {
-    Core::LinkStore<Ast::Node*, DeclarationLinks> declaration_links{};
-    Core::LinkStore<Ast::Node*, DeclarationFileLinks> declaration_file_links{};
+    LinkStore<Node*, DeclarationLinks> declaration_links{};
+    LinkStore<Node*, DeclarationFileLinks> declaration_file_links{};
 };
 
 using EvaluationWork =
@@ -788,11 +792,8 @@ struct Evaluation {
 };
 
 enum InferenceAction : u8 {
-    InferenceActionAliasArguments,
-    InferenceActionReferenceArguments,
-    InferenceActionConditionalType,
-    InferenceActionMappedTypes,
-    InferenceActionObjectTypes,
+    InferenceActionAliasArguments, InferenceActionReferenceArguments, InferenceActionConditionalType,
+    InferenceActionMappedTypes, InferenceActionObjectTypes,
 };
 
 struct InferenceCall {
@@ -809,41 +810,39 @@ struct Unfinished {
     ~Unfinished();
 };
 
-bool is_generic_tuple_type(Type* t);
-
 struct SharedFile {
     struct Task {
-        Ast::Node* node;
+        Node* node;
         bool is_deferred;
     };
     static inline std::atomic<int> idle{0};
-    Ast::SourceFile* file{};
+    SourceFile* file{};
     std::atomic<bool> is_done{false}, had_help{false};
     std::atomic<int> task_count{0};
     Sync_::Mutex mu{};
     Slice<Task> tasks{}, taken{};
-    Slice<Ast::Diagnostic*> found{}, found_globally{};
-    Slice<Ast::Diagnostic*> sure{};
+    Slice<Diagnostic*> found{}, found_globally{};
+    Slice<Diagnostic*> sure{};
     bool left_out{};
-    Slice<Ast::Node*> identifier_check_nodes{}, renamed_binding_elements{};
+    Slice<Node*> identifier_check_nodes{}, renamed_binding_elements{};
     void offer(Slice<Task> more);
     Task take(bool is_helper);
 };
 
 struct InheritanceInfo {
-    P<Ast::Symbol> prop{};
+    P<Symbol> prop{};
     P<Type> containing_type{};
 };
 
 struct ConstructorAccessibilityError {
-    Ast::ModifierFlags kind{};
+    ModifierFlags kind{};
     P<Type> declaring_class{};
 };
 
 struct CallState {
-    P<Ast::Node> node{};
-    Slice<Ast::Node*> type_arguments{};
-    Slice<Ast::Node*> args{};
+    P<Node> node{};
+    Slice<Node*> type_arguments{};
+    Slice<Node*> args{};
     Slice<Signature*> candidates{};
     CheckMode arg_check_mode{};
     bool is_single_non_generic_candidate{};
@@ -856,7 +855,7 @@ struct CallState {
 
 struct ExportCollision {
     Str specifier_text{};
-    Slice<Ast::Node*> exports_with_duplicate{};
+    Slice<Node*> exports_with_duplicate{};
 };
 
 struct KeyBuilder {
@@ -884,7 +883,7 @@ struct KeyBuilder {
     }
     INLINE void write_uint32(u32 v) { write(v); }
     INLINE void write_int(int v) { write(u64(v)); }
-    void write_symbol(Ast::Symbol* s) { write(u64(Ast::get_symbol_id(s))); }
+    void write_symbol(Symbol* s) { write(u64(get_symbol_id(s))); }
     INLINE void write_type(Type* t) { write(u64(t->id)); }
     void write_types(Slice<Type*> types) {
         write(u64(types.n) << 32 | (types.n ? types[0]->id : 0));
@@ -894,9 +893,9 @@ struct KeyBuilder {
     }
     void write_alias(TypeAlias* alias);
     void write_generic_type_references(Type* source, Type* target);
-    void write_node_id(Ast::NodeId id) { write(u64(id)); }
-    void write_node(Ast::Node* node) {
-        if (node) write_node_id(Ast::get_node_id(node));
+    void write_node_id(NodeId id) { write(u64(id)); }
+    void write_node(Node* node) {
+        if (node) write_node_id(get_node_id(node));
     }
 };
 
@@ -912,20 +911,21 @@ struct FlowType {
 };
 
 struct SharedFlow {
-    P<Ast::FlowNode> flow{};
+    P<FlowNode> flow{};
     FlowType flow_type{};
 };
 
 struct FlowState {
-    P<Ast::Node> reference{};
+    P<Node> reference{};
     u64 root = ~u64(0), names = ~u64(0);
     P<Type> declared_type{};
     P<Type> initial_type{};
-    P<Ast::Node> flow_container{};
+    P<Node> flow_container{};
     CacheHashKey ref_key{};
-    int depth{};
+    int depth{}, deepest{};
+    u32 start_doubts{};
     int shared_flow_start{};
-    Slice<Ast::FlowReduceLabelData*> reduce_labels{};
+    Slice<FlowReduceLabelData*> reduce_labels{};
     P<FlowState> next{};
 };
 
@@ -961,20 +961,20 @@ struct InferenceState {
 
 struct CompositeSymbolIdentity {
     bool is_constructor_node{};
-    Ast::SymbolId symbol_id{};
-    Ast::NodeId node_id{};
+    SymbolId symbol_id{};
+    NodeId node_id{};
     bool operator==(const CompositeSymbolIdentity&) const = default;
     u64 hash() const { return hash_all(is_constructor_node, symbol_id, node_id); }
 };
 
 struct TrackedSymbolArgs {
-    P<Ast::Symbol> symbol{};
-    P<Ast::Node> enclosing_declaration{};
-    Ast::SymbolFlags meaning{};
+    P<Symbol> symbol{};
+    P<Node> enclosing_declaration{};
+    SymbolFlags meaning{};
 };
 
 struct SerializedTypeEntry {
-    P<Ast::Node> node{};
+    P<Node> node{};
     bool truncating{};
     int added_length{};
     Slice<TrackedSymbolArgs*> tracked_symbols{};
@@ -995,7 +995,7 @@ struct NodeBuilderLinks {
 };
 
 struct ModuleSpecifierResult {
-    TsPath::ModuleSpecifier specifier{};
+    ModuleSpecifier specifier{};
     P<Type> import_attributes_type{};
 };
 
@@ -1012,189 +1012,55 @@ struct NodeBuilderContext {
     bool reported_diagnostic{};
     Nodebuilder::Flags flags{};
     Nodebuilder::InternalFlags internal_flags{};
-    P<Ast::Node> enclosing_declaration{};
-    P<Ast::SourceFile> enclosing_file{};
+    P<Node> enclosing_declaration{};
+    P<SourceFile> enclosing_file{};
     Slice<Type*> infer_type_parameters{};
     Collections::Set<TypeId> visited_types{};
     HashMap<CompositeSymbolIdentity, int> symbol_depth{};
     Slice<TrackedSymbolArgs*> tracked_symbols{};
     P<TypeMapper> mapper{};
-    Slice<Ast::Symbol*> reverse_mapped_stack{};
-    HashMap<Ast::SymbolId, Type*> enclosing_symbol_types{};
+    Slice<Symbol*> reverse_mapped_stack{};
+    HashMap<SymbolId, Type*> enclosing_symbol_types{};
     bool suppress_report_inference_fallback{};
-    HashMap<Ast::SymbolId, Ast::Symbol*> remapped_symbol_references{};
-    Collections::CopyOnWriteMap<TypeId, Ast::Identifier*> type_parameter_names{};
+    HashMap<SymbolId, Symbol*> remapped_symbol_references{};
+    Collections::CopyOnWriteMap<TypeId, Identifier*> type_parameter_names{};
     Collections::CopyOnWriteSet<Str> type_parameter_names_by_text{};
     Collections::CopyOnWriteMap<Str, int> type_parameter_names_by_text_next_name_count{};
-    Collections::CopyOnWriteSet<Ast::SymbolId> type_parameter_symbol_list{};
-};
-
-struct NodeBuilderImpl {
-    P<Ast::NodeFactory> f{};
-    P<Checker> ch{};
-    P<Printer::EmitContext> e{};
-    P<PseudoChecker::PseudoChecker> pc{};
-    Core::LinkStore<Ast::Node*, NodeBuilderLinks> links{};
-    Core::LinkStore<Ast::Symbol*, NodeBuilderSymbolLinks> symbol_links{};
-    P<NodeBuilderContext> ctx{};
-    P<Ast::NodeVisitor> clone_binding_name_visitor{};
-    Func<void()> save_restore_flags();
-    bool check_truncation_length();
-    Ast::Node* append_reference_to_type(Ast::Node* root, Ast::Node* ref);
-    Ast::Node* create_elided_information_placeholder();
-    Ast::Node* create_elided_types(int count);
-    Ast::NodeList* map_to_type_nodes(Slice<Type*> list, bool is_bare_list);
-    Ast::Node* serialize_type_name(Ast::Node* node, bool is_type_of, Ast::NodeList* type_arguments);
-    bool type_node_is_equivalent_to_type(Ast::Node* annotated_declaration, Type* t, Type* type_from_type_node);
-    bool can_reuse_existing_js_type_node(Ast::Node* existing, Type* t);
-    Ast::Symbol* try_get_resolved_symbol_from_type_node(Ast::Node* node);
-    bool existing_type_node_is_not_reference_or_is_reference_with_compatible_type_argument_count(Ast::Node* existing,
-                                                                                                 Type* t);
-    Ast::Node* try_reuse_existing_non_parameter_type_node(Ast::Node* existing, Type* t, Ast::Node* host,
-                                                          Type* annotation_type);
-    Type* get_resolved_type_without_abstract_construct_signatures(StructuredType* t);
-    Ast::Node* create_entity_name_from_symbol_chain(Slice<Ast::Symbol*> chain, int index);
-    Ast::Node* symbol_to_entity_name_node(Ast::Symbol* symbol);
-    Ast::Node* symbol_to_type_node(Ast::Symbol* symbol, Ast::SymbolFlags mask, Ast::NodeList* type_arguments);
-    Ast::Node* create_access_from_symbol_chain(Slice<Ast::Symbol*> chain, int index, int stopper,
-                                               Ast::NodeList* override_type_arguments);
-    Ast::Node* symbol_to_expression(Ast::Symbol* symbol, Ast::SymbolFlags mask);
-    Ast::Node* symbol_to_expression_worker(Ast::Symbol* symbol, Ast::SymbolFlags mask);
-    Ast::Node* create_expression_from_symbol_chain(Slice<Ast::Symbol*> chain, int index);
-    Str get_name_of_symbol_from_name_type(Ast::Symbol* symbol);
-    Str get_name_of_symbol_as_written(Ast::Symbol* symbol);
-    Slice<Type*> get_type_parameters_of_class_or_interface(Ast::Symbol* symbol);
-    Ast::NodeList* lookup_type_parameter_nodes(Slice<Ast::Symbol*> chain, int index);
-    Slice<Ast::Symbol*> lookup_symbol_chain(Ast::Symbol* symbol, Ast::SymbolFlags meaning, bool yield_module_symbol);
-    Slice<Ast::Symbol*> lookup_symbol_chain_worker(Ast::Symbol* symbol, Ast::SymbolFlags meaning,
-                                                   bool yield_module_symbol);
-    Slice<Ast::Symbol*> get_symbol_chain(Ast::Symbol* symbol, Ast::SymbolFlags meaning, bool end_of_chain,
-                                         bool yield_module_symbol);
-    int sort_by_best_name(SortedSymbolNamePair a, SortedSymbolNamePair b);
-    ModuleSpecifierResult get_specifier_for_module_symbol(Ast::Symbol* symbol, Core::ModuleKind override_import_mode);
-    ModuleSpecifierResult module_specifier_result_for_symbol(ModuleSpecifierResult result, Type* import_attributes_type,
-                                                             Ast::Symbol* symbol);
-    bool module_specifier_resolves_to_symbol(TsPath::ModuleSpecifier specifier, Type* import_attributes_type,
-                                             Ast::Symbol* symbol);
-    Ast::Node* create_import_attributes_for_module_specifier(ModuleSpecifierResult result,
-                                                             Core::ModuleKind import_mode_override);
-    Ast::Node* type_parameter_to_declaration_with_constraint(Type* type_parameter, Ast::Node* constraint_node);
-    Ast::Node* set_text_range(Ast::Node* node, Ast::Node* location);
-    bool type_parameter_shadows_other_type_parameter_in_scope(Str name, Type* type_parameter);
-    Ast::Identifier* type_parameter_to_name(Type* type_parameter);
-    bool is_mapped_type_homomorphic(Type* mapped);
-    bool is_homomorphic_mapped_type_with_non_homomorphic_instantiation(MappedType* mapped);
-    Ast::Node* create_mapped_type_node_from_type(Type* t);
-    Ast::Node* type_predicate_to_type_predicate_node(TypePredicate* predicate);
-    Ast::Node* type_to_type_node_helper_with_possible_reusable_type_node(Type* t, Ast::Node* type_node);
-    Ast::Node* type_parameter_to_declaration(Type* parameter);
-    Slice<Ast::Node*> type_parameters_to_type_parameter_declarations(Ast::Symbol* symbol);
-    Ast::Node* symbol_to_parameter_declaration(Ast::Symbol* parameter_symbol);
-    Ast::Node* parameter_to_parameter_declaration_name(Ast::Symbol* parameter_symbol, Ast::Node* parameter_declaration);
-    Ast::Node* clone_binding_name(Ast::Node* node);
-    Ast::Node* serialize_type_for_expression(Ast::Node* expr);
-    Ast::Node* serialize_inferred_return_type_for_signature(Signature* signature, Type* return_type);
-    Ast::Node* signature_to_signature_declaration_helper(Signature* signature, Ast::Kind kind,
-                                                         SignatureToSignatureDeclarationOptions* options);
-    Ast::Node* try_get_this_parameter_declaration(Signature* signature);
-    Ast::Node* serialize_return_type_for_signature(Signature* signature, bool try_reuse);
-    bool is_trivially_serializable_computed_name(Ast::Node* e);
-    Slice<Ast::Node*> index_info_to_object_computed_names_or_signature_declaration(IndexInfo* index_info,
-                                                                                   Ast::Node* type_node);
-    Ast::Node* index_info_to_index_signature_declaration_helper(IndexInfo* index_info, Ast::Node* type_node);
-    Ast::Node* serialize_type_for_declaration(Ast::Node* declaration, Type* t, Ast::Symbol* symbol, bool try_reuse);
-    Ast::Node* type_to_type_node_without_reports(Type* t);
-    bool should_use_placeholder_for_property(Ast::Symbol* property_symbol);
-    void track_computed_name(Ast::Node* access_expression, Ast::Node* enclosing_declaration);
-    Ast::Node* create_property_name_node_for_identifier_or_literal(Str name, bool single_quote, bool string_named,
-                                                                   bool is_method, Ast::Symbol* symbol);
-    bool is_string_named(Ast::Node* d);
-    bool is_single_quoted_string_named(Ast::Node* d);
-    Ast::Node* get_property_name_node_for_symbol(Ast::Symbol* symbol, Ast::Node* enclosing_declaration);
-    Ast::Node* get_property_name_node_for_symbol_from_name_type(Ast::Symbol* symbol, Ast::Node* enclosing_declaration,
-                                                                bool single_quote, bool string_named, bool is_method);
-    Slice<Ast::Node*> add_property_to_element_list(Ast::Symbol* property_symbol, Slice<Ast::Node*> type_elements);
-    Ast::NodeList* create_type_nodes_from_resolved_type(StructuredType* resolved_type);
-    Ast::Node* create_type_node_from_object_type(Type* t);
-    Tup2<bool, Ast::Symbol*> should_write_type_of_function_symbol(Ast::Symbol* symbol, TypeId type_id);
-    Ast::Node* create_anonymous_type_node(Type* t);
-    Tup2<bool, Ast::Symbol*> should_emit_type_of_symbol(Ast::SymbolFlags is_instance_type, Ast::Symbol* symbol,
-                                                        TypeId type_id);
-    Type* get_type_from_type_node(Ast::Node* node, bool no_mapped_types);
-    Ast::Node* type_to_type_node_or_circularity_elision(Type* t);
-    Ast::Node* conditional_type_to_type_node(Type* _t);
-    Ast::Symbol* get_parent_symbol_of_type_parameter(TypeParameter* type_parameter);
-    Ast::Node* array_or_tuple_type_to_node(Type* t);
-    Ast::Node* type_reference_to_type_node(Type* t);
-    Ast::Node* visit_and_transform_type(Type* t, Func<Ast::Node*(NodeBuilderImpl*, Type*)> transform);
-    Ast::Node* type_to_type_node(Type* t);
-    Ast::Node* new_string_literal(Str text);
-    Ast::Node* new_string_literal_ex(Str text, bool is_single_quote);
-    void set_display_type_arguments_if_any(Ast::Node* node, Ast::NodeList* type_arguments);
-    Ast::NodeList* reference_type_arguments(Ast::Node* name, Ast::NodeList* type_arguments);
-    Ast::NodeList* lookup_instantiated_type_argument_nodes(Slice<Ast::Symbol*> chain, int index);
-    Ast::NodeList* lookup_expression_chain_type_argument_nodes(Slice<Ast::Symbol*> chain, int index);
-    bool should_write_type_parameters_in_qualified_name(Slice<Ast::Symbol*> chain, int index);
-    Func<void()> add_symbol_type_to_context(Ast::Symbol* symbol, Type* t);
-    Tup2<Slice<Ast::Symbol*>, Func<void()>> enter_signature_scope(Signature* signature);
-    Func<void()> enter_new_scope(Ast::Node* declaration, Slice<Ast::Symbol*> expanded_params,
-                                 Slice<Type*> type_parameters, Slice<Ast::Symbol*> original_parameters,
-                                 TypeMapper* mapper);
-    Ast::Node* reuse_node(Ast::Node* node);
-    Ast::Node* reuse_name(Ast::Node* node, bool is_method);
-    Ast::Node* reuse_type_node(Ast::Node* node);
-    RecoveryBoundary* create_recovery_boundary();
-    bool finalize_boundary(RecoveryBoundary* bound);
-    Ast::Node* try_reuse_existing_node_helper(Ast::Node* existing);
-    Str get_module_specifier_override(Ast::Node* parent, Ast::Node* lit);
-    Ast::Node* rewrite_module_specifier(Ast::Node* parent, Ast::Node* lit);
-    Ast::Node* get_enclosing_declaration_ignoring_fake_scope();
-    Ast::Node* pseudo_type_to_node_with_checker_fallback(PseudoChecker::PseudoType* t, Type* checker_type);
-    Ast::Node* pseudo_type_to_node(PseudoChecker::PseudoType* t);
-    Ast::NodeList* pseudo_type_parameters_to_node_list(Slice<Ast::TypeParameterDeclaration*> params);
-    Ast::NodeList* pseudo_parameters_to_node_list(Slice<PseudoChecker::PseudoParameter*> params);
-    Ast::Node* pseudo_parameter_to_node(PseudoChecker::PseudoParameter* p);
-    bool pseudo_type_equivalent_to_type(PseudoChecker::PseudoType* t, Type* type_, bool is_optional_annotated,
-                                        bool report_errors);
-    bool pseudo_parameters_equivalent_to_parameters(Slice<PseudoChecker::PseudoParameter*> params,
-                                                    Signature* target_sig, bool report_errors,
-                                                    Ast::Node* non_param_error_location);
-    bool pseudo_return_type_matches_predicate(PseudoChecker::PseudoType* rt, TypePredicate* predicate);
-    Type* pseudo_type_to_type(PseudoChecker::PseudoType* t);
+    Collections::CopyOnWriteSet<SymbolId> type_parameter_symbol_list{};
 };
 
 struct SortedSymbolNamePair {
-    P<Ast::Symbol> sym{};
+    P<Symbol> sym{};
     Str name{};
 };
 
 struct SignatureToSignatureDeclarationOptions {
-    Slice<Ast::Node*> modifiers{};
-    P<Ast::Node> name{};
-    P<Ast::Node> question_token{};
+    Slice<Node*> modifiers{};
+    P<Node> name{};
+    P<Node> question_token{};
 };
 
 struct JsxElaborationElement {
-    P<Ast::Node> error_node{};
-    P<Ast::Node> inner_expression{};
+    P<Node> error_node{};
+    P<Node> inner_expression{};
     P<Type> name_type{};
-    Func<Ast::Diagnostic*(Ast::Node*)> create_diagnostic{};
+    Func<Diagnostic*(Node*)> create_diagnostic{};
 };
 
 struct NodeBuilder {
     Slice<NodeBuilderContext*> ctx_stack{};
     P<NodeBuilderImpl> impl{};
-    void enter_context(Ast::Node* enclosing_declaration, Nodebuilder::Flags flags,
-                       Nodebuilder::InternalFlags internal_flags, Nodebuilder::SymbolTracker* tracker);
+    void enter_context(Node* enclosing_declaration, Nodebuilder::Flags flags, Nodebuilder::InternalFlags internal_flags,
+                       Nodebuilder::SymbolTracker* tracker);
     bool exit_context();
     template <class F>
-    auto build(Ast::Node* enclosing_declaration, Nodebuilder::Flags flags, Nodebuilder::InternalFlags internal_flags,
+    auto build(Node* enclosing_declaration, Nodebuilder::Flags flags, Nodebuilder::InternalFlags internal_flags,
                Nodebuilder::SymbolTracker* tracker, const F& write) {
         enter_context(enclosing_declaration, flags, internal_flags, tracker);
         auto result = write(+impl);
         return exit_context() ? result : nullptr;
     }
-    Str text(Ast::Node* node, Ast::Node* enclosing_declaration);
+    Str text(Node* node, Node* enclosing_declaration);
 };
 
 template <class V> struct ClearableMapEntry {
@@ -1205,7 +1071,7 @@ template <class V> struct ClearableMapEntry {
 
 struct LocalsRecord {
     Str name{};
-    P<Ast::Symbol> old_symbol{};
+    P<Symbol> old_symbol{};
 };
 
 struct OriginalRecoveryScopeState {
@@ -1218,39 +1084,39 @@ struct SimpleTypeMapper : TypeMapperBase {
     P<Type> source{};
     P<Type> target{};
     Type* map(Type* t);
-    bool maps_this_only();
+    bool maps_this_only() { return is_this_type_parameter(source); }
 };
 
 struct ArrayTypeMapper : TypeMapperBase {
     Arr<Type*> sources{};
     Arr<Type*> targets{};
     Type* map(Type* t);
-    bool maps_this_only();
+    bool maps_this_only() { return len(sources) == 1 && is_this_type_parameter(sources[0]); }
 };
 
 struct ArrayToSingleTypeMapper : TypeMapperBase {
     Arr<Type*> sources{};
     P<Type> target{};
     Type* map(Type* t);
-    bool maps_this_only();
+    bool maps_this_only() { return len(sources) == 1 && is_this_type_parameter(sources[0]); }
 };
 
 struct DeferredTypeMapper : TypeMapperBase {
     Arr<Type*> sources{};
     Arr<Func<Type*()>> targets{};
     Type* map(Type* t);
-    bool maps_this_only();
+    bool maps_this_only() { return len(sources) == 1 && is_this_type_parameter(sources[0]); }
 };
 
 struct FunctionTypeMapper : TypeMapperBase {
     Func<Type*(Type*)> fn{};
-    Type* map(Type* t);
+    Type* map(Type* t) { return fn(t); }
 };
 
 struct MergedTypeMapper : TypeMapperBase {
     P<TypeMapper> m1{};
     P<TypeMapper> m2{};
-    Type* map(Type* t);
+    Type* map(Type* t) { return m2->map(m1->map(t)); }
 };
 
 struct CompositeTypeMapper : TypeMapperBase {
@@ -1273,50 +1139,50 @@ struct Relation {
 
 struct ErrorState {
     P<ErrorChain> error_chain{};
-    Slice<Ast::Diagnostic*> related_info{};
+    Slice<Diagnostic*> related_info{};
 };
 
 struct ErrorChain {
     P<ErrorChain> next{};
-    Diagnostics::Message* message{};
+    Message* message{};
     Slice<Any> args{};
 };
 
 struct ExternalModuleContainerIndex {
     bool complete{};
-    HashMap<Ast::Symbol*, Slice<Ast::Symbol*>> containers_by_target{};
-    HashMap<Ast::Symbol*, int> module_order{};
-    void add(Ast::Symbol* target, Ast::Symbol* container);
+    HashMap<Symbol*, Slice<Symbol*>> containers_by_target{};
+    HashMap<Symbol*, int> module_order{};
+    void add(Symbol* target, Symbol* container);
 };
 
 struct AccessibleSymbolChainContext {
-    P<Ast::Symbol> symbol{};
-    P<Ast::Node> enclosing_declaration{};
-    Ast::SymbolFlags meaning{};
-    HashMap<Ast::SymbolId, HashMap<SymbolTableID, Unit>> visited_symbol_tables_map{};
+    P<Symbol> symbol{};
+    P<Node> enclosing_declaration{};
+    SymbolFlags meaning{};
+    HashMap<SymbolId, HashMap<SymbolTableID, Unit>> visited_symbol_tables_map{};
 };
 
 struct SymbolTrackerImpl : Nodebuilder::SymbolTracker {
     P<NodeBuilderContext> context{};
     P<Nodebuilder::SymbolTracker> inner{};
     bool disable_track_symbol{};
-    bool track_symbol(Ast::Symbol* symbol, Ast::Node* enclosing_declaration, Ast::SymbolFlags meaning);
+    bool track_symbol(Symbol* symbol, Node* enclosing_declaration, SymbolFlags meaning);
     void report(Nodebuilder::Problem problem, Str name, Str symbol_name);
-    void report_inference_fallback(Ast::Node* node);
+    void report_inference_fallback(Node* node);
 };
 
 struct AccessibleChainCacheKey {
-    P<Ast::Node> location{};
-    Ast::SymbolFlags meaning{};
+    P<Node> location{};
+    SymbolFlags meaning{};
     bool operator==(const AccessibleChainCacheKey&) const = default;
     u64 hash() const { return hash_all(location, meaning); }
 };
 
 struct TypeAlias {
-    P<Ast::Symbol> symbol_{};
+    P<Symbol> symbol_{};
     Arr<Type*> type_arguments_{};
-    Ast::Node* to_type_reference_node(NodeBuilderImpl* b);
-    static Ast::Symbol* symbol(TypeAlias*);
+    Node* to_type_reference_node(NodeBuilderImpl* b);
+    static Symbol* symbol(TypeAlias* a) { return a ? +a->symbol_ : nullptr; }
     static Slice<Type*> type_arguments(TypeAlias*);
 };
 
@@ -1338,7 +1204,7 @@ struct UniqueESSymbolType : TypeBase {
 
 struct TupleElementInfo {
     ElementFlags flags{};
-    P<Ast::Node> labeled_declaration{};
+    P<Node> labeled_declaration{};
     bool operator==(const TupleElementInfo&) const = default;
     u64 hash() const { return hash_all(flags, labeled_declaration); }
 };
@@ -1352,7 +1218,7 @@ struct TupleType : InterfaceType {
 };
 
 struct InstantiationExpressionType : ObjectType {
-    P<Ast::Node> node{};
+    P<Node> node{};
 };
 
 struct ReverseMappedType : ObjectType {
@@ -1386,7 +1252,7 @@ struct SubstitutionType : ConstrainedType {
 };
 
 struct ConditionalRoot {
-    P<Ast::ConditionalTypeNode> node{};
+    P<ConditionalTypeNode> node{};
     P<Type> check_type{};
     P<Type> extends_type{};
     bool is_distributive{};
@@ -1409,13 +1275,13 @@ struct TypePredicate {
 };
 
 struct LanguageFeatureMinimumTargetMap {
-    Core::ScriptTarget async_functions{};
-    Core::ScriptTarget for_await_of{};
-    Core::ScriptTarget async_generators{};
-    Core::ScriptTarget object_spread_rest{};
-    Core::ScriptTarget private_names_and_class_static_blocks{};
-    Core::ScriptTarget using_and_await_using{};
-    Core::ScriptTarget class_and_class_element_decorators{};
+    ScriptTarget async_functions{};
+    ScriptTarget for_await_of{};
+    ScriptTarget async_generators{};
+    ScriptTarget object_spread_rest{};
+    ScriptTarget private_names_and_class_static_blocks{};
+    ScriptTarget using_and_await_using{};
+    ScriptTarget class_and_class_element_decorators{};
 };
 
 struct Anon3 {
@@ -1445,106 +1311,38 @@ constexpr int no_truncation_maximum_truncation_length = 1000000;
 constexpr int MAX_REVERSE_MAPPED_NESTING_INSPECTION_DEPTH = 3;
 constexpr Str external_helpers_module_name_text = "tslib";
 extern Func<HashMap<Str, Slice<FeatureMapEntry>>()> get_feature_map;
-extern Func<HashMap<Str, Ast::Symbol*>()> primitive_type_alias_suggestions;
-SLOW bool is_static_private_identifier(Ast::Symbol* s);
-bool is_compound_like_assignment(Ast::Node* assignment);
-bool is_shorthand_ambient_module(Ast::Node* node);
-bool is_private_within_ambient(Ast::Node* node);
+extern Func<HashMap<Str, Symbol*>()> primitive_type_alias_suggestions;
+SLOW bool is_static_private_identifier(Symbol* s);
+bool is_compound_like_assignment(Node* assignment);
+bool is_shorthand_ambient_module(Node* node);
+bool is_private_within_ambient(Node* node);
 SLOW int compare_types_with_equal_flags(Type* t1, Type* t2);
 int get_sort_order_flags(Type* t);
 int compare_type_names(Type* t1, Type* t2);
-Ast::Symbol* get_type_name_symbol(Type* t);
-int compare_tuple_types(TupleType* t1, TupleType* t2);
-int compare_element_labels(Ast::Node* n1, Ast::Node* n2);
-int compare_type_lists(Slice<Type*> s1, Slice<Type*> s2);
-int compare_type_mappers(TypeMapper* m1, TypeMapper* m2);
+int compare_element_labels(Node* n1, Node* n2);
 TypeMapperKind comparable_mapper_kind(TypeMapperKind kind);
-Ast::ModifierFlags get_declaration_modifier_flags_from_symbol_ex(Ast::Symbol* s, bool is_write);
-SLOW Ast::ModifierFlags other_modifier_flags_from_symbol(Ast::Symbol* s, bool is_write);
-Ast::ModifierFlags modifier_flags_of_member(Ast::Symbol* s, Ast::Node* declaration);
+ModifierFlags get_declaration_modifier_flags_from_symbol_ex(Symbol* s, bool is_write);
+SLOW ModifierFlags other_modifier_flags_from_symbol(Symbol* s, bool is_write);
+ModifierFlags modifier_flags_of_member(Symbol* s, Node* declaration);
 bool is_shift_operator_or_higher(Ast::Kind kind);
-bool is_variable_declaration_in_variable_statement(Ast::Node* node);
+bool is_variable_declaration_in_variable_statement(Node* node);
 bool is_late_bound_name(Str name);
 Str pseudo_big_int_to_string(JsNum::PseudoBigInt value);
-int count_global_symbols(Slice<Ast::SourceFile*> files);
-Ast::Node* get_global_type_declaration(Ast::Symbol* symbol);
-bool is_primitive_type_name(Str s);
-bool is_es2015_or_later_constructor_name(Str s);
-bool is_immediately_used_in_initializer_of_block_scoped_variable(Ast::Node* declaration, Ast::Node* usage,
-                                                                 Ast::Node* decl_container);
-bool is_same_scope_descendent_of(Ast::Node* initial, Ast::Node* parent, Ast::Node* stop_at);
-bool is_property_immediately_referenced_within_declaration(Ast::Node* declaration, Ast::Node* usage,
-                                                           bool stop_at_any_property_declaration);
-bool is_instance_property_with_initializer_or_private_identifier_property(Ast::Node* n);
-bool super_call_is_root_level_in_constructor(Ast::Node* super_call, Ast::Node* body);
-bool node_immediately_references_super_or_this(Ast::Node* node);
-Ast::Node* get_first_non_ambient_class_or_function_declaration(Ast::Symbol* symbol);
-bool has_type_json_import_attribute(Ast::Node* node);
-Diagnostics::Message* get_verbatim_module_syntax_error_message(Ast::Node* node);
-bool is_not_overload(Ast::Node* node);
-bool is_es2015_or_later_iterable(Str n);
-bool is_identifier_that_starts_with_underscore(Ast::Node* node);
-Ast::Node* import_clause_from_imported(Ast::Node* node);
-bool has_type_parameter_by_name(Slice<Type*> type_parameters, Str name);
-Str get_unique_type_parameter_name(Slice<Type*> type_parameters, Str base_name);
-bool is_spread_into_call_or_new(Ast::Node* node);
-bool some_signature(Slice<Signature*> signatures, Func<bool(Signature*)> f);
-bool signature_has_literal_types(Signature* s);
-bool accepts_void(Type* t);
-Ast::Node* get_error_node_for_call_node(Ast::Node* node);
-bool has_common_dom_type_name(Type* t);
-Ast::Node* get_adjusted_node_for_error(Ast::Node* node);
-Ast::Node* get_first_declaration(Ast::Symbol* symbol);
-Ast::SymbolFlags get_excluded_symbol_flags(Ast::SymbolFlags flags);
-Ast::Node* get_module_specifier_from_node(Ast::Node* node);
-bool resolution_extension_is_ts_or_json(Str ext);
-bool is_esm_format_import_importing_commonjs_format_file(Core::ModuleKind usage_mode, Core::ModuleKind target_mode);
+bool is_same_scope_descendent_of(Node* initial, Node* parent, Node* stop_at);
 bool signature_has_rest_parameter(Signature* sig);
-CacheHashKey get_type_list_key(Slice<Type*> types);
 bool is_type_reference_with_generic_arguments(Type* t, int max_depth, bool ignore_constraints, bool* constrained);
-bool is_non_deferred_type_reference(Type* t);
-IndexInfo* find_index_info(Slice<IndexInfo*> index_infos, Type* key_type);
-Ast::Node* get_base_type_node_of_class(Type* t);
-Type* get_target_type(Type* t);
-bool is_late_bindable_ast(Ast::Node* node);
-Ast::Node* get_effective_set_accessor_type_annotation_node(Ast::Node* node);
-bool may_return_never(Ast::Node* fn);
-bool is_thisless(Ast::Symbol* symbol);
-bool is_thisless_variable_like_declaration(Ast::Node* node);
-bool is_thisless_type(Ast::Node* node);
-bool is_thisless_function_like_declaration(Ast::Node* node);
-bool is_thisless_type_parameter(Ast::Node* node);
-bool is_prototype_property(Ast::Symbol* symbol);
-bool is_conflicting_private_property(Ast::Symbol* prop);
-CacheHashKey get_active_mapper_cache_key(Type* t, TypeAlias* alias);
-bool get_modified_readonly_state(bool state, MappedTypeModifiers modifiers);
-Type* get_non_distributed_type_parameter(Type* t);
-bool is_simple_identifier_type_reference(Ast::Node* node);
-Str get_symbol_path(Ast::Symbol* symbol);
-bool is_tuple_type(Type* t);
-bool is_local_type_alias(Ast::Symbol* symbol);
-Ast::Node* get_type_reference_name(Ast::Node* node);
-bool is_unary_tuple_type_node(Ast::Node* node);
-Str get_string_literal_value(Type* t);
-JsNum::Number get_number_literal_value(Type* t);
-JsNum::PseudoBigInt get_big_int_literal_value(Type* t);
-bool get_boolean_literal_value(Type* t);
-bool is_literal_type(Type* t);
+bool is_thisless_variable_like_declaration(Node* node);
+bool is_thisless_type(Node* node);
+bool is_thisless_function_like_declaration(Node* node);
+bool is_thisless_type_parameter(Node* node);
 bool is_unit_type(Type* t);
-bool is_string_literal_outside_enum(Type* t);
-bool is_union_with_undefined(Type* t);
-bool is_union_with_null(Type* t);
-bool is_intersection_type(Type* t);
-bool is_not_undefined_type(Type* t);
-bool is_not_null_type(Type* t);
 int get_constituent_count_of_types(Slice<Type*> types);
-void for_each_type(Type* t, Func<void(Type*)> f);
 template <class F> INLINE bool some_type(Type* t, const F& f) {
     return t->flags_ & TypeFlagsUnion ? Core::some(t->types(), f) : f(t);
 }
 
 template <class F> INLINE bool every_type(Type* t, const F& f) {
-    return t->flags_ & TypeFlagsUnion ? Core::every(t->types(), f) : f(t);
+    return t->flags_ & TypeFlagsUnion ? every(t->types(), f) : f(t);
 }
 
 template <class F> INLINE bool some_contained_type(Type* t, const F& f) {
@@ -1552,95 +1350,22 @@ template <class F> INLINE bool some_contained_type(Type* t, const F& f) {
 }
 
 template <class F> INLINE bool every_contained_type(Type* t, const F& f) {
-    return t->flags_ & TypeFlagsUnionOrIntersection ? Core::every(t->types(), f) : f(t);
+    return t->flags_ & TypeFlagsUnionOrIntersection ? every(t->types(), f) : f(t);
 }
 
-bool contains_type(Slice<Type*> types, Type* t);
-Tup2<Slice<Type*>, bool> insert_type(Slice<Type*> types, Type* t);
-Ast::Node* get_index_node_for_access_expression(Ast::Node* access_node);
-bool index_type_less_than(Type* index_type, int limit);
-bool is_const_enum_object_type(Type* t);
-bool is_const_enum_symbol(Ast::Symbol* symbol);
-Ternary compare_types_equal(Type* s, Type* t);
-bool has_rest_parameter(Ast::Node* signature);
-bool is_rest_parameter(Ast::Node* param);
-bool should_mark_identifier_alias_referenced(Ast::Node* node);
-bool is_part_of_import_equals_module_reference(Ast::Node* location);
-MappedTypeModifiers get_mapped_type_modifiers(Type* t);
-Str apply_string_mapping(Ast::Symbol* symbol, Str str);
-bool is_spread_argument(Ast::Node* arg);
-bool is_zero_big_int(Type* t);
-bool is_const_enum_or_const_enum_only_module(Ast::Symbol* s);
-Ast::FlowNode* get_flow_node_of_node(Ast::Node* node);
-Ast::FlowList* get_branch_label_antecedents(Ast::FlowNode* flow, Slice<Ast::FlowReduceLabelData*> reduce_labels);
-Ast::Node* get_candidate_variable_declaration_initializer(Ast::Node* node);
-bool is_evolving_array_type_list(Slice<Type*> types);
-Tup2<Str, bool> try_get_name_from_type(Type* t);
-bool is_coercible_under_double_equals(Type* source, Type* target);
-bool is_initializer_string_or_number_literal_expression(Ast::Node* expr);
-bool is_initializer_big_int_literal_expression(Ast::Node* expr);
-int compare_types_and_depth(Type* t1, Type* t2);
+bool is_const_enum_symbol(Symbol* symbol);
+bool is_rest_parameter(Node* param);
 int get_type_depth(Type* t, int max_depth);
-int get_type_list_depth(Slice<Type*> types, int max_depth);
-Type* get_single_type_variable_from_intersection_types(InferenceState* n, Slice<Type*> types);
-bool tuple_types_definitely_unrelated(Type* source, Type* target);
 InferenceInfo* get_inference_info_for_type(InferenceState* n, Type* t);
-InferenceInfo* new_inference_info(Type* type_parameter);
-InferenceInfo* clone_inference_info(InferenceInfo* info);
-void clear_cached_inferences(Slice<InferenceInfo*> inferences);
-bool has_inference_candidates(InferenceInfo* info);
-bool has_inference_candidates_or_default(InferenceInfo* info);
 bool has_type_parameter_default(Type* tp);
-bool has_overlapping_inferences(Slice<InferenceInfo*> a, Slice<InferenceInfo*> b);
-Slice<Ast::Node*> get_all_jsdoc_tags(Ast::Node* node);
-Slice<Ast::Node*> get_access_stack(Ast::Node* ref);
-bool is_identifier_type_reference(Ast::Node* node);
-bool types_are_same_reference(Type* a, Type* b);
-bool can_use_property_access(Str name);
-bool starts_with_single_or_double_quote(Str str);
-bool starts_with_square_bracket(Str str);
-Ast::Node* try_get_module_specifier_from_declaration(Ast::Node* node);
-Ast::Node* try_get_module_specifier_from_declaration_worker(Ast::Node* node);
-bool mark_as_synthetic(Ast::Node* node);
+Node* try_get_module_specifier_from_declaration(Node* node);
+Node* try_get_module_specifier_from_declaration_worker(Node* node);
 Func<void()> clone_node_builder_context(NodeBuilderContext* context);
-Ast::NodeVisitor* get_existing_node_tree_visitor(NodeBuilderImpl* b, RecoveryBoundary* bound);
 template <class T> T* cast_type_mapper(TypeMapper* m, TypeMapperKind kind);
-Type* get_mapped_type(Type* t, TypeMapper* mapper);
-TypeMapper* new_type_mapper(Slice<Type*> sources, Slice<Type*> targets);
-TypeMapper* merge_type_mappers(TypeMapper* m1, TypeMapper* m2);
-TypeMapper* prepend_type_mapping(Type* source, Type* target, TypeMapper* mapper);
-TypeMapper* append_type_mapping(TypeMapper* mapper, Type* source, Type* target);
 TypeMapper* new_simple_type_mapper(Type* source, Type* target);
 TypeMapper* new_array_type_mapper(Slice<Type*> sources, Slice<Type*> targets);
-TypeMapper* new_array_to_single_type_mapper(Slice<Type*> sources, Type* target);
-TypeMapper* new_deferred_type_mapper(Slice<Type*> sources, Slice<Func<Type*()>> targets);
-TypeMapper* new_function_type_mapper(Func<Type*(Type*)> fn);
 TypeMapper* new_merged_type_mapper(TypeMapper* m1, TypeMapper* m2);
-TypeMapper* new_composite_type_mapper(Checker* c, TypeMapper* m1, TypeMapper* m2);
-bool is_structural_pseudo_type(PseudoChecker::PseudoType* t);
-Ast::Diagnostic* create_diagnostic_chain_from_error_chain(ErrorChain* chain, Ast::Node* error_node,
-                                                          Slice<Ast::Diagnostic*> related_info);
-bool is_hyphenated_jsx_name(Str name);
-bool is_excess_property_check_target(Type* t);
-bool starts_and_ends_like(Str s, TemplateLiteralType* target);
-bool has_matching_recursion_identity(Type* t, RecursionId identity);
-RecursionId get_recursion_identity(Type* t);
 Type* get_recursion_identity_target(Type* t);
 RecursionId get_recursion_identity_from_target(Type* t);
-bool is_object_or_instantiable_non_primitive(Type* t);
-bool is_non_primitive_type(Type* t);
-bool should_check_as_excess_property(Ast::Symbol* prop, Ast::Symbol* container);
-bool is_ignored_jsx_property(Type* source, Ast::Symbol* source_prop);
-Str add_to_dotted_name(Str head, Str tail);
-Str get_property_name_arg(Any arg);
-bool is_conversion_or_interface_implementation_message(Diagnostics::Message* message);
-int chain_depth(ErrorChain* chain);
-bool has_non_global_augmentation_external_module_symbol(Ast::Node* declaration);
-Ast::SymbolFlags get_qualified_left_meaning(Ast::SymbolFlags right_meaning);
-bool is_identifier_export_name(Str name);
-bool is_umd_export_symbol(Ast::Symbol* symbol);
-bool is_namespace_reexport_declaration(Ast::Node* node);
-bool is_property_or_method_declaration_symbol(Ast::Symbol* symbol);
-SymbolTrackerImpl* new_symbol_tracker_impl(NodeBuilderContext* context, Nodebuilder::SymbolTracker* tracker);
 
 }

@@ -5,9 +5,7 @@
 #include "plugin/plugin.h"
 #include "support/common.h"
 #include "targets.h"
-#ifdef FTLC_EXT_FNPTR
-#include "ftlx/ftlx.h"
-#endif
+#include "plugin/hooks.h"
 
 namespace Ftl {
 
@@ -273,6 +271,7 @@ struct StructDef {
     u32 field_index_n = 0;
     u32 dsize = 0;
     u32 nvsize = 0;
+    FTLC_HOOK(u32 nvalign = 0;)  // alignment without the virtual bases, if a plugin places them
     i32 class_id = -1;
     u32 cid_offset = 0;
     SrcLoc pos_init{};
@@ -808,9 +807,7 @@ struct Program {
     UnorderedMap<u32, u16> rt_fn_attrs;
     Func* main = nullptr;
     Vec<Func*> roots;
-#ifdef FTLC_EXT_FNPTR
-    Ftlx::ProgramExt ext;
-#endif
+    FTLC_HOOK([[no_unique_address]] Plugin::State plugin;)
     UnorderedMap<const Func*, Array<u32, 3>> host_names;
     Vec<Pair<Func*, Func*>> callbacks;
 
@@ -843,7 +840,19 @@ bool trivially_copyable(Type* t);
 bool scalar_temporaries_only(const Expr* e);
 
 }
+#ifdef FTLC_PLUGINS
 
-#ifdef FTLC_EXT_FNPTR
-#include "ftlx/fnptr/fn_number.h"
+namespace Ftl::Plugin {
+// With fn_addresses a constant that names a function is an Int of a type that points to one, other than 0 (null) and -1.
+inline bool to_function(const Ftl::Type* t) {
+    return t
+        && (t->kind == TypeKind::Func
+            || ((t->kind == TypeKind::Ptr || t->kind == TypeKind::Ref) && t->base && t->base->kind == TypeKind::Func));
+}
+inline bool names_function(const Expr* e) { return fn_addresses && e->kind == ExprKind::Int && e->ival > 0 && to_function(e->ty); }
+inline bool is_member_function(const Ftl::Type* t) {
+    return itanium && t && t->mem_of && t->kind == TypeKind::Ptr && t->base && t->base->kind == TypeKind::Func;
+}
+inline bool is_float128(const Ftl::Type* t) { return float128 && t->sd == float128->sd; }
+}
 #endif

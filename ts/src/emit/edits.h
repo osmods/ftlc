@@ -14,7 +14,7 @@ struct Piece {
 using Pieces = Slice<Piece>;
 struct Output {
     Str source;
-    Slice<Core::TextPos> lines;
+    Slice<TextPos> lines;
     Strings::Builder text, mappings;
     int column = 0, mapped_column = 0, mapped_line = 0, mapped_source_column = 0;
     bool is_mapped = false;
@@ -58,37 +58,10 @@ struct Edits {
     void write(Output& out, const Piece& piece);
 };
 
-static bool has_modifier(Ast::Node* n, Ast::ModifierFlags flags) { return Ast::has_syntactic_modifier(n, flags); }
-struct SourceEdits : Edits {
-    Ast::SourceFile* file;
-    Str src;
-    SourceEdits(Ast::SourceFile* file) : file(file), src(file->text()) {}
-    static bool is_written(Ast::Node* n) { return n && !(n->flags & Ast::NodeFlagsReparsed); }
-    int next(int at) { return Scanner::skip_trivia(src, at); }
-    int at(Ast::Node* n) { return n->kind == Ast::KindJsxText ? n->pos() : next(n->pos()); }
-    int closing(Ast::NodeList* list) { return next(list->end()) + 1; }
-    int leading(Ast::Node* n);
-    Str indent(Ast::Node* n);
-    Str step(Ast::Node* n);
-    Str text(Ast::Node* n) { return src.sub(at(n), n->end()); }
-    Piece part(Ast::Node* n) { return range(at(n), n->end()); }
-    void remove_node(Ast::Node* n);
-    void remove_comments(Ast::Node* n, bool keeps_documentation);
-    Collections::Set<Str> names;
-    HashMap<Str, int> numbers = make_map<Str, int>();
-    int letters = 0;
-    bool is_named(Str name);
-    Str unique(Str base, int from = 1);
-    Str new_variable();
-    void replace(Ast::Node* n, Piece with) { change(at(n), n->end(), with); }
-};
-
+static bool has_modifier(Ast::Node* n, ModifierFlags flags) { return has_syntactic_modifier(n, flags); }
 inline Str keyword_of(Ast::Node* list) {
-    if (list->flags & (Ast::NodeFlagsConst | Ast::NodeFlagsUsing)) return "const ";
-    return list->flags & Ast::NodeFlagsLet ? Str("let ") : Str("var ");
+    if (list->flags & (NodeFlagsConst | NodeFlagsUsing)) return "const ";
+    return list->flags & NodeFlagsLet ? Str("let ") : Str("var ");
 }
-
-Str quoted(Str s);
-Str source_map(Output& out, Core::CompilerOptions* options, TsPath::RootedFilePath file, Str source);
 
 }

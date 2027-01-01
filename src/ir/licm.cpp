@@ -204,10 +204,6 @@ static bool in_object(const Module& m, const Inst* load) {
     return within(off, ty_size(load->mem), 0, size);
 }
 
-#ifdef FTLC_EXT_FNPTR
-#include "ftlx/fnptr/licm.inc"
-#endif
-
 static bool may_write_memory(const Inst* i) {
     return i->op == Op::Store || i->op == Op::MemCopy || i->op == Op::Syscall
         || (i->op == Op::Call && !pure_call(i) && !readonly_call(i)) || (i->op == Op::VMem && !is_prefetch(i));
@@ -449,9 +445,8 @@ bool hoist_loop_invariants(const Module& m, Function& f, bool calls_only, bool* 
                             || (is_div(i->op) && !div_may_trap(i)));
                     if (ok && rounds_by_mode(i)) ok = !has_calls();
                     if (ok && rounding_math && raises_fp_flag(i)) ok = on_entry();
-#ifdef FTLC_EXT_FNPTR
-                    if (!calls_only && i->op == Op::Load && ftlx_address_load(m, i)) ok = true;
-#endif
+                    FTLC_HOOK(if (Plugin::fn_addresses && !calls_only && i->op == Op::Load && Plugin::hooks->constant_load(m, i))
+                        ok = true;)
                     if (!calls_only && i->op == Op::Load && !writes.clobbers_load(ai, i)
                         && ((dominates_all(x, exiting) && in_object(m, i)) || on_entry()
                             || dereferenceable_at(f, i->ops[0], ty_size(i->mem), pre, body.size() <= 8 && !x->cold,

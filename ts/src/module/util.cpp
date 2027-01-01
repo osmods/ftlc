@@ -4,20 +4,15 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace Module {
-TsPath::RootedFilePath get_redirect_config_name(TsOptions::ParsedCommandLine* redirect) {
+RootedFilePath get_redirect_config_name(TsOptions::ParsedCommandLine* redirect) {
     if (redirect == nullptr) return "";
     return redirect->config_name();
 }
-
-Str PackageId::string() { return Fmt::sprintf("%s@%s%s", Args(package_name(), version, peer_dependencies)); }
 
 Str PackageId::package_name() {
     if (sub_module_name != "") return name + "/" + sub_module_name;
     return name;
 }
-
-bool ResolvedModule::is_resolved(ResolvedModule* r) { return r && r->resolved_file_name != ""; }
-bool ResolvedTypeReferenceDirective::is_resolved() { return resolved_file_name != ""; }
 
 Str extensions_string(Extensions e) {
     auto result = make_slice<Str>(0, Bits::ones_count(u32(e)));
@@ -35,11 +30,11 @@ bool is_applicable_versioned_types_key(Str key) {
     return range_.has(Semver::type_script_version);
 }
 
-TsPath::RootedDirectoryPath node_module_package_root_for_file(TsPath::RootedFilePath resolved) {
+RootedDirectoryPath node_module_package_root_for_file(RootedFilePath resolved) {
     return parse_node_module_package_root(resolved.as_string(), false);
 }
 
-TsPath::RootedDirectoryPath parse_node_module_package_root(Str path, bool is_directory) {
+RootedDirectoryPath parse_node_module_package_root(Str path, bool is_directory) {
     auto idx = Strings::last_index(path, "/node_modules/");
     if (idx == -1) return "";
     auto index_after_node_modules = idx + 14;
@@ -48,7 +43,7 @@ TsPath::RootedDirectoryPath parse_node_module_package_root(Str path, bool is_dir
     if (path[index_after_node_modules] == '@')
         index_after_package_name =
             move_to_next_directory_separator_if_available(path, index_after_package_name, is_directory);
-    return TsPath::rooted_directory_path_from_absolute(path.to(index_after_package_name));
+    return rooted_directory_path_from_absolute(path.to(index_after_package_name));
 }
 
 Tup2<Str, Str> parse_package_name(Str module_name) {
@@ -100,25 +95,23 @@ int compare_pattern_keys(Str a, Str b) {
     return 0;
 }
 
-Diagnostics::Message* get_resolution_diagnostic(Core::CompilerOptions* options, ResolvedModule* resolved_module,
-                                                Ast::SourceFile* file) {
-    auto need_jsx = [&]() -> Diagnostics::Message* {
-        if (options->jsx != Core::JsxEmitNone) return nullptr;
-        return Diagnostics::Module_0_was_resolved_to_1_but_jsx_is_not_set;
+Message* get_resolution_diagnostic(CompilerOptions* options, ResolvedModule* resolved_module, SourceFile* file) {
+    auto need_jsx = [&]() -> Message* {
+        if (options->jsx != JsxEmitNone) return nullptr;
+        return Module_0_was_resolved_to_1_but_jsx_is_not_set;
     };
-    auto need_allow_js = [&]() -> Diagnostics::Message* {
-        if (options->get_allow_js()
-            || Core::tristate_default_if_unknown(options->no_implicit_any, options->strict) != Core::TSTrue)
+    auto need_allow_js = [&]() -> Message* {
+        if (options->get_allow_js() || tristate_default_if_unknown(options->no_implicit_any, options->strict) != TSTrue)
             return nullptr;
-        return Diagnostics::Could_not_find_a_declaration_file_for_module_0_1_implicitly_has_an_any_type;
+        return Could_not_find_a_declaration_file_for_module_0_1_implicitly_has_an_any_type;
     };
-    auto need_resolve_json_module = [&]() -> Diagnostics::Message* {
+    auto need_resolve_json_module = [&]() -> Message* {
         if (options->get_resolve_json_module()) return nullptr;
-        return Diagnostics::Module_0_was_resolved_to_1_but_resolveJsonModule_is_not_used;
+        return Module_0_was_resolved_to_1_but_resolveJsonModule_is_not_used;
     };
-    auto need_allow_arbitrary_extensions = [&]() -> Diagnostics::Message* {
-        if (file->is_declaration_file || options->allow_arbitrary_extensions == Core::TSTrue) return nullptr;
-        return Diagnostics::Module_0_was_resolved_to_1_but_allowArbitraryExtensions_is_not_set;
+    auto need_allow_arbitrary_extensions = [&]() -> Message* {
+        if (file->is_declaration_file || options->allow_arbitrary_extensions == TSTrue) return nullptr;
+        return Module_0_was_resolved_to_1_but_allowArbitraryExtensions_is_not_set;
     };
     auto extension = resolved_module->extension;
     if (extension == TsPath::extension_ts || extension == TsPath::extension_dts || extension == TsPath::extension_mts
@@ -140,12 +133,12 @@ Diagnostics::Message* get_resolution_diagnostic(Core::CompilerOptions* options, 
     }
 }
 
-Str try_get_js_extension_for_file(Str file_name, Core::CompilerOptions* options) {
-    auto ext = TsPath::try_get_extension_from_path(file_name);
+Str try_get_js_extension_for_file(Str file_name, CompilerOptions* options) {
+    auto ext = try_get_extension_from_path(file_name);
     if (ext == TsPath::extension_ts || ext == TsPath::extension_dts) {
         return TsPath::extension_js;
     } else if (ext == TsPath::extension_tsx) {
-        if (options->jsx == Core::JsxEmitPreserve) return TsPath::extension_jsx;
+        if (options->jsx == JsxEmitPreserve) return TsPath::extension_jsx;
         return TsPath::extension_js;
     } else if (ext == TsPath::extension_js || ext == TsPath::extension_jsx || ext == TsPath::extension_json) {
         return ext;
@@ -158,7 +151,7 @@ Str try_get_js_extension_for_file(Str file_name, Core::CompilerOptions* options)
     }
 }
 
-Str try_get_js_extension_for_file_name(TsPath::RootedFilePath file_name, Core::CompilerOptions* options) {
+Str try_get_js_extension_for_file_name(RootedFilePath file_name, CompilerOptions* options) {
     return try_get_js_extension_for_file(file_name.as_string(), options);
 }
 

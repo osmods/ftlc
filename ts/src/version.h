@@ -3,5 +3,5 @@
 
 #pragma once
 #ifndef FTL_TS_VERSION
-#define FTL_TS_VERSION "0.25.2"
+#define FTL_TS_VERSION "0.25.3"
 #endif
