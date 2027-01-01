@@ -11,7 +11,7 @@ sh plugins/build.sh
 bash plugins/hook-tests/run.sh
 ```
 
-The last line gives the result: `84 runs, 0 failed`. `run.sh words.cpp` runs the cases of one file. `FTLC=path` names another compiler
+The last line gives the result: `85 runs, 0 failed`. `run.sh words.cpp` runs the cases of one file. `FTLC=path` names another compiler
 than `./ftlc-plugins`; it has to be built with this plugin and no other that has hooks.
 
 ## How it works
