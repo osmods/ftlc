@@ -18,7 +18,7 @@ src/main.ts(3,7): error TS2322: Type 'number' is not assignable to type 'string'
 ftlc install ts
 ```
 
-On a machine without FTLC, `curl -fsSL https://ftlc.sh | bash -s -- ts` installs both. `ftlc upgrade` keeps it current with the compiler; `ftlc install ts --from-source` builds it here instead. Its binaries are in each release of FTLC, as `ftl-ts-<target>`: x86-64 Linux (2013+) and, experimental, arm64 Linux, macOS on Apple silicon and WebAssembly. Or [build from source](docs/build.md).
+On a machine without FTLC, `curl -fsSL https://ftlc.sh | bash -s -- ts` installs both. `ftlc upgrade` keeps it current with the compiler; `ftlc install ts --from-source` builds it here instead. Its binaries are in each release of FTLC, as `ftl-ts-<target>`: x86-64 Linux (2013+) and, experimental, arm64 Linux, macOS on Apple silicon, x86-64 Windows and WebAssembly. On x86-64 Windows, download `ftl-ts-x64-windows` from the [FTLC release](https://rysana.com/ftlc), verify its SHA-256 against that release's `checksums.txt`, and save it as `ftl-ts.exe` beside `ftlc.exe`. Or [build from source](docs/build.md).
 
 ## More
 

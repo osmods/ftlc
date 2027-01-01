@@ -12,10 +12,20 @@ template <class T> [[nodiscard]] constexpr typename remove_reference<T>::type&& 
 template <class T> [[nodiscard]] constexpr T&& forward(typename remove_reference<T>::type& t) noexcept { return static_cast<T&&>(t); }
 template <class T> [[nodiscard]] constexpr T&& forward(typename remove_reference<T>::type&& t) noexcept { return static_cast<T&&>(t); }
 [[ftl::hooks(lib_invoke = invoke)]];
+//@cuda
+template <class F, class... A>
+requires requires(F&& f, A&&... a) { invoke(static_cast<F&&>(f), static_cast<A&&>(a)...); }
+constexpr decltype(auto) invoke(F&& f, A&&... a) {
+//@else
 template <class F, class... A> constexpr decltype(auto) invoke(F&& f, A&&... a) {
+//@end-cuda
   return invoke(static_cast<F&&>(f), static_cast<A&&>(a)...);
 }
 [[ftl::hooks(lib_vector = vector, lib_basic_string = basic_string, lib_char_traits = char_traits)]];
+//@cuda
+template <class F> using __ftl_function_t = function<F>;
+template <class F> using __ftl_move_only_function_t = move_only_function<F>;
+//@end-cuda
 template <class T, class A = allocator<T>> class vector;
 template <class C, class Tr = char_traits<C>, class A = allocator<C>> class basic_string;
 typedef basic_string<char> string;
@@ -102,16 +112,30 @@ template <class T> bool __ftl_aeq(const T& a, const T& b) {
     return (U)__ftl_tobits(a) == (U)__ftl_tobits(b);
   } else return memcmp(&a, &b, sizeof(T)) == 0;
 }
+//@cuda
+#if defined(__aarch64__) || defined(__x86_64__)
+//@else
 #if defined(__aarch64__)
+//@end-cuda
 #define __FTL_ORDER(...) , __VA_ARGS__
+//@cuda
+#define __FTL_ORDER_OR_5(m) (m)
+//@end-cuda
 #else
 #define __FTL_ORDER(...)
+//@cuda
+#define __FTL_ORDER_OR_5(m) 5
+//@end-cuda
 #endif
 template <class T> T __ftl_aload(const T* p __FTL_ORDER(int m = 5)) {
   if constexpr (__ftl_lock_free<T>) return __ftl_frombits<T>(__builtin_ftl_asm(11 | sizeof(T) << 8, 0, p __FTL_ORDER(m)));
   else if constexpr (sizeof(T) == 16) {
     alignas(16) unsigned char b[16];
+//@cuda
+    __ftl_atomic_load16(p, b, __FTL_ORDER_OR_5(m));
+//@else
     __ftl_atomic_load16(p, b);
+//@end-cuda
     return *(T*)b;
   } else {
     __ftl_atomic_lock(p);
@@ -125,10 +149,19 @@ template <class T> void __ftl_astore(T* p, T v, int o) {
 #if defined(__aarch64__)
     __builtin_ftl_asm(12 | sizeof(T) << 8, 0, p, __ftl_tobits(v), o);
 #else
+//@cuda
+    if (o == 5) __builtin_ftl_asm(13 | sizeof(T) << 8, 0, p, __ftl_tobits(v) __FTL_ORDER(o));
+    else __builtin_ftl_asm(12 | sizeof(T) << 8, 0, p, __ftl_tobits(v) __FTL_ORDER(o));
+//@else
     if (o == 5) __builtin_ftl_asm(13 | sizeof(T) << 8, 0, p, __ftl_tobits(v));
     else __builtin_ftl_asm(12 | sizeof(T) << 8, 0, p, __ftl_tobits(v));
+//@end-cuda
 #endif
+//@cuda
+  } else if constexpr (sizeof(T) == 16) __ftl_atomic_rmw16(p, &v, nullptr, 6, o);
+//@else
   } else if constexpr (sizeof(T) == 16) __ftl_atomic_rmw16(p, &v, nullptr, 6);
+//@end-cuda
   else {
     __ftl_atomic_lock(p);
     *p = v;
@@ -139,7 +172,11 @@ template <class T> T __ftl_axchg(T* p, T v __FTL_ORDER(int m = 5)) {
   if constexpr (__ftl_lock_free<T>) return __ftl_frombits<T>(__builtin_ftl_asm(13 | sizeof(T) << 8, 0, p, __ftl_tobits(v) __FTL_ORDER(m)));
   else if constexpr (sizeof(T) == 16) {
     alignas(16) unsigned char b[16];
+//@cuda
+    __ftl_atomic_rmw16(p, &v, b, 6, __FTL_ORDER_OR_5(m));
+//@else
     __ftl_atomic_rmw16(p, &v, b, 6);
+//@end-cuda
     return *(T*)b;
   } else {
     __ftl_atomic_lock(p);
@@ -157,7 +194,11 @@ template <class T> bool __ftl_acas(T* p, T& e, T d __FTL_ORDER(int m = 5, int f 
     if ((U)o == (U)eb) return true;
     e = __ftl_frombits<T>(o);
     return false;
+//@cuda
+  } else if constexpr (sizeof(T) == 16) return __ftl_atomic_cas16(p, &e, &d, __FTL_ORDER_OR_5(m > f ? m : f));
+//@else
   } else if constexpr (sizeof(T) == 16) return __ftl_atomic_cas16(p, &e, &d);
+//@end-cuda
   else {
     __ftl_atomic_lock(p);
     bool ok = memcmp(p, &e, sizeof(T)) == 0;
@@ -211,7 +252,11 @@ template <int Op, class T, class D> T __ftl_afetch(T* p, D d __FTL_ORDER(int m =
     else if constexpr (Op == 3) return __ftl_frombits<T>(__builtin_ftl_asm(17 | sizeof(T) << 8, 0, p, v __FTL_ORDER(m)));
     else return __ftl_frombits<T>(__builtin_ftl_asm(18 | sizeof(T) << 8, 0, p, v __FTL_ORDER(m)));
   } else {
+//@cuda
+    T o = __ftl_aload(p __FTL_ORDER(0));
+//@else
     T o = __ftl_aload(p);
+//@end-cuda
     for (;;) {
       T n;
       if constexpr (Op == 0) n = (T)(o + d);
@@ -275,7 +320,11 @@ inline void __atomic_thread_fence(int o) {
 #else
   if (o == 5) __builtin_ftl_asm(6 | 1 << 8);
 #endif
+//@cuda
+  else __builtin_ftl_asm(10 __FTL_ORDER(o));
+//@else
   else __builtin_ftl_asm(10);
+//@end-cuda
 }
 inline void __atomic_signal_fence(int) { __builtin_ftl_asm(10); }
 constexpr bool __atomic_always_lock_free(unsigned long n, const volatile void*) { return n == 1 || n == 2 || n == 4 || n == 8; }

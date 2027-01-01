@@ -745,11 +745,18 @@ template <__ftl_wide_char C> void operator<<(ostream&, const C*) = delete;
     } catch (...) { os.__caught(); }
   }
 }
+//@cuda
+//@else
 int __ftl_endl_lazy();
+//@end-cuda
 [[gnu::noinline]] inline ostream& endl(ostream& os) {
   if (streambuf* b = os.__plain(1)) *b->__p++ = '\n';
   else __ftl_unf(os, false);
+//@cuda
+  if (os.__sb) __ftl_unf(os, true);
+//@else
   if (os.__sb) __ftl_lazy_sync = __ftl_endl_lazy(), __ftl_unf(os, true), __ftl_lazy_sync = false;
+//@end-cuda
   return os;
 }
 //@section iterator locale ios iomanip sstream iostream fstream istream ostream streambuf filesystem syncstream spanstream

@@ -52,9 +52,9 @@ There is no language server and no API.
 | binary | |
 | --- | --- |
 | `ftl-ts-x64-linux` | Linux on x64, any distribution, also in a container or WSL 2 |
-| `ftl-ts-x64-linux-portable` | the same for processors without AVX2 and BMI2; it does 3% more work |
+| `ftl-ts-x64-windows` | Windows on x64, experimental |
 | `ftl-ts-a64-linux` | Linux on ARM64, experimental |
 | `ftl-ts-a64-macos` | macOS on Apple silicon, experimental |
 | `ftl-ts-wasm32-wasi.wasm` | WebAssembly with WASI, for hosts that give it a large stack |
 
-Most x64 processors have AVX2 and BMI2 since 2013. Use the portable build on older ones, on many Pentiums and Celerons, and in virtual machines that hide AVX2; `ftl-ts` says so where it cannot run. The build for ARM64 Linux was tested in emulation only so far. There is none for Windows itself. File names count as case-sensitive, also on macOS.
+Most x64 processors have AVX2 and BMI2 since 2013. For x64 Linux machines without AVX2 or BMI2, [build the portable version from source](build.md) on a machine that can run FTLC. The build for ARM64 Linux was tested in emulation only so far. For x86-64 Windows, follow the [manual installation steps](../readme.md#install) for the experimental `ftl-ts-x64-windows` binary. File names count as case-sensitive, also on macOS.

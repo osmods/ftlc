@@ -751,6 +751,13 @@ inline fs::path cuda_rt(const fs::path& src, const fs::path& gen) {
     fs::remove_all(out);
     fs::create_directories(gen);
     fs::copy(src / "rt", out, fs::copy_options::recursive);
+    for (const auto& entry : fs::recursive_directory_iterator(src / "rt")) {
+        if (!entry.is_regular_file()) continue;
+        const String text = read(entry.path());
+        if (!names_build_marker(text)) continue;
+        std::ofstream(out / entry.path().lexically_relative(src / "rt"), std::ios::binary | std::ios::trunc)
+            << build_text(text, true, entry.path().string());
+    }
     fs::copy(src / "cuda" / "core_rt", out, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
     return out;
 }
