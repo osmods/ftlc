@@ -300,6 +300,7 @@ bool PluginParser::gnu_symbol_type(Type* t, GnuSymbol& o) {
         if (m != "n" && m != "o" && m != "e" && m != "DF128_" && m != "DF16_" && m != "DF16b") return false;
         return o.r += Plugin::float128.own && t->sd == Plugin::float128.own->sd ? "g" : m, true;
     }
+    if (!t->cv && !t->mem_of && t->is_float() && t->size == 16) return o.r += 'e', true;  // (long double on ARM64)
     if (!t->cv && !t->mem_of && t->alt
         && (t->kind == TypeKind::Float
             || (t->kind == TypeKind::Double && t->alt != 1)))  // (_Float32, _Float64, _Float32x)
@@ -731,7 +732,8 @@ Expr* PluginParser::gnu_static(u32 name, Var* v, Var* guard, Expr* init, Expr* d
         return call(f, {addr_of(var_ref(g, loc))}, loc);
     };
     Var* mine = new_temp(int_type, loc);
-    Expr* open = bin(ExprKind::Eq, int_type, bin(ExprKind::BitAnd, long_type, var_ref(g, loc), int_lit(255, long_type)),
+    Expr* open = bin(ExprKind::Eq, int_type,
+        bin(ExprKind::BitAnd, long_type, var_ref(g, loc), int_lit(Ftlx::arm64 ? 1 : 255, long_type)),
         int_lit(0, long_type));
     Expr* e = comma(assign(var_ref(mine, loc), cond_of({int_type, open, fn(0), int_lit(0, int_type)}, loc)),
         when(bin(ExprKind::Ne, int_type, var_ref(mine, loc), int_lit(0, int_type)), comma(init, fn(1)), loc));

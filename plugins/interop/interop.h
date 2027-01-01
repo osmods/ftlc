@@ -22,7 +22,14 @@ struct Function;
 namespace Ftl::Ftlx {
 
 bool same_type(const Type* a, const Type* b);
-constexpr bool supported = target_is_x64 && target_os_linux;
+constexpr bool arm64 = arch_info.arch == Arch::A64;
+constexpr bool supported = (target_is_x64 || arm64) && target_os_linux;
+// The processor in the names of files and in ELF.
+constexpr const char* machine = arm64 ? "arm64" : "x86-64";
+constexpr const char* machine_dir = arm64 ? "aarch64-linux-gnu" : "x86_64-linux-gnu";
+constexpr u16 elf_machine = arm64 ? 183 : 62;
+constexpr const char* loader_path = arm64 ? "/lib/ld-linux-aarch64.so.1" : "/lib64/ld-linux-x86-64.so.2";
+constexpr const char* loader_name = arm64 ? "ld-linux-aarch64.so.1" : "ld-linux-x86-64.so.2";
 
 // How the program is compiled. topics (interop.cpp) turns on what FTLC asks the plugin for it.
 inline bool fn_addresses = false;   // a pointer to a function is its address
@@ -152,7 +159,7 @@ struct ProgramExt {
 constexpr u32 frame_personality = 24;
 // A word in static data that the ELF writer or the loader fills in.
 struct Slot {
-    enum Kind : u8 { Address, TlsModule, TlsOffset, Jump, SelfDynamic, SelfAddress, SelfTls };
+    enum Kind : u8 { Address, TlsModule, TlsOffset, TlsDescriptor, Jump, SelfDynamic, SelfAddress, SelfTls };
     String symbol;
     i64 addend = 0;
     i32 global;
@@ -169,7 +176,30 @@ struct ForeignTarget {
     u64 at = 0;     // Text: counted from Foreign::text
 };
 struct ForeignFix {
-    enum Kind : u8 { Pc32, Pc64, Abs32, Abs32S, Abs64, TpOff32, TpOff64, DtpOff32, DtpOff64 };
+    enum Kind : u8 {
+        Pc32,
+        Pc64,
+        Abs32,
+        Abs32S,
+        Abs64,
+        TpOff32,
+        TpOff64,
+        DtpOff32,
+        DtpOff64,
+        // In ARM64's instructions: a distance, the page or the last 12 bits of an address, parts of a thread-local's
+        // distance from the thread's pointer.
+        Call26,
+        Imm19,
+        Imm14,
+        Adr21,
+        Page21,
+        Low12,
+        Low15,
+        TpHigh12,
+        TpLow12,
+        TpHigh16,
+        TpLow16
+    };
     ForeignTarget at, to;
     i64 addend;
     Kind kind;

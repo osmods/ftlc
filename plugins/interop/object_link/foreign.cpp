@@ -5,6 +5,14 @@
 namespace Ftl::Backend {
 namespace {
 
+#if defined(FTL_ARCH_A64)
+constexpr u32 piece_begin[] = {0xA9BF7BFD, 0x910003FD},  // stp x29, x30, [sp, -16]!; mov x29, sp
+    piece_nop[] = {0xD503201F}, piece_end[] = {0xA8C17BFD, 0xD65F03C0};  // ldp x29, x30, [sp], 16; ret
+#else
+constexpr u8 piece_begin[] = {0x48, 0x83, 0xEC, 0x08},  // sub $8,%rsp
+    piece_nop[] = {0x90}, piece_end[] = {0x48, 0x83, 0xC4, 0x08, 0xC3};  // add $8,%rsp; ret
+#endif
+
 struct ForeignLink {
     using Elf = Ftlx::Elf;
     using Target = Ftlx::ForeignTarget;
@@ -37,6 +45,37 @@ struct ForeignLink {
     UnorderedMap<StringView, Vec<const Input*>> missing;
     UnorderedSet<StringView> groups;
     i32 own_pair = -1;
+#if defined(FTL_ARCH_A64)
+    UnorderedMap<StringView, i32> descriptors;
+    UnorderedMap<StringView, u32> small_at;
+    i32 small = -1;
+    // gcc's -fpic and -fpie (not -fPIC, -fPIE) want all such words in one table.
+    i32 small_got() {
+        if (small < 0) small = words(".got.small", 1);
+        return small;
+    }
+    u32 small_got_of(const auto& n, const Target& t) {
+        auto [it, fresh] = small_at.try_emplace(n.key, 0);
+        if (!fresh && !n.key.empty()) return it->second;
+        Global& g = m.globals[small_got()];
+        const u32 at = g.size;  // (the first word stays empty)
+        g.size += 8, g.data.resize(g.size, 0);
+        if (n.out) outside(small, at, n.key, 0, Ftlx::Slot::Address);
+        else address(small, at, t, 0);
+        return it->second = at;
+    }
+    // {a function, its argument}: filled in by the loader
+    i32 descriptor(const auto& n, const Target& t) {
+        auto [it, fresh] = descriptors.try_emplace(n.key, -1);
+        if (!fresh && !n.key.empty()) return it->second;
+        const i32 g = it->second = words(".got.tls", 2);
+        Ftlx::Slot s;
+        s.symbol = n.out ? String(n.key) : String(), s.global = g, s.offset = 0, s.kind = s.TlsDescriptor;
+        s.own = n.out ? -1 : t.index, s.addend = n.out ? 0 : i64(t.at);
+        ext(m).slots.push_back(std::move(s));
+        return g;
+    }
+#endif
 
     explicit ForeignLink(IR::Module& module) : m(module) {}
 
@@ -64,6 +103,14 @@ struct ForeignLink {
         for (const Ftlx::Library& l : Ftlx::dyn.libs)
             if (!l.object && l.defines.contains(n)) return &l;
         return nullptr;
+    }
+
+    void fill_up(u64 align) {
+        while (text.size() % align) text.push_back(Ftlx::arm64 ? 0 : 0xCC);
+    }
+    void write(const auto& code) {
+        const u8* const bytes = reinterpret_cast<const u8*>(&code);
+        text.insert(text.end(), bytes, bytes + sizeof code);
     }
 
     // Which files.
@@ -219,7 +266,7 @@ struct ForeignLink {
             const StringView bytes = e.bytes(s);
             if (s.flags & Elf::Exec) {
                 if (s.flags & Elf::Write) e.bad("section " + String(name) + ": code that can be written");
-                while (text.size() % align) text.push_back(0xCC);
+                fill_up(align);
                 text_align = max(text_align, align);
                 in.places[k].to = {Target::Text, 0, text.size()};
                 text.insert(text.end(), bytes.begin(), bytes.end());
@@ -245,17 +292,17 @@ struct ForeignLink {
                     const Elf::Section& s = in.elf->sections[k];
                     if (!s.size || in.elf->name(s) != (init ? ".init" : ".fini")) continue;
                     if (!any) {
-                        while (text.size() % 16) text.push_back(0xCC);
+                        fill_up(16);
                         any = true, start = text.size();
-                        text.insert(text.end(), {0x48, 0x83, 0xEC, 0x08});  // sub $8,%rsp
+                        write(piece_begin);
                     }
-                    while (text.size() % max<u64>(s.align, 1)) text.push_back(0x90);
+                    while (text.size() % max<u64>(s.align, 1)) write(piece_nop);
                     in.places[k].to = {Target::Text, 0, text.size()};
                     const StringView bytes = in.elf->bytes(s);
                     text.insert(text.end(), bytes.begin(), bytes.end());
                 }
             if (!any) continue;
-            text.insert(text.end(), {0x48, 0x83, 0xC4, 0x08, 0xC3});  // add $8,%rsp; ret
+            write(piece_end);
             address(pieces[init] = words(init ? ".init" : ".fini", 1), 0, {Target::Text, 0, start}, 0);
         }
     }
@@ -357,6 +404,9 @@ struct ForeignLink {
                             + String(in.elf->name(in.elf->sections[s.section])) + ", which is not linked");
             return {in_section(in, s.section, s.value), false, nullptr, {}};
         }
+#if defined(FTL_ARCH_A64)
+        if (s.name == "_GLOBAL_OFFSET_TABLE_") return {{Target::Data, small_got(), 0}, false, nullptr, {}};
+#endif
         if (auto it = names.find(s.name); it != names.end()) {
             // (in a library, a variable that other modules may have too keeps its name: all use the first one loaded)
             const Definition& d = it->second;
@@ -392,12 +442,11 @@ struct ForeignLink {
     Target stub(StringView name, bool address_taken) {
         auto [it, fresh] = stubs.try_emplace(name, 0);
         if (fresh) {
-            while (text.size() % 16) text.push_back(0xCC);
+            fill_up(16);
             it->second = text.size();
             const i32 g = words(".got.plt", 1);
             outside(g, 0, name, 0, Ftlx::Slot::Jump);
-            text.insert(text.end(), {0xFF, 0x25, 0, 0, 0, 0});
-            fix({Target::Text, 0, it->second + 2}, Fix::Pc32, {Target::Data, g, 0}, -4);
+            jump_through({Target::Data, g, 0});
         }
         const Target t{Target::Text, 0, stubs[name]};
         if (address_taken) ext(m).foreign.canonical[String(name)] = fn(t.at);
@@ -421,6 +470,67 @@ struct ForeignLink {
         ext(m).foreign.fixes.push_back({at, to, addend, kind, from});
     }
 
+    // One relocation, and what it needs (fill: relocations_x64.cpp, relocations_arm64.cpp).
+    void jump_through(Target word);
+    struct Use {
+        ForeignLink& l;
+        const Elf& e;
+        const Elf::Reloc& r;
+        StringView shown;
+        u64 left;  // bytes of the section from here on
+        Target at;
+        Named n;
+        Target t = n.to;
+        u64 made_from = 1, made_to = 0;  // those of the relocations after it that are done with it
+
+        void fill();
+        [[noreturn]] void no(const char* why) const {
+            e.bad("relocation " + std::to_string(r.type) + " of '" + String(shown) + "': " + why);
+        }
+        void fix(Fix::Kind kind, Target to, i64 addend) { l.fix(at, kind, to, addend, &e.path); }
+        void fix(Fix::Kind kind) { fix(kind, t, r.addend); }
+        void direct(bool call) {  // the code has the address itself
+            if (!n.out) return;
+            if (Ftlx::dyn.shared && !call) no("compile it with -fPIC to use it in a shared library");
+            t = n.data && !call ? l.copied(n.key, *n.data) : l.stub(n.key, !call);
+        }
+        void direct(Fix::Kind kind, bool call = false) { direct(call), fix(kind); }
+        void word() {  // 8 bytes with an address
+            if (at.kind != Target::Data) return direct(Fix::Abs64);
+            if (n.out) l.outside(at.index, u32(at.at), n.key, r.addend, Ftlx::Slot::Address);
+            else l.address(at.index, u32(at.at), t, r.addend);
+        }
+        void is_tls() {
+            if (n.out) return;
+            if (t.kind != Target::Data || !l.m.globals[t.index].tls) no("not a thread-local variable");
+            ext(l.m).foreign.keep.push_back(t.index);  // (the program's own may be used by nothing but this)
+        }
+        void own_tls(const char* why) {  // code that knows the distance from the thread's pointer
+            is_tls();
+            if (Ftlx::dyn.shared || n.out) no(why);
+        }
+        bool local_exec() const { return !n.out && !Ftlx::dyn.shared && at.kind == Target::Text; }
+        i32 offset_word() {  // has that distance
+            own_tls(
+                "a thread-local variable of a library, or in one: compile it with -fPIC -ftls-model=global-dynamic");
+            const i32 g = l.words(".got.tls", 1);
+            l.fix({Target::Data, g, 0}, Fix::TpOff64, t, 0, &e.path);
+            return g;
+        }
+        i32 module_pair() {  // {module, offset}
+            auto [it, fresh] = l.got_pair.try_emplace(n.key.empty() ? StringView() : n.key, -1);
+            if (!fresh && !n.key.empty()) return it->second;
+            const i32 g = it->second = l.words(".got.tls", 2);
+            if (n.out) {
+                l.outside(g, 0, n.key, 0, Ftlx::Slot::TlsModule), l.outside(g, 8, n.key, 0, Ftlx::Slot::TlsOffset);
+            } else {
+                l.own_module(g, t.index);
+                l.fix({Target::Data, g, 8}, Fix::DtpOff64, t, 0, &e.path);
+            }
+            return g;
+        }
+    };
+    static u32 reloc_bytes(u32 type);
     void relocate(const Input& in, const Elf::Section& s) {
         const Elf& e = *in.elf;
         if (s.info >= e.sections.size()) e.bad("damaged relocations");
@@ -428,135 +538,33 @@ struct ForeignLink {
         if (!p.to.kind) return;
         const Elf::Section& of = e.sections[s.info];
         const StringView list = e.bytes(s);
-        u64 without_call = ~u64{0};  // the call that stood there
+        u64 made_from = 1, made_to = 0;
         const bool frames =
             e.name(of) == ".eh_frame";  // (what it says of functions that are taken from another file stays 0)
         for (usize k = 0; k + 24 <= list.size(); k += 24) {
             Elf::Reloc r;
             std::memcpy(&r, list.data() + k, 24);
-            if (r.symbol >= e.symbols.size() || !r.type) {
-                if (!r.type) continue;
-                e.bad("damaged relocations");
-            }
+            if (!r.type) continue;
+            if (r.symbol >= e.symbols.size()) e.bad("damaged relocations");
             if (const Elf::Symbol& to = e.symbols[r.symbol]; frames && to.bind == Elf::Local && to.section
                 && to.section < in.places.size() && !in.places[to.section].to.kind)
                 continue;
-            if (r.at == without_call) {
-                without_call = ~u64{0};
-                continue;
-            }
-            const bool wide = r.type == 1 || r.type == 17 || r.type == 18 || r.type == 24;
-            if (r.at > of.size
-                || of.size - r.at < (wide                 ? 8
-                           : r.type >= 12 && r.type <= 15 ? 1
-                                                          : 4)
-                || of.type == Elf::Nobits)
+            if (r.at >= made_from && r.at <= made_to) continue;
+            if (r.at > of.size || of.size - r.at < reloc_bytes(r.type) || of.type == Elf::Nobits)
                 e.bad("damaged relocations");
             Target at = p.to;
             at.at += r.at;
-            Named n = resolve(in, r.symbol);
-            Target t = n.to;
-            const String shown = String(e.symbols[r.symbol].name);
-            auto no = [&](const char* why) {
-                e.bad("relocation " + std::to_string(r.type) + " of '" + shown + "': " + why);
-            };
-            auto direct = [&](bool call) {  // the code has the address itself
-                if (!n.out) return;
-                if (Ftlx::dyn.shared && !call) no("compile it with -fPIC to use it in a shared library");
-                t = n.data && !call ? copied(n.key, *n.data) : stub(n.key, !call);
-            };
-            auto far = [&](i32 g) {  // it has the distance to a word
-                fix(at, Fix::Pc32, {Target::Data, g, 0}, r.addend, &e.path);
-            };
-            auto is_tls = [&] {
-                if (n.out) return;
-                if (t.kind != Target::Data || !m.globals[t.index].tls) no("not a thread-local variable");
-                ext(m).foreign.keep.push_back(t.index);  // (the program's own may be used by nothing but this)
-            };
-            switch (r.type) {
-                case 1:  // 64
-                    if (at.kind == Target::Data) {
-                        if (n.out) outside(at.index, u32(at.at), n.key, r.addend, Ftlx::Slot::Address);
-                        else address(at.index, u32(at.at), t, r.addend);
-                        break;
-                    }
-                    direct(false);
-                    fix(at, Fix::Abs64, t, r.addend, &e.path);
-                    break;
-                case 2: direct(false), fix(at, Fix::Pc32, t, r.addend, &e.path); break;   // PC32
-                case 4: direct(true), fix(at, Fix::Pc32, t, r.addend, &e.path); break;    // PLT32
-                case 24: direct(false), fix(at, Fix::Pc64, t, r.addend, &e.path); break;  // PC64
-                case 10: direct(false), fix(at, Fix::Abs32, t, r.addend, &e.path); break;
-                case 11: direct(false), fix(at, Fix::Abs32S, t, r.addend, &e.path); break;
-                case 9: case 41: case 42: far(got_of(n, t)); break;  // GOTPCREL, GOTPCRELX, REX_GOTPCRELX
-                case 19: {  // TLSGD: {module, offset}
-                    is_tls();
-                    if (!n.out && !Ftlx::dyn.shared && p.to.kind == Target::Text
-                        && direct_tls(text, at.at, of.size - r.at)) {
-                        at.at += 8, without_call = r.at + 8;
-                        fix(at, Fix::TpOff32, t, 0, &e.path);
-                        break;
-                    }
-                    auto [it, fresh] = got_pair.try_emplace(n.key.empty() ? StringView() : n.key, -1);
-                    if (fresh || n.key.empty()) {
-                        const i32 g = it->second = words(".got.tls", 2);
-                        if (n.out) {
-                            outside(g, 0, n.key, 0, Ftlx::Slot::TlsModule),
-                                outside(g, 8, n.key, 0, Ftlx::Slot::TlsOffset);
-                        } else {
-                            own_module(g, t.index);
-                            fix({Target::Data, g, 8}, Fix::DtpOff64, t, 0, &e.path);
-                        }
-                    }
-                    far(it->second);
-                    break;
-                }
-                case 20:  // TLSLD
-                    if (own_pair < 0) own_pair = words(".got.tls", 2), own_module(own_pair, any_tls());
-                    far(own_pair);
-                    break;
-                case 21: is_tls(), fix(at, Fix::DtpOff32, t, r.addend, &e.path); break;
-                case 17: is_tls(), fix(at, Fix::DtpOff64, t, r.addend, &e.path); break;
-                case 22: {  // GOTTPOFF
-                    is_tls();
-                    if (Ftlx::dyn.shared || n.out)
-                        no("a thread-local variable of a library, or in one: compile it with -fPIC -ftls-model=global-dynamic");
-                    const i32 g = words(".got.tls", 1);
-                    fix({Target::Data, g, 0}, Fix::TpOff64, t, 0, &e.path);
-                    far(g);
-                    break;
-                }
-                case 23:  // TPOFF32
-                    is_tls();
-                    if (Ftlx::dyn.shared || n.out)
-                        no("a thread-local variable of a library, or in one: compile it with -fPIC");
-                    fix(at, Fix::TpOff32, t, r.addend, &e.path);
-                    break;
-                default: no("FTLC doesn't know this kind");
-            }
+            Use use{*this, e, r, e.symbols[r.symbol].name, of.size - r.at, at, resolve(in, r.symbol)};
+            use.fill();
+            if (use.made_to) made_from = use.made_from, made_to = use.made_to;
         }
-    }
-    // A program knows where its thread-locals are: in place of the ABI's sequence for any module ("general dynamic", 16
-    // bytes)
-    //   66 48 8d 3d REL32  data16 lea SLOT(%rip), %rdi;  66 66 48 e8 REL32  data16 data16 rex.W call __tls_get_addr
-    // stands then, as with other linkers ("local exec"),
-    //   64 48 8b 04 25 0  mov %fs:0, %rax;  48 8d 80 OFFSET32  lea OFFSET(%rax), %rax
-    // ftlc's code has other bytes where the call must stay: a thread's first one runs constructors (__ftl_x_tls_block
-    // in rt/dl.c).
-    static bool direct_tls(Vec<u8>& code, u64 at, u64 left) {
-        static constexpr u8 lea[] = {0x66, 0x48, 0x8D, 0x3D}, call[] = {0x66, 0x66, 0x48, 0xE8};
-        static constexpr u8 direct[] = {0x64, 0x48, 0x8B, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x8D, 0x80};
-        if (at < 4 || left < 12 || std::memcmp(&code[at - 4], lea, 4) || std::memcmp(&code[at + 4], call, 4))
-            return false;
-        std::memcpy(&code[at - 4], direct, sizeof direct);
-        return true;
     }
     void own_module(i32 g, i32 own) {
         Ftlx::Slot s;
         s.global = g, s.offset = 0, s.kind = s.TlsModule, s.own = own;
         ext(m).slots.push_back(std::move(s));
     }
-    i32 any_tls() {
+    [[maybe_unused]] i32 any_tls() {
         for (const Input& in : inputs)
             for (const Place& p : in.places)
                 if (p.to.kind == Target::Data && m.globals[p.to.index].tls) return p.to.index;
@@ -679,7 +687,7 @@ struct ForeignLink {
         settle_program();
         for (const Input& in : inputs)
             for (const Elf::Section& s : in.elf->sections) {
-                if (s.type == Elf::Rel) in.elf->bad("relocations of a kind x86-64 doesn't have");
+                if (s.type == Elf::Rel) in.elf->bad("relocations of a kind this processor doesn't have");
                 if (s.type == Elf::Rela) relocate(in, s);
             }
         for (const auto& [name, in_files] : missing)
@@ -699,16 +707,24 @@ struct ForeignLink {
     }
 };
 
+#if defined(FTL_ARCH_A64)
+#include "interop/object_link/relocations_arm64.cpp"
+#else
+#include "interop/object_link/relocations_x64.cpp"
+#endif
+
 // Behind the program's code.
-static void foreign_text(Image& img, IR::Module& m, const ForeignLink& x) {
-    while (img.a.code.size() % x.text_align) img.a.code.push_back(0xCC);
-    img.link.code_align = max(img.link.code_align, x.text_align);
-    const usize base = img.a.code.size();
+template <class Code> static void foreign_text(Code& code, LinkImage& link, IR::Module& m, const ForeignLink& x) {
+    constexpr usize unit = sizeof code[0];
+    while (code.size() * unit % x.text_align)
+        code.push_back(std::remove_cvref_t<decltype(code[0])>(Ftlx::arm64 ? 0 : 0xCC));
+    link.code_align = max(link.code_align, x.text_align);
+    const usize base = code.size() * unit;
     ext(m).foreign.text = base;
-    img.a.code.resize(base + x.text.size());
-    if (!x.text.empty()) std::memcpy(img.a.code.data() + base, x.text.data(), x.text.size());
+    code.resize(code.size() + (x.text.size() + unit - 1) / unit);
+    if (!x.text.empty()) std::memcpy(&code[base / unit], x.text.data(), x.text.size());
     for (const auto& [f, at] : ext(m).foreign.fns) f->text_pos = isize(base + at);
-    if (!img.link.symbols && !img.link.debug) return;
+    if (!link.symbols && !link.debug) return;
     for (const auto& in : x.inputs)
         for (const Ftlx::Elf::Symbol& s : in.elf->symbols) {
             if (s.type != Ftlx::Elf::Func || !s.section || s.section >= in.places.size()

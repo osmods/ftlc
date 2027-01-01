@@ -27,6 +27,14 @@ void gnu_macros(Preprocessor& pp) {
     for (const auto& f : features)
         if (f.by_standard[column]) pp.int_macro(f.name, f.by_standard[column], true);
     if (column >= 3) pp.text_macros("__CHAR8_TYPE__ unsigned char\n");
+    // ARM64: _Float128 by the functions for it, as on x86-64, as long double isn't the same here; and types of g++ that
+    // the system's math.h names, in declarations only.
+    if (Ftlx::arm64)
+        pp.text_macros("_GLIBCXX_HAVE_FLOAT128_MATH 1\n"
+                       "__Float32x4_t __attribute__((__vector_size__(16))) float\n"
+                       "__Float64x2_t __attribute__((__vector_size__(16))) double\n"
+                       "__SVFloat32_t struct __ftlx_sve_f32\n__SVFloat64_t struct __ftlx_sve_f64\n"
+                       "__SVBool_t struct __ftlx_sve_bool\n");
 }
 
 }

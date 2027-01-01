@@ -4,6 +4,7 @@
 
 namespace Ftl::IR {
 inline Ftlx::ModuleExt& ext(const Module& m) { return m.plugin.as<Ftlx::ModuleExt>(); }
+#if !defined(FTL_ARCH_A64)
 // SysV's class of each eightbyte of a type of at most 16 bytes, as Ftlx::Cls*: the first in the low 4 bits.
 u32 sysv_classes(const Type* t) {
     using enum SysvClass;
@@ -17,6 +18,7 @@ u32 sysv_classes(const Type* t) {
     };
     return of(c[0]) | of(c[1]) << 4;
 }
+#endif
 namespace {
 // A slot global per function whose address is taken holds that address. Slots and functions' addresses in static data
 // get a relocation with neither string nor global: its addend is Ftlx::first_fn + the index in ModuleExt::fns, or -1
@@ -222,10 +224,15 @@ struct PluginLowerer : Lowerer {
     }
 
     // -fabi=gnu, pointers to member functions (Ftlx::two_words): g++'s two words into the one value and back. A
-    // distance that doesn't fit stops the program.
+    // distance that doesn't fit stops the program. That the function is virtual is said by the first word's lowest bit;
+    // on ARM64 by the second's, with the distance above it.
     Inst* load_member_pointer(Inst* addr) {
         Inst* fn = load(Types::long_type, addr);
         Inst* add = load(Types::long_type, offset(addr, 8));
+        if (Ftlx::arm64) {
+            fn = emit(Op::Add, Ty::I64, {fn, emit(Op::And, Ty::I64, {add, iconst(1, Ty::I64)})});
+            add = emit(Op::Sar, Ty::I64, {add, iconst(1, Ty::I64)});
+        }
         Inst* high = emit(Op::Shl, Ty::I64, {add, iconst(48, Ty::I64)});
         Inst* null = emit(Op::Eq, Ty::I32, {fn, iconst(0, Ty::I64)});
         Block *bad = new_block(), *good = new_block();
@@ -246,6 +253,13 @@ struct PluginLowerer : Lowerer {
         return emit(Op::Add, Ty::I64, {load(Types::long_type, addr, tb, vol), iconst(1, Ty::I64)});
     }
     void store_gnu(const Type* t, Inst* addr, Inst* v, u8 tb, bool vol) {
+        if (Ftlx::two_words(t) && Ftlx::arm64) {
+            Inst* is_virtual = emit(Op::And, Ty::I64, {v, iconst(1, Ty::I64)});
+            store(Types::long_type, addr, emit(Op::And, Ty::I64, {v, iconst((i64{1} << 48) - 2, Ty::I64)}));
+            Inst* twice =
+                emit(Op::Shl, Ty::I64, {emit(Op::Sar, Ty::I64, {v, iconst(48, Ty::I64)}), iconst(1, Ty::I64)});
+            return store(Types::long_type, offset(addr, 8), emit(Op::Or, Ty::I64, {twice, is_virtual}));
+        }
         if (Ftlx::two_words(t)) {
             store(Types::long_type, addr, emit(Op::And, Ty::I64, {v, iconst((i64{1} << 48) - 1, Ty::I64)}));
             return store(Types::long_type, offset(addr, 8), emit(Op::Sar, Ty::I64, {v, iconst(48, Ty::I64)}));

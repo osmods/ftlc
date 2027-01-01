@@ -28,11 +28,73 @@ static void mark_kept(const IR::Module& m, Vec<u8>& live, Vec<i32>& work) {
 
 
 
+// Fills in one of ARM64's instructions, w at 'at', that names the address s, or a thread-local 'from_tp' from the
+// thread's pointer. Returns what is wrong, or null.
+static const char* arm64_fix(u32& w, Ftlx::ForeignFix::Kind kind, u64 at, u64 s, u64 from_tp, const Vec<u64>& global_at,
+    const Ftlx::ForeignTarget& to) {
+    using Fix = Ftlx::ForeignFix;
+    static constexpr const char* far = "an address too far away for the code";
+    auto put = [&](u64 v, u32 from, u32 bits) {
+        const u32 mask = (1u << bits) - 1;
+        w = (w & ~(mask << from)) | (u32(v) & mask) << from;
+    };
+    auto distance = [&](u32 from, u32 bits) -> const char* {  // in instructions
+        const i64 v = i64(s - at);
+        if (v & 3 || v >= i64{2} << bits || v < -(i64{2} << bits)) return far;
+        put(u64(v >> 2), from, bits);
+        return nullptr;
+    };
+    auto split = [&](i64 v) -> const char* {  // adr and adrp
+        if (v >= i64{1} << 20 || v < -(i64{1} << 20)) return far;
+        put(u64(v), 29, 2), put(u64(v >> 2), 5, 19);
+        return nullptr;
+    };
+    auto low = [&](u64 v, u32 bits) -> const char* {
+        const u32 scale = a64_lo12_scale(w);
+        if (v & ((1u << scale) - 1)) return "an address that isn't aligned as the code needs it";
+        put((v & ((1u << bits) - 1)) >> scale, 10, 12);
+        return nullptr;
+    };
+    const bool none = to.kind == Ftlx::ForeignTarget::Null;  // (a weak name that nobody defines)
+    const i64 tp = i64(from_tp);
+    switch (kind) {
+        case Fix::Call26:
+            if (none) return w = 0xD503201F, nullptr;  // (never made: nop)
+            return distance(0, 26);
+        case Fix::Imm19: return distance(5, 19);
+        case Fix::Imm14: return distance(5, 14);
+        case Fix::Adr21: return none ? (w = 0xD2800000 | (w & 31), nullptr) : split(i64(s - at));
+        case Fix::Page21: return none ? (w = 0xD2800000 | (w & 31), nullptr) : split(i64(s >> 12) - i64(at >> 12));
+        case Fix::Low12: return low(s, 12);
+        case Fix::Low15: return low(s - (global_at[usize(to.index)] & ~u64{4095}), 15);
+        // (with FTLC's own C library thread-locals stand before the thread's pointer: sub in place of add)
+        case Fix::TpHigh12: case Fix::TpLow12: {
+            const u64 v = u64(tp < 0 ? -tp : tp);
+            if (v >> 24) return "too many thread-local variables for the code";
+            if (tp < 0) {
+                if ((w & 0x7F800000) != 0x11000000)
+                    return "a thread-local variable: link it with --libc=system, or compile it with -fPIC";
+                w |= 1u << 30;
+            }
+            if (kind == Fix::TpLow12) return low(v, 12);
+            put(v >> 12, 10, 12);
+            return nullptr;
+        }
+        case Fix::TpHigh16:
+            if (tp != i32(tp)) return "too many thread-local variables for the code";
+            if (tp < 0) w &= ~(1u << 30);  // movn: the other bits are ones
+            put(u64(tp < 0 ? ~tp : tp) >> 16, 5, 16);
+            return nullptr;
+        case Fix::TpLow16: put(from_tp, 5, 16); return nullptr;
+        default: return "internal: an unknown kind of relocation";
+    }
+}
+
 // Fills in what is not a word with an address: the code and tables of other compilers' object files.
 static void foreign_fixes(const LinkImage& img, const IR::Module& m, const DynamicImage& x, auto image_at) {
     using Fix = Ftlx::ForeignFix;
     using Target = Ftlx::ForeignTarget;
-    const u64 text = x.image_base + x.text_off, tcb = x.tls_start + x.tls_size;
+    const u64 text = x.image_base + x.text_off, tcb = x.thread_pointer;
     auto address = [&](const Target& t) -> u64 {
         switch (t.kind) {
             case Target::Text: return text + ext(m).foreign.text + t.at;
@@ -71,6 +133,12 @@ static void foreign_fixes(const LinkImage& img, const IR::Module& m, const Dynam
             case Fix::TpOff64: put64(s - tcb); break;
             case Fix::DtpOff32: put32(s - x.tls_start); break;
             case Fix::DtpOff64: put64(s - x.tls_start); break;
+            default: {
+                u32 w;
+                std::memcpy(&w, to, 4);
+                if (const char* why = arm64_fix(w, f.kind, at, s, s - tcb, x.at, f.to)) bad(why);
+                std::memcpy(to, &w, 4);
+            }
         }
     }
 }
@@ -132,7 +200,29 @@ static u64 frame_header(const IR::Module& m, const DynamicImage& x, auto image_a
 // headers.
 template <class ImageAt> struct DynamicSegment {
     using Slot = Ftlx::Slot;
-    enum : u32 { RelNone, Rel64 = 1, RelCopy = 5, RelJump = 7, RelRelative = 8, RelDtpMod = 16, RelDtpOff = 17 };
+#if defined(FTL_ARCH_A64)
+    enum : u32 {
+        RelNone,
+        Rel64 = 257,
+        RelCopy = 1024,
+        RelJump = 1026,
+        RelRelative,
+        RelDtpMod,
+        RelDtpOff,
+        RelTlsDesc = 1031
+    };
+#else
+    enum : u32 {
+        RelNone,
+        Rel64 = 1,
+        RelCopy = 5,
+        RelJump = 7,
+        RelRelative = 8,
+        RelDtpMod = 16,
+        RelDtpOff = 17,
+        RelTlsDesc = 36
+    };
+#endif
     struct Sym {
         String name;
         u8 info;
@@ -149,7 +239,7 @@ template <class ImageAt> struct DynamicSegment {
         String version;
         u16 number;
     };
-    static constexpr StringView interp = "/lib64/ld-linux-x86-64.so.2";
+    static constexpr StringView interp = Ftlx::loader_path;
 
     const LinkImage& img;
     const IR::Module& m;
@@ -279,6 +369,10 @@ template <class ImageAt> struct DynamicSegment {
                             u64 v = x.at[s.own] - x.tls_start;
                             std::memcpy(image_at(at), &v, 8);
                         }
+                        break;
+                    case Slot::TlsDescriptor:
+                        relas.push_back({at, (s.own >= 0 ? 0 : symbol(s.symbol, true)) | RelTlsDesc,
+                            s.own >= 0 ? i64(x.at[s.own] - x.tls_start) + s.addend : 0});
                         break;
                     default: break;
                 }

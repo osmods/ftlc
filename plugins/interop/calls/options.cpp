@@ -20,7 +20,7 @@ void settle_own(Ftl::Ftlx::Dynamic& d) {
 
 void system_libraries(Ftl::Ftlx::Dynamic& d) {
     if (d.system)
-        for (const char* name : {"libc.so.6", "libm.so.6", "ld-linux-x86-64.so.2"}) {
+        for (const char* name : {"libc.so.6", "libm.so.6", Ftl::Ftlx::loader_name}) {
             usize before = d.libs.size();
             for (const char* dir : system_lib_dirs)
                 if (String so = String(dir) + "/" + name; file_exists(so)) {

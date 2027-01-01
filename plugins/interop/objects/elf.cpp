@@ -1,10 +1,14 @@
-// The .o file as an ELF object. With --libc=system every linker for x86-64 Linux can link it; with
+// The .o file as an ELF object. With --libc=system every linker for the same system can link it; with
 // ftlc's own C library only ftlc, which has that.
 // The code is laid out as for a program (Image::append); what the ELF writer would fill in becomes a relocation.
 
 struct ElfObject {
     enum Kind : u8 { None, Text, Rodata, Relro, Data, Bss, Tdata, Tbss, Frames, Init, InitFirst, Info, Kinds };
-    enum : u32 { Rel64 = 1, RelPc32 = 2, RelPlt32 = 4, RelTlsGd = 19, RelPc64 = 24 };
+#if defined(FTL_ARCH_A64)
+    enum : u32 { Rel64 = 257, RelPc64 = 260 };
+#else
+    enum : u32 { Rel64 = 1, RelPc64 = 24 };
+#endif
     using Elf = Ftlx::Elf;
     // The first ones are what many things share (strings, frames), one of each kind; then each function and variable
     // has its own, as with gcc's -ffunction-sections and -fdata-sections: a link can leave out what nobody needs.
@@ -114,7 +118,7 @@ struct ElfObject {
         for (Function* f : funcs) {
             if (outside.contains(f)) continue;
             FuncCode& c = *static_cast<FuncCode*>(f->code);
-            const u64 al = max<u64>({c.line_aligned ? 64u : 16u, f->align, 1u});
+            const u64 al = max<u64>({code_align(c), f->align, 1u});
             while (img.a.code.size() % max<u64>(al, 64))
                 img.a.code.push_back(0xCC);  // (between the pieces: not written)
             const u64 from = img.a.code.size();
@@ -154,7 +158,7 @@ struct ElfObject {
         for (const Function* f : funcs)  // (for nm, debuggers and profilers)
             if (f->text_pos >= 0)
                 define_in(locals.emplace_back(Symbol{name(f->name), Elf::Func}), code(f->text_pos),
-                    static_cast<const FuncCode*>(f->code)->a.code.size());
+                    code_size(f));
         for (const auto& [n, k] : ext(m).exports) {
             const Function* f = ext(m).fns[k];
             if (!f) continue;
@@ -163,7 +167,7 @@ struct ElfObject {
                 if (n == "__ftl_x_std_init" && Ftlx::dyn.system) run_first = f;
                 continue;
             }
-            define(n, code(f->text_pos), Elf::Func, static_cast<const FuncCode*>(f->code)->a.code.size());
+            define(n, code(f->text_pos), Elf::Func, code_size(f));
             if (ext(m).weak.contains(n) && !ext(m).hidden.contains(n)) replaceable.emplace(f, n);
         }
         if (m.main) start_function("_ftlx_init", m.main);
@@ -194,43 +198,10 @@ struct ElfObject {
         return it->second;
     }
 
-    void code_relocations() {
-        UnorderedSet<u32> tls_calls;
-        for (const Reloc& r : img.link.relocs) {
-            const Place at = code(r.at);
-            // (a distance inside of one piece is known)
-            auto distance = [&](i64 to, u32 type, i64 addend) {
-                const Place p = code(to);
-                if (p.section != at.section) return relocate(at, type, p, addend);
-                const i64 v = i64(p.at) + addend - i64(at.at);
-                std::memcpy(img.a.code.data() + r.at, &v, type == RelPc64 ? 8 : 4);
-            };
-            switch (r.kind) {
-                case RelocKind::CallRel32:
-                    if (tls_calls.contains(r.at)) relocate(at, RelPlt32, symbol("__tls_get_addr"), -4);
-                    else function(at, RelPlt32, r.func, -4);
-                    break;
-                case RelocKind::Rel32:
-                    if (!r.is_string
-                        && tls_slots.contains(r.index)) {  // (tls_call in objects/object.cpp: the ABI's sequence)
-                        relocate(at, RelTlsGd, thread_local_symbol(r.index), -4);
-                        tls_calls.insert(r.at + 8);
-                    } else {
-                        if (!r.is_string) read_by_code.insert(r.index);
-                        relocate(at, RelPc32, r.is_string ? string(r.index) : global_at[usize(r.index)], r.addend - 4);
-                    }
-                    break;
-                case RelocKind::CallRel32Off: distance(r.func->text_pos, RelPc32, r.addend - 4); break;
-                case RelocKind::TableRel32: distance(r.func->table_pos, RelPc32, -4); break;
-                case RelocKind::FuncTable64:
-                    distance(r.func->text_pos, RelPc64, i64(r.at) - r.addend);
-                    break;  // (from the table's start)
-                default:
-                    fatal("an object file for other linkers can't have this yet: a reference of kind {} in the code",
-                        int(r.kind));
-            }
-        }
-        for (const Piece& p : pieces) sections[p.section].data = img.a.code.data() + p.from;
+    // What the code refers to: code_x64.cpp, code_arm64.cpp.
+    void code_relocations();
+    [[noreturn]] static void no_relocation(const Reloc& r) {
+        fatal("an object file for other linkers can't have this yet: a reference of kind {} in the code", int(r.kind));
     }
     // The frame table (gnu_frame_table in library_exceptions/throw.cpp) once more as .eh_frame. The one in the data
     // stays: __ftl_x_e_ours reads it, and it has absolute addresses, which a section that can't be written may not
@@ -241,10 +212,12 @@ struct ElfObject {
             8);  // (without the word that ends it: other files' frames follow)
         // The head is another: the personality through a word (0x9c), the LSDA and the code as distances of 8 bytes
         // (0x1c). Its augmentation's length is one byte here: GNU ld doesn't take it with more.
-        static constexpr u8 head[48] = {44, 0, 0, 0, 0, 0, 0, 0, 1, 'z', 'P', 'L', 'R', 0, 1, 0x78, 16, 11, 0x9c, 0, 0,
-            0, 0, 0, 0, 0, 0, 0x1c, 0x1c, 0x0c, 6, 16, 0x86, 2, 0x90, 1};
+        static constexpr u8 head[29] = {44, 0, 0, 0, 0, 0, 0, 0, 1, 'z', 'P', 'L', 'R', 0, frame_step, 0x78,
+            frame_return, 11, 0x9c, 0, 0, 0, 0, 0, 0, 0, 0, 0x1c, 0x1c};
         static constexpr u32 personality_at = 19;
-        std::memcpy(sections[Frames].bytes.data() + p.at, head, sizeof head);
+        u8* const to = sections[Frames].bytes.data() + p.at;
+        std::memset(to, 0, 48), std::memcpy(to, head, sizeof head);
+        std::memcpy(to + sizeof head, frame_rules + 2, sizeof frame_rules - 2);
         for (const Global::Reloc& r : g.relocs) {
             const Place at{Frames, p.at + r.offset};
             if (r.global_index >= 0) relocate(at, RelPc64, global_at[usize(r.global_index)], r.addend);
@@ -369,12 +342,14 @@ struct ElfObject {
         const u64 table = add(heads.data(), heads.size() * 64, 8);
         auto set = [&](usize at, auto v) { std::memcpy(out.data() + at, &v, sizeof v); };
         std::memcpy(out.data(), "\x7f" "ELF\x02\x01\x01", 7);
-        set(16, u16(1)), set(18, u16(62)), set(20, u32(1)), set(40, table), set(52, u16(64)), set(58, u16(64)),
+        set(16, u16(1)), set(18, Ftlx::elf_machine), set(20, u32(1)), set(40, table), set(52, u16(64)), set(58, u16(64)),
             set(60, u16(last < 0xff00 ? last + 1 : 0)), set(62, u16(last < 0xff00 ? last : 0xffff));
         write_output_file(path, {StringView(out)}, false);
     }
 
     void run(const char* path) {
-        lay_out(), name_things(), code_relocations(), data_relocations(), write(path);
+        lay_out(), name_things(), code_relocations();
+        for (const Piece& p : pieces) sections[p.section].data = img.a.code.data() + p.from;
+        data_relocations(), write(path);
     }
 };

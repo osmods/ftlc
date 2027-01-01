@@ -1,30 +1,57 @@
 // .o files with machine code: the module as it is when all of that is made.
 
-// Follows all references from the functions in `work` and the globals in `data` (marked in `live`): `work` gets every
-// function reached. `stays` names the copy of a function that is used.
 namespace Ftl::Backend {
 namespace {
 
-// The call for the address of a thread-local that a program's link may do without: the sequence of the x86-64 ABI, as
-// every linker knows it (direct_tls in object_link/foreign.cpp), in place of argument and call.
 struct PluginFuncGen : FuncGen {
     bool tls_address(const Inst* i) const {  // (never a jump at the function's end: linkers know the call only)
+#if defined(FTL_ARCH_A64)
+        const bool pie_ = pie_output;
+#endif
         return pie_ && i->callee && i->ops.size() == 1 && i->ops[0]->op == Op::GlobalAddr
             && ext(mod_).tls_direct.contains(i32(i->ops[0]->imm));
     }
-    bool tls_call(const Inst* i) {
-        if (!tls_address(i)) return false;
-        MemRef slot;
-        slot.sym = i32(i->ops[0]->imm);
-        a_.byte(0x66);
-        with_mem(slot, [&](const Mem& m) { a_.lea(RDI, m); });
-        a_.byte(0x66), a_.byte(0x66), a_.byte(0x48);
-        out_.calls.push_back({a_.call(), i->callee});
-        return true;
+    bool tls_call(const Inst* i);
+};
+#if defined(FTL_ARCH_A64)
+// The code of a file with what it refers to, as the writer for x86-64 has it.
+struct Image {
+    struct {
+        Vec<u8> code;
+    } a;
+    LinkImage link;
+    void append(Function* f, const FuncCode& c) {
+        const usize base = a.code.size();
+        f->text_pos = isize(base);
+        const u8* const bytes = reinterpret_cast<const u8*>(c.a.code.data());
+        a.code.insert(a.code.end(), bytes, bytes + c.a.code.size() * 4);
+        for (const DataFix& d : c.data)
+            link.relocs.push_back({u32(base + d.at), d.kind, d.is_string,
+                d.index < 0 && !d.is_string ? f->local_const_globals[usize(-1 - d.index)] : d.index, d.addend});
+        for (const CallFix& x : c.calls)
+            link.relocs.push_back({u32(base + x.at), RelocKind::A64Call26, false, -1, 0, x.target});
+        if (!c.code_words.empty()) fatal("internal: absolute addresses in the code of an object file");
     }
 };
+static u32 code_align(const FuncCode&) { return 16; }
+#else
+static u32 code_align(const FuncCode& c) { return c.line_aligned ? 64 : 16; }
+#endif
+static usize code_size(const Function* f) {
+    const auto& code = static_cast<const FuncCode*>(f->code)->a.code;
+    return code.size() * sizeof code[0];
+}
 
-static void add_reachable(IR::Module& m, Vec<Function*>& work, Vec<u8>& live, Vec<i32>& data, auto stays) {
+#include "interop/objects/elf.cpp"
+#if defined(FTL_ARCH_A64)
+#include "interop/objects/code_arm64.cpp"
+#else
+#include "interop/objects/code_x64.cpp"
+#endif
+
+// Follows all references from the functions in `work` and the globals in `data` (marked in `live`): `work` gets every
+// function reached.
+static void add_reachable(IR::Module& m, Vec<Function*>& work, Vec<u8>& live, Vec<i32>& data) {
     UnorderedSet<const Function*> seen(work.begin(), work.end());
     auto reach_global = [&](i32 g) {
         if (g >= 0 && !live[g]) live[g] = 1, data.push_back(g);
@@ -39,23 +66,11 @@ static void add_reachable(IR::Module& m, Vec<Function*>& work, Vec<u8>& live, Ve
                 else if (r.string_index < 0 && r.addend >= 0) reach(ext(m).fns[usize(r.addend - Ftlx::first_fn)]);
             continue;
         }
-        Function* f = work[i++];
-        FuncCode& c = *static_cast<FuncCode*>(f->code);
-        for (SymReloc& r : c.abs)
-            if (!r.is_string && !r.pool && !r.local && !r.code) reach_global(r.index);
-        for (i32 g : f->local_const_globals) reach_global(g);
-        for (CallFix& x : c.calls) reach(x.target = stays(x.target));
-        for (Reloc& r : c.asm_calls) {
-            if (!r.is_string) reach_global(r.index);
-            if (r.func) reach(r.func = stays(r.func));
-        }
-        for (Function*& g : f->fnptr_table) reach(g = stays(g));
+        references(work[i++], reach_global, reach);
     }
     for (const Ftlx::Slot& s : ext(m).slots)
         if (s.own >= 0 && live[s.global]) live[s.own] = 1;  // (a thread-local has no relocations of its own)
 }
-
-#include "interop/objects/elf.cpp"
 
 void write_object(IR::Module& m, Image& img, bool cxx, const char* path) {
     // What can be used from outside, and what that uses.
@@ -68,7 +83,7 @@ void write_object(IR::Module& m, Image& img, bool cxx, const char* path) {
         if (!live[g]) live[g] = 1, data.push_back(g);
     for (i32 g : ext(m).frames)
         if (!live[g]) live[g] = 1, data.push_back(g);
-    add_reachable(m, funcs, live, data, [](Function* f) { return f; });
+    add_reachable(m, funcs, live, data);
     erase_if(ext(m).slots, [&](const Ftlx::Slot& s) { return !live[s.global]; });
     img.link.pie = true;
     Ftlx::ObjectOut info;

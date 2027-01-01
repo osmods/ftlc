@@ -35,6 +35,7 @@ Expr* PluginParser::gnu_header(Expr* obj, SrcLoc loc) {
 // of one that was thrown.
 Expr* PluginParser::gnu_exc_alloc(Var* p, Type* t, SrcLoc loc) {
     if (t->align > 16) fatal(loc, "-stdlib=libstdc++: an exception of a type with an alignment of more than 16");
+    if (long_double_in(t)) refuse_long_double(loc, "throw");
     return assign(var_ref(p, loc),
         cast(gnu_call("__cxa_allocate_exception", ptr(void_type), {ulong_type},
                  {int_lit(t->size ? t->size : 1, ulong_type, loc)}, loc),
@@ -71,6 +72,7 @@ Expr* PluginParser::gnu_rethrow(SrcLoc loc) {
 }
 // The object a handler for 'base' gets: its address; for a pointer the address of a copy, which may point to a base.
 Expr* PluginParser::gnu_caught_object(Type* base, SrcLoc loc) {
+    if (long_double_in(base)) refuse_long_double(loc, "catch");
     Type* const v = ptr(void_type);
     Expr* at = call(
         rt_func("__ftl_x_e_at"), {var_ref(exc_obj_, loc), cast(addr_of(var_ref(gnu_type_info(base), loc)), v)}, loc);
@@ -151,18 +153,6 @@ void PluginParser::gnu_exc_finish() {
     exc_outside();
 }
 
-// Machine code of pieces of text and calls of functions between them.
-void PluginParser::code_text(MachineCode& c, StringView text) {
-    String out;
-    if (String err = assemble_att(text, out); !err.empty()) fatal(SrcLoc{}, "internal: ftlx asm: {}", err);
-    c.bytes += out;
-}
-void PluginParser::code_call(MachineCode& c, Func* f) {
-    use(f);
-    c.bytes += '\xE8';
-    c.refs.push_back({f, nullptr, 0, u32(c.bytes.size()), 'j'});
-    c.bytes.append(4, '\0');
-}
 // lsda: the table that names the place an exception continues at; null: it only passes.
 Func* PluginParser::code_frame(StringView name, Type* ret, ListRef<Type*> ps, MachineCode&& c, Var* lsda, bool saves) {
     Func* f = internal_func(interner().intern(name), ret, ps);
@@ -230,52 +220,6 @@ Func* PluginParser::gnu_half(const char* name, bool takes) {
     return made;
 }
 
-// The table that sends every exception to one place: LSDA of a "catch (...)" over the whole function, whose landing is
-// 1 behind the start of the code in 'to'.
-Var* PluginParser::gnu_lsda(bool saves) {
-    Var*& g = ext().lsda_[saves];
-    if (g) return g;
-    Var* const made = g = new_global(saves ? "__ftlx_lsda_saves" : "__ftlx_lsda", array(long_type, 1));
-    made->has_init = made->referenced = true;
-    MachineCode c;
-    code_text(c, "nop\nmovq %rax, %rdi\npushq %rax\npushq %rax\n");
-    code_call(c, gnu_half("__ftlx_landed", true));
-    // (an unwinding that isn't an exception, as pthread_cancel's, goes on from here)
-    code_text(c,
-        "testq %rax, %rax\nje 1f\npopq %rdi\npopq %rdi\ncall *%rax\n1:\n"
-            + String(saves ? "leaq -16(%rbp), %rsp\npopq %r12\npopq %rbx\npopq %rbp\nret\n" : "leave\nret\n"));
-    Func* land = code_frame(saves ? "__ftlx_land_saves" : "__ftlx_land", void_type, {}, std::move(c), nullptr, saves);
-    // LPStart, aligned (0x50): land; types: absolute (0), their end 22 behind; calls: uleb128 (1), 7 bytes: from 0,
-    // 0xfffffff long, landing 1, action 1; the action: type 1, no other; the type: 0, catch (...)
-    data_words(made, {0x50, land, i64(0xffff'ff00'0701'1600), i64(0x0001'0101'7f), 0});
-    return made;
-}
-
-// In place of a jump to the function at the last argument: a call from a frame.
-Func* PluginParser::gnu_jump(const String& shape, Type* ret, ListRef<Type*> ps, usize stack, const char* reg) {
-    const String name = "__ftlx_call<" + shape + ">";
-    if (Func* known = ext().fns_[name]) return known;
-    MachineCode c;
-    String text = "pushq %rbp\nmovq %rsp, %rbp\n";
-    if (stack) text += "subq $" + std::to_string((stack + 1) / 2 * 16) + ", %rsp\n";
-    for (usize k = 0; k < stack; ++k)
-        text += "movq " + std::to_string(16 + 8 * k) + "(%rbp), %r11\nmovq %r11, " + std::to_string(8 * k) + "(%rsp)\n";
-    text += reg ? "call *%" + String(reg) : "movq " + std::to_string(16 + 8 * stack) + "(%rbp), %r11\ncall *%r11";
-    code_text(c, text + "\nleave\nret\n");
-    Func* f = code_frame(name, ret, ps, std::move(c), gnu_lsda(false), false);
-    ext().naked_.push_back(f);
-    return ext().fns_[name] = f;
-}
-Func* PluginParser::gnu_icall(const char* text, ListRef<Type*> ps) {
-    static constexpr const char* name = "__ftlx_icall";
-    if (Func* known = ext().fns_[name]) return known;
-    MachineCode c;
-    code_text(c, text);
-    Func* f = code_frame(name, void_type, ps, std::move(c), gnu_lsda(true), true);
-    ext().naked_.push_back(f);
-    return ext().fns_[name] = f;
-}
-
 // Whether an exception of f's may come out where g++'s code called it, as far as is known while parsing.
 bool PluginParser::lets_exceptions_out(const Func* f) {
     return !f->is_noexcept && !f->c_runtime && !(f->attrs & FnAttr::Naked)
@@ -313,51 +257,33 @@ Func* PluginParser::gnu_entry(Func* f, usize k) {
     ext().outs_.push_back({k, f});
     return out;
 }
-// Entered as by a call from outside. (One for each type of result: a jump to it has to return the same.)
-Func* PluginParser::gnu_raise_as(Type* result) {
-    const String name = "__ftlx_raise<" + type_key(result) + ">";
-    if (Func* known = ext().fns_[name]) return known;
-    MachineCode c;
-    code_text(c, "pushq %rbp\nmovq %rsp, %rbp\nsubq $16, %rsp\nmovq 8(%rbp), %rdi\n");
-    code_call(c, gnu_half("__ftlx_left", true));
-    code_text(c, "testq %rax, %rax\njne 1f\nleave\nret\n1:\n");
-    gnu_raise(c, "-8(%rbp)");
-    Func* f = code_frame(name, result, {}, std::move(c), nullptr, false);
-    use(f);
-    return ext().fns_[name] = f;
-}
-// rax: the header. at: where it can be kept.
-void PluginParser::gnu_raise(MachineCode& c, const char* at) {
-    code_text(c, "movq %rax, " + String(at) + "\n");
-    code_call(c, gnu_half("__ftlx_raiser", false));
-    code_text(c, "movq " + String(at) + ", %rdi\ncall *%rax\nmovq " + String(at) + ", %rdi\n");
-    code_call(c, gnu_half("__ftlx_nobody", true));
-    code_text(c, "ud2\n");
-}
 
 // The unwind table of all these frames, in the form of .eh_frame; the link makes the header that the unwinder looks for
-// (shared/elf.cpp). They all have rbp.
+// (shared/elf.cpp). They all have a frame pointer. What is said for the processor: frame_return, frame_rules,
+// frame_saves (frames_x64.cpp, frames_arm64.cpp).
 bool PluginParser::gnu_frame_table() {
     if (ext().frames_.size() == ext().frames_filled_) return false;
     ext().frames_filled_ = ext().frames_.size();
-    auto bytes = [](std::initializer_list<int> b) {
+    auto bytes = [](std::span<const u8> b) {
         u64 v = 0;
-        int k = 0;
-        for (int x : b) v |= u64(u8(x)) << (8 * k++);
+        for (usize k = 0; k < b.size(); ++k) v |= u64(b[k]) << (8 * k);
         return i64(v);
     };
+    static constexpr u8 begin[] = {1, 'z', 'P', 'L', 'R', 0, frame_step, 0x78},
+                        more[] = {frame_return, 0x8b, 0x80, 0x80, 0x80, 0x80, 0, 0},
+                        rest[] = {0x88, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0};
+    static_assert(sizeof frame_rules == 16);
     Type* const v = ptr(void_type);
-    // CIE: length 44, id 0, version 1, "zPLR", 1, -8, return address 16, 11 bytes (in 6): personality, how the LSDA and
-    // addresses are written (absolute); the CFA is rbp + 16, rbp at -16, the return address at -8
-    Vec<TableWord> w{44, bytes({1, 'z', 'P', 'L', 'R', 0, 1, 0x78}), bytes({16, 0x8b, 0x80, 0x80, 0x80, 0x80, 0, 0}),
-        gnu_fn("__gxx_personality_v0", int_type, {v}), bytes({0, 0, 0x0c, 6, 16, 0x86, 2, 0x90}), 1};
+    // CIE: length 44, id 0, version 1, "zPLR", the steps of the code and the stack (-8), the register of the return
+    // address, 11 bytes (in 6): personality, how the LSDA and addresses are written (absolute); then the rules
+    Vec<TableWord> w{44, bytes(begin), bytes(more), gnu_fn("__gxx_personality_v0", int_type, {v}),
+        bytes({frame_rules, 8}), bytes({frame_rules + 8, 8})};
     for (const CodeFrame& x : ext().frames_) {
-        // FDE: length 44, the distance to the CIE, the code, its size, 8 bytes (in 8), the LSDA; icall keeps rbx at -24
-        // and r12 at -32
+        // FDE: length 44, the distance to the CIE, the code, its size, 8 bytes (in 8), the LSDA, what it saves
         const i64 at = i64(w.size() * 8 + 4);
         for (const TableWord& y : {TableWord(44 | at << 32), TableWord(x.f), TableWord(x.size),
-                 TableWord(bytes({0x88, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0})),
-                 x.lsda ? TableWord(x.lsda) : TableWord(0), TableWord(x.saves ? bytes({0x83, 3, 0x8c, 4}) : 0)})
+                 TableWord(bytes(rest)), x.lsda ? TableWord(x.lsda) : TableWord(0),
+                 TableWord(x.saves ? bytes(frame_saves) : 0)})
             w.push_back(y);
     }
     w.push_back(0);
@@ -371,18 +297,6 @@ Var* PluginParser::gnu_frames() {
         ext().frames = ext().frame_table_;
     }
     return ext().frame_table_;
-}
-
-// entry_common with a way out if the function throws.
-Func* PluginParser::gnu_entry_common() {
-    static constexpr const char* name = "__ftlx_entry_out";
-    if (Func* known = ext().fns_[name]) return known;
-    MachineCode c;
-    code_text(c, String(entry_in) + "movq 8(%rbp), %rdi\n");
-    code_call(c, gnu_half("__ftlx_left", true));
-    code_text(c, "testq %rax, %rax\njne 9f\n" + String(entry_out) + "9:\n");
-    gnu_raise(c, "(%rsp)");
-    return ext().fns_[name] = code_frame(name, void_type, {}, std::move(c), nullptr, false);
 }
 
 }

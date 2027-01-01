@@ -1,87 +1,93 @@
 // Names that C code compiled by other compilers against glibc refers to. __ftl_x_c_NAME is exported as NAME.
+// The words of __ftl_x_va_c's copy of a va_list.
+#if defined(__aarch64__)
+#define __FTL_X_VA_WORDS 26
+#else
+#define __FTL_X_VA_WORDS 25
+#endif
 // The v* functions take SysV's va_list; libraries made by ftlc use the runtime's own under another name.
 int __ftl_x_c_vprintf(const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vprintf(f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c_vfprintf(FILE* fp, const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vfprintf(fp, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c_vsprintf(char* s, const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vsprintf(s, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c_vsnprintf(char* s, unsigned long n, const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vsnprintf(s, n, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c_vasprintf(char** s, const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vasprintf(s, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c_vdprintf(int fd, const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vdprintf(fd, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c_vscanf(const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vscanf(f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c_vsscanf(const char* s, const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vsscanf(s, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c_vfscanf(FILE* fp, const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vfscanf(fp, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c_vwprintf(const int* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vwprintf(f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c_vfwprintf(FILE* fp, const int* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vfwprintf(fp, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c_vswprintf(int* s, unsigned long n, const int* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vswprintf(s, n, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c_vwscanf(const int* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vwscanf(f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c_vswscanf(const int* s, const int* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vswscanf(s, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c_vfwscanf(FILE* fp, const int* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vfwscanf(fp, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c___vsnprintf_chk(char* s, unsigned long n, int flag, unsigned long os, const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return __vsnprintf_chk(s, n, flag, os, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c___vsprintf_chk(char* s, int flag, unsigned long os, const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return __vsprintf_chk(s, flag, os, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c___vprintf_chk(int flag, const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return __vprintf_chk(flag, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c___vfprintf_chk(FILE* fp, int flag, const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return __vfprintf_chk(fp, flag, f, __ftl_x_va_c(ap, b));
 }
 void __ftl_x_c_vsyslog(int pri, const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   vsyslog(pri, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c___isoc99_vscanf(const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vscanf(f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c___isoc99_scanf(const char* f, ...) {
@@ -90,7 +96,7 @@ int __ftl_x_c___isoc99_scanf(const char* f, ...) {
   return vscanf(f, ap);
 }
 int __ftl_x_c___isoc99_vsscanf(const char* s, const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vsscanf(s, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c___isoc99_sscanf(const char* s, const char* f, ...) {
@@ -99,7 +105,7 @@ int __ftl_x_c___isoc99_sscanf(const char* s, const char* f, ...) {
   return vsscanf(s, f, ap);
 }
 int __ftl_x_c___isoc99_vfscanf(FILE* fp, const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vfscanf(fp, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c___isoc99_fscanf(FILE* fp, const char* f, ...) {
@@ -108,7 +114,7 @@ int __ftl_x_c___isoc99_fscanf(FILE* fp, const char* f, ...) {
   return vfscanf(fp, f, ap);
 }
 int __ftl_x_c___isoc23_vscanf(const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vscanf(f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c___isoc23_scanf(const char* f, ...) {
@@ -117,7 +123,7 @@ int __ftl_x_c___isoc23_scanf(const char* f, ...) {
   return vscanf(f, ap);
 }
 int __ftl_x_c___isoc23_vsscanf(const char* s, const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vsscanf(s, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c___isoc23_sscanf(const char* s, const char* f, ...) {
@@ -126,7 +132,7 @@ int __ftl_x_c___isoc23_sscanf(const char* s, const char* f, ...) {
   return vsscanf(s, f, ap);
 }
 int __ftl_x_c___isoc23_vfscanf(FILE* fp, const char* f, void* ap) {
-  long b[25];
+  long b[__FTL_X_VA_WORDS];
   return vfscanf(fp, f, __ftl_x_va_c(ap, b));
 }
 int __ftl_x_c___isoc23_fscanf(FILE* fp, const char* f, ...) {

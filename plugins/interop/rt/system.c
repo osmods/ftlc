@@ -103,6 +103,17 @@ void* __ftl_x_s___ftl_thread_join(struct __ftl_thread* t) {
 }
 void __ftl_x_s___ftl_thread_detach(struct __ftl_thread* t) { pthread_detach((unsigned long)t); }
 void __ftl_x_s___ftl_thread_exit(void* r) { __ftl_x_g_pthread_exit(r); }
+#if defined(__aarch64__)
+void __ftl_x_other_long_double(void);
+// Before a call of f, whose type shares a long double in memory (PluginParser::check_long_double).
+void __ftl_x_s_same_long_double(void* f) {
+  static void* last;
+  Dl_info its, ours;
+  if (f == last) return;
+  if (dladdr(f, &its) && dladdr(&last, &ours) && its.dli_fbase != ours.dli_fbase) __ftl_x_other_long_double();
+  last = f;
+}
+#endif
 void __ftl_x_s_pthread_exit(void* r) {
   __ftl_cleanup_unwind();
   __ftl_x_g_pthread_exit(r);
@@ -168,8 +179,47 @@ int __ftl_x_s_fgetpos(FILE* fp, void* pos) {
 int __ftl_x_s_fsetpos(FILE* fp, const void* pos) { return fseek(fp, *(const long*)pos, 0); }
 
 // The system's v* functions get a va_list whose registers are used up: the rest are the 8-byte slots of ftlc.
+#if defined(__aarch64__)
+// Its long doubles have 128 bits. Where scanf is to put one it gets a place here first: quads, with an old value that
+// no number has.
+struct __ftl_x_list { void *over, *gp_end, *fp_end; int gp, fp; long quads[32]; long double* to[16]; int n; };
+#define __FTL_X_ROOM _Alignas(16) long room[258]; _Alignas(16) struct __ftl_x_list l; l.n = 0
+#define __FTL_X_SCANNED(call) int r = call; __ftl_x_scanned(&l); return r
+static void __ftl_x_scanned(struct __ftl_x_list* l) {
+  for (int k = 0; k < l->n; k++)
+    if (l->quads[2 * k] != 0x66746c63 || l->quads[2 * k + 1] != -1) *l->to[k] = __ftl_x_from_quad(&l->quads[2 * k]);
+}
+static void* __ftl_x_sysv(struct __ftl_x_list* l, const char* f, char* ap, int scan, long* room) {
+  unsigned char kinds[128] = {0};
+  void* tmp[5];
+  long n = __ftl_x_kinds(f, scan, kinds, 128), at = 0;
+  if (n < 0) __builtin_trap();
+  for (long k = 0; k < n; k++) {
+    int fp = kinds[k] == 2 || kinds[k] == 3, big = kinds[k] == 3, each = big ? 16 : 8;
+    void* p = __ftl_x_va_next(&ap, fp ? 2 : 1, fp ? 1 | each << 8 : 0, each, 8, tmp, big ? 6 : 0);
+    if (big) {
+      at += at & 1;
+      __ftl_x_to_quad(room + at, *(long double*)p);
+      at += 2;
+      continue;
+    }
+    room[at] = *(long*)p;
+    if (kinds[k] == 4) {
+      if (l->n == 16) __builtin_trap();
+      long* q = &l->quads[2 * l->n];
+      l->to[l->n++] = (long double*)room[at];
+      q[0] = 0x66746c63, q[1] = -1;
+      room[at] = (long)q;
+    }
+    at++;
+  }
+  l->over = room, l->gp_end = l->fp_end = 0, l->gp = l->fp = 0;
+  return l;
+}
+#else
 struct __ftl_x_list { unsigned int gp, fp; void* over; void* regs; };
 #define __FTL_X_ROOM _Alignas(16) long room[258]; struct __ftl_x_list l = {48, 176, 0, 0}
+#define __FTL_X_SCANNED(call) return call
 static void* __ftl_x_sysv(struct __ftl_x_list* l, const char* f, char* ap, int scan, long* room) {
   unsigned char kinds[128] = {0};
   void* tmp[3];
@@ -185,6 +235,7 @@ static void* __ftl_x_sysv(struct __ftl_x_list* l, const char* f, char* ap, int s
   l->over = room;
   return l;
 }
+#endif
 static void* __ftl_x_sysv_wide(struct __ftl_x_list* l, const wchar_t* f, char* ap, int scan, long* room) {
   char narrow[1024];
   long n = 0;
@@ -203,7 +254,7 @@ int __ftl_x_s___ftl_vfprintf(FILE* fp, const char* f, va_list ap) { return __ftl
 int __ftl_x_s_vprintf(const char* f, va_list ap) { return __ftl_x_s_vfprintf(stdout, f, ap); }
 int __ftl_x_s_vfscanf(FILE* fp, const char* f, va_list ap) {
     __FTL_X_ROOM;
-    return __ftl_x_g_vfscanf(fp, f, __ftl_x_sysv(&l, f, ap, 1, room));
+    __FTL_X_SCANNED(__ftl_x_g_vfscanf(fp, f, __ftl_x_sysv(&l, f, ap, 1, room)));
 }
 int __ftl_x_s_vscanf(const char* f, va_list ap) { return __ftl_x_s_vfscanf(stdin, f, ap); }
 int __ftl_x_s_vfwprintf(FILE* fp, const wchar_t* f, va_list ap) {
@@ -218,7 +269,7 @@ int __ftl_x_s_wprintf(const wchar_t* f, ...) {
 }
 int __ftl_x_s_vfwscanf(FILE* fp, const wchar_t* f, va_list ap) {
     __FTL_X_ROOM;
-    return __ftl_x_g_vfwscanf(fp, f, __ftl_x_sysv_wide(&l, f, ap, 1, room));
+    __FTL_X_SCANNED(__ftl_x_g_vfwscanf(fp, f, __ftl_x_sysv_wide(&l, f, ap, 1, room)));
 }
 int __ftl_x_s_vwscanf(const wchar_t* f, va_list ap) { return __ftl_x_s_vfwscanf(stdin, f, ap); }
 int __ftl_x_s_wscanf(const wchar_t* f, ...) {
