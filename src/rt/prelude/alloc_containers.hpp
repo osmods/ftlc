@@ -953,7 +953,7 @@ template <class T, class A> class vector : public __ftl_seq_ops<vector<T, A>> {
   }
   template <class It> static constexpr bool __fwd = __ftl_fwd17<It>();
   template <class It> static unsigned long __count(It f, It l) {
-    if constexpr (__ftl_minus<It>) return static_cast<unsigned long>(l - f);
+    if constexpr (requires { l - f; }) return static_cast<unsigned long>(l - f);
     unsigned long n = 0;
     for (; f != l; ++f) ++n;
     return n;
@@ -1433,7 +1433,7 @@ public:
         auto f = __ftl_unwrap(f0), l = __ftl_unwrap(l0);
         if constexpr (__ftl_fwd17<It>()) {
           unsigned long n = 0;
-          if constexpr (__ftl_minus<It>) n = (unsigned long)(l - f);
+          if constexpr (requires { l - f; }) n = (unsigned long)(l - f);
           else for (auto i = f; i != l; ++i) ++n;
           if (n > __lc) __p = __create(__cap = n, 0);
           for (C* d = data(); f != l; ++f) *d++ = *f;

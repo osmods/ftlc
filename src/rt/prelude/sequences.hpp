@@ -32,7 +32,7 @@ template <class N> struct __ftl_nguard {
   }
 };
 template <class N, class C> struct __ftl_ncmp {
-  mutable C c;
+  C c;
   bool operator()(N* a, N* b) const { return c(a->v, b->v); }
 };
 //@section deque queue stack
@@ -827,7 +827,7 @@ class deque : public __ftl_seq_ops<deque<T, A>> {
   }
   template <class It> requires __ftl_iter_arg<It> iterator insert(const_iterator pos, It f, It l) {
     long i = pos - begin(), n = size(), k = 0;
-    if constexpr (__flat && __ftl_minus<It> && __ftl_fwd17<It>()) {
+    if constexpr (__flat && requires { l - f; } && __ftl_fwd17<It>()) {
       long c = l - f;
       if (c <= 0) return begin() + i;
       if (i < n / 2) {
