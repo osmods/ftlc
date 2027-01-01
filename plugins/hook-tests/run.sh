@@ -1,6 +1,6 @@
 #!/bin/bash
-# The tests of src/plugin/hooks.h, with an ftlc that has the plugin hooks.cpp, and only that:
-#   echo '#include "hooks/hooks.cpp"' > plugins/ftlc_plugins.inc; sh plugins/build.sh; bash plugins/hooks/run.sh [FILE...]
+# The tests of src/plugin/hooks.h, with an ftlc that has the plugin hook-tests.cpp, and only that:
+#   echo '#include "hook-tests/hook-tests.cpp"' > plugins/ftlc_plugins.inc; sh plugins/build.sh; bash plugins/hook-tests/run.sh [FILE...]
 # FTLC names another compiler than ./ftlc-plugins.
 # A case is some lines "//: OPTIONS", each followed by what the compiler and then the program print ("//= LINE"), and the program.
 cd "$(dirname "$0")" || exit 2
