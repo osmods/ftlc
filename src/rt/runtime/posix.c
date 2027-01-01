@@ -151,7 +151,11 @@ FILE* freopen(const char* path, const char* mode, FILE* fp) {
     int fd = (int)((long)fp - 1);
     __ftl_fd_onto(nfd, fd, mode);
     if (fd <= 2) __ftl_std_err &= ~(1 << fd);
+//@cuda
+    if (fd == 1) __ftl_tty = -1;
+//@else
     if (fd == 1) __ftl_tty = __ftl_ofile = -1;
+//@end-cuda
     return fp;
   }
   if ((long)fp >= 1 && (long)fp <= 3) {
@@ -160,7 +164,11 @@ FILE* freopen(const char* path, const char* mode, FILE* fp) {
     int fd = (int)((long)fp - 1);
     __ftl_fd_onto(nfd, fd, mode);
     __ftl_std_err &= ~(1 << fd);
+//@cuda
+    if (fd == 1) __ftl_tty = -1;
+//@else
     if (fd == 1) __ftl_tty = __ftl_ofile = -1;
+//@end-cuda
     if (fd == 0 && !__ftl_isrc && !__ftl_ifile)
       __FTL_SIN_DO(__ftl_idrop += __ftl_ilen + 2; __ftl_ipos = __ftl_ilen = __ftl_ieof = 0)
     return fp;
@@ -374,6 +382,12 @@ char* getenv(const char* name) {
     if (**e == *name && strncmp(*e, name, nl) == 0 && (*e)[nl] == '=') return *e + nl + 1;
   return 0;
 }
+//@cuda
+unsigned long __ftl_auxval(unsigned long type);
+#if defined(__linux__)
+char* secure_getenv(const char* name) { return __ftl_auxval(23) ? 0 : getenv(name); }
+#endif
+//@end-cuda
 char** __ftl_env_owned;
 static void env_drop(const char* name, long nl) {
   long n = 0;
@@ -626,6 +640,9 @@ struct sockaddr_in6 {
   unsigned int sin6_scope_id;
 };
 struct sockaddr_un { __FTL_APPLE(unsigned char sun_len;) sa_family_t sun_family; char sun_path[108]; };
+//@cuda
+unsigned long SUN_LEN(const struct sockaddr_un* p) { return __builtin_offsetof(struct sockaddr_un, sun_path) + strlen(p->sun_path); }
+//@end-cuda
 struct linger { int l_onoff; int l_linger; };
 struct iovec { void* iov_base; unsigned long iov_len; };
 struct msghdr {
@@ -1199,7 +1216,10 @@ int CPU_COUNT_S(unsigned long size, const cpu_set_t* s) {
 }
 int CPU_COUNT(const cpu_set_t* s) { return CPU_COUNT_S(sizeof *s, s); }
 long __ftl_phys_pages(int avail);
+//@cuda
+//@else
 unsigned long __ftl_auxval(unsigned long type);
+//@end-cuda
 int __ftl_page_size(void);
 long sysconf(int name) {
   switch (name) {
@@ -1460,7 +1480,11 @@ struct sigaction {
 void (*__ftl_sig_actions[65])(int, void*, void*);
 void* __ftl_sig_infos[65];
 void __ftl_sig_info(int sig, void* info, void* uc) { ((void (*)(int, siginfo_t*, void*))__ftl_sig_infos[sig])(sig, info, uc); }
+//@cuda
+__attribute__((noinline)) void __ftl_sig_deliver(int sig, void* info, void* uc) {
+//@else
 __attribute__((noinline)) void __ftl_sig_dispatch(int sig, void* info, void* uc) {
+//@end-cuda
   if (sig < 1 || sig > 64) return;
   int saved = errno;
   int flags = __ftl_sig_flags[sig];
@@ -1474,6 +1498,22 @@ __attribute__((noinline)) void __ftl_sig_dispatch(int sig, void* info, void* uc)
   }
   errno = saved;
 }
+//@cuda
+unsigned long (*__ftl_sig_home)(void);
+__attribute__((noinline)) void __ftl_sig_dispatch(int sig, void* info, void* uc) {
+#if defined(__x86_64__) && !defined(__ftl_host_os__)
+  unsigned long here = 0, home = __ftl_sig_home ? __ftl_sig_home() : 0;
+  if (home) __asm__("mov %%fs:0, %0" : "=r"(here));
+  if (home != here) {
+    __builtin_syscall(158 , 0x1002 , home);
+    __ftl_sig_deliver(sig, info, uc);
+    __builtin_syscall(158, 0x1002, here);
+    return;
+  }
+#endif
+  __ftl_sig_deliver(sig, info, uc);
+}
+//@end-cuda
 int sigaction(int sig, const struct sigaction* act, struct sigaction* old);
 int pause(void);
 int kill(int pid, int sig) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_kill, pid, sig)); }

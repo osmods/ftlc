@@ -3,7 +3,7 @@
 Six small libraries come with FTLC, for programs that would otherwise build or link a large dependency. They are
 part of the compiler: include the header, nothing to install.
 
-**They are experimental and this is their first release.** We believe they are reliable, and we test them hard,
+**These libraries are experimental. They first shipped in 0.6.0.** We believe they are reliable, and we test them hard,
 but nobody outside has reviewed them yet. Be careful where it matters, above all with the cryptography, and
 [tell us](https://rysana.com/ftlc/issues) what breaks. Their interfaces may still change.
 
@@ -50,6 +50,10 @@ int main() {
   that are already random, not for passwords. A key or nonce of the wrong size stops the program.
 - **Web.** HTTP/1.1 and TLS 1.3 only. The client checks certificates against the system's list of authorities, and
   that check cannot be switched off. The server has limits on sizes, connections and time; raise them on purpose.
+  A request's head must arrive within `request_timeout`; after that a client that sends a body or reads an answer at
+  less than 250 bytes a second runs out of time. `max_memory` counts client buffers across connections, including
+  queued response bodies when the connection is their sole owner. When the total exceeds the limit, the server
+  closes the connection being checked if it holds more than 32 KiB.
 - **Compression.** A small file can stand for a huge one, so unpacking always has a limit (256 MB unless you say).
 - **JSON.** Strict: no comments, no trailing commas, no duplicate keys, UTF-8 only. Errors name the line and column.
 - **JIT.** It is not a sandbox: the source can do all that your program can. Never compile text that somebody else

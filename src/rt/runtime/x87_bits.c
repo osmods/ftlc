@@ -1232,7 +1232,11 @@ unsigned long long __builtin_ia32_rdtsc(void) { return (unsigned long long)__bui
 static int __ftl_atomic_locks[64 * 16];
 void __ftl_atomic_lock(const volatile void* p) { __ftl_spin_lock(&__ftl_atomic_locks[((unsigned long)p >> 4 & 63) * 16]); }
 void __ftl_atomic_unlock(const volatile void* p) { __ftl_spin_unlock(&__ftl_atomic_locks[((unsigned long)p >> 4 & 63) * 16]); }
+//@cuda
+_Bool __ftl_atomic_cas16(void* p, void* e, const void* d, int order) {
+//@else
 _Bool __ftl_atomic_cas16(void* p, void* e, const void* d) {
+//@end-cuda
   if (!((unsigned long)p & 15)) return __builtin_ftl_asm(26, 0, p, e, d);
   __ftl_atomic_lock(p);
   _Bool ok = __builtin_memcmp(p, e, 16) == 0;
@@ -1241,12 +1245,24 @@ _Bool __ftl_atomic_cas16(void* p, void* e, const void* d) {
   __ftl_atomic_unlock(p);
   return ok;
 }
+//@cuda
+void __ftl_atomic_load16(const void* p, void* r, int order) {
+//@else
 void __ftl_atomic_load16(const void* p, void* r) {
+//@end-cuda
   unsigned long o[2] = {0, 0};
+//@cuda
+  while (!__ftl_atomic_cas16((void*)p, o, o, order)) {}
+//@else
   while (!__ftl_atomic_cas16((void*)p, o, o)) {}
+//@end-cuda
   __builtin_memcpy(r, o, 16);
 }
+//@cuda
+void __ftl_atomic_rmw16(void* p, const void* v, void* r, int op, int order) {
+//@else
 void __ftl_atomic_rmw16(void* p, const void* v, void* r, int op) {
+//@end-cuda
   unsigned long o[2] = {0, 0}, x[2], n[2];
   __builtin_memcpy(x, v, 16);
   do {
@@ -1259,7 +1275,11 @@ void __ftl_atomic_rmw16(void* p, const void* v, void* r, int op) {
       case 5: n[0] = ~(o[0] & x[0]), n[1] = ~(o[1] & x[1]); break;
       default: n[0] = x[0], n[1] = x[1]; break;
     }
+//@cuda
+  } while (!__ftl_atomic_cas16(p, o, n, order));
+//@else
   } while (!__ftl_atomic_cas16(p, o, n));
+//@end-cuda
   if (r) __builtin_memcpy(r, o, 16);
 }
 #if defined(__x86_64__)

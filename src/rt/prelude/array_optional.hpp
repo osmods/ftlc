@@ -612,7 +612,11 @@ struct array {
   __ftl_rev<const T> crbegin() const { return __ftl_make_rev(&__a[0] + N); }
   __ftl_rev<const T> crend() const { return __ftl_make_rev(&__a[0]); }
   bool operator==(const array& o) const {
+//@cuda
+    if constexpr (__ftl_bits_eq<T> && N > 1 && (N >= 8 || N * sizeof(T) <= 16) && !__builtin_ftl_device())
+//@else
     if constexpr (__ftl_bits_eq<T> && N > 1 && (N >= 8 || N * sizeof(T) <= 16))
+//@end-cuda
       if (!__builtin_is_constant_evaluated())
         return __ftl_bits_same<N * sizeof(T)>((const char*)&__a[0], (const char*)&o.__a[0]);
     for (unsigned long i = 0; i < N; i++)

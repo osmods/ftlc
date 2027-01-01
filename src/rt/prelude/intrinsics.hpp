@@ -578,7 +578,11 @@ __FTL_VLB(max_epu64, __FTL_E38(0x3F) | __FTL_W) __FTL_VLB(min_epi64, __FTL_E38(0
 __FTL_VLB(mullo_epi64, __FTL_E38(0x40) | __FTL_W) __FTL_VLB(rolv_epi32, __FTL_E38(0x15)) __FTL_VLB(rolv_epi64, __FTL_E38(0x15) | __FTL_W)
 __FTL_VLB(rorv_epi32, __FTL_E38(0x14)) __FTL_VLB(rorv_epi64, __FTL_E38(0x14) | __FTL_W)
 __FTL_VLB(srav_epi64, __FTL_E38(0x46) | __FTL_W) __FTL_VLB(sllv_epi16, __FTL_E38(0x12) | __FTL_W) __FTL_VLB(srlv_epi16, __FTL_E38(0x10) | __FTL_W)
+//@cuda
+__FTL_VLB(srav_epi16, __FTL_E38(0x11) | __FTL_W) __FTL_VLB(multishift_epi64_epi8, __FTL_E38(0x83) | __FTL_W)
+//@else
 __FTL_VLB(srav_epi16, __FTL_E38(0x11) | __FTL_W)
+//@end-cuda
 #define __FTLG_VLPERM(P, V, L, t, enc) inline V P##_permutexvar_##t(V i, V a) { V r; __builtin_ftl_vopk(L | enc, &r, &i, &a, &a, 0, &r); return r; }
 __FTLG_VLPERM(_mm256, __m256i, __FTL_VL256, epi8, __FTL_E38(0x8D)) __FTLG_VLPERM(_mm256, __m256i, __FTL_VL256, epi16, __FTL_E38(0x8D) | __FTL_W)
 __FTLG_VLPERM(_mm256, __m256i, __FTL_VL256, epi32, __FTL_E38(0x36)) __FTLG_VLPERM(_mm256, __m256i, __FTL_VL256, epi64, __FTL_E38(0x36) | __FTL_W)
@@ -1668,7 +1672,10 @@ __FTLX_FMLS(__m512, __mmask16, ps, 0x6F | __FTL_F3) __FTLX_FMLS(__m512d, __mmask
 __FTLG_MLD(_mm256, __m256i, 8, __mmask32) __FTLG_MLD(_mm256, __m256i, 16, __mmask16) __FTLG_MLD(_mm, __m128i, 8, __mmask16) __FTLG_MLD(_mm, __m128i, 16, __mmask8)
 inline __m256d _mm256_mask_blend_pd(__mmask8 k, __m256d a, __m256d b) { return _mm256_castsi256_pd(_mm256_mask_blend_epi64(k, _mm256_castpd_si256(a), _mm256_castpd_si256(b))); }
 inline __mmask8 _mm256_testn_epi64_mask(__m256i a, __m256i b) { return (__mmask8)__builtin_ftl_vopk(__FTL_VL256 | __FTL_KD | __FTL_E38(0x27) | __FTL_F3 | __FTL_W, 0, &a, &b, &b, 0, 0); }
+//@cuda
+//@else
 inline __m128i _mm_multishift_epi64_epi8(__m128i a, __m128i b) { __m128i r; __builtin_ftl_vopk(__FTL_EV | __FTL_W | __FTL_E38(0x83), &r, &a, &b, &b, 0, &r); return r; }
+//@end-cuda
 inline void _mm256_mask_cvtepi32_storeu_epi8(void* p, __mmask8 k, __m256i a) { _mm_mask_storeu_epi8(p, k, _mm256_cvtepi32_epi8(a)); }
 inline void _mm256_mask_cvtepi32_storeu_epi16(void* p, __mmask8 k, __m256i a) { _mm_mask_storeu_epi16(p, k, _mm256_cvtepi32_epi16(a)); }
 inline void _mm_mask_cvtepi32_storeu_epi8(void* p, __mmask8 k, __m128i a) { _mm_mask_storeu_epi8(p, k & 15, _mm_cvtepi32_epi8(a)); }

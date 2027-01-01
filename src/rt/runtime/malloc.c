@@ -6,7 +6,12 @@ __thread long __ftl_heap_left;
 __thread char* __ftl_free_lists[106];
 __thread long __ftl_mem_live;
 #define __FTL_TAG(p) (~(long)(p))
+//@cuda
+#define __FTL_SIZE(w) ((w) & 0xfffffffffff0L)
+#define __FTL_SHIFT(w) (((w) & 15) << 12)
+//@else
 #define __FTL_SIZE(w) ((w) & 0xffffffffffffL)
+//@end-cuda
 #define __FTL_HARD __builtin_ftl_hardened()
 long __ftl_heap_key;
 __attribute__((noinline, noreturn, cold)) void __ftl_heap_die(const char* m, long n) {
@@ -54,7 +59,32 @@ int __ftl_page_size(void);
 #else
 #define __FTL_PAGE_MASK 4095UL
 #endif
+//@cuda
+#if defined(__linux__)
+extern char** environ;
+__attribute__((noinline)) static int __ftl_starts(const char* s, const char* start) {
+  while (*start && *s == *start) s++, start++;
+  return !*start;
+}
+__attribute__((noinline)) int __ftl_huge_off(void) {
+  static int off = -1;
+  if (off < 0) {
+    off = 0;
+    for (char** e = environ; e && *e; e++)
+      if (__ftl_starts(*e, "GLIBC_TUNABLES="))
+        for (const char* s = *e; *s; s++) off |= __ftl_starts(s, "glibc.malloc.hugetlb=0");
+  }
+  return off;
+}
+#else
+static inline int __ftl_huge_off(void) { return 0; }
+#endif
+void __ftl_huge(char* p, long n) {
+  if (!__ftl_huge_off()) __builtin_syscall(__FTL_NR_madvise, (long)p, n, 14);
+}
+//@else
 void __ftl_huge(char* p, long n) { __builtin_syscall(__FTL_NR_madvise, (long)p, n, 14); }
+//@end-cuda
 __thread char* __ftl_dirty_end;
 void __ftl_zero_dirty(char* p, long n) {
   if (p < __ftl_dirty_end) memset(p, 0, (unsigned long)(__ftl_dirty_end - p < n ? __ftl_dirty_end - p : n));
@@ -432,13 +462,40 @@ long __ftl_class_size(long c) {
   long k = c - 65;
   return (4 + (k & 3) + 1) << (10 + k / 4 - 2);
 }
+//@cuda
+__thread char* __ftl_big_cache[64];
+__thread int __ftl_big_count;
+__thread long __ftl_big_kept;
+__thread int __ftl_big_doubled;
+__thread long __ftl_big_dropped;
+__thread long __ftl_big_blocks;
+long __ftl_big_size(char* b) { return __FTL_SIZE(*(long*)(b - 16)); }
+char* __ftl_big_remove(int k) {
+  char* b = __ftl_big_cache[k];
+  __ftl_big_kept -= __ftl_big_size(b);
+  __ftl_big_count--;
+  for (; k < __ftl_big_count; k++) __ftl_big_cache[k] = __ftl_big_cache[k + 1];
+  return b;
+}
+void __ftl_big_unmap(char* b) {
+  long shift = __FTL_SHIFT(*(long*)(b - 16));
+  __builtin_syscall(__FTL_NR_munmap, (long)(b - 16) - shift, __ftl_big_size(b) + 16 + shift);
+}
+//@else
 __thread char* __ftl_big_cache[2];
+//@end-cuda
 #define __FTL_BIG_KEEP (8388608L - 16)
+//@cuda
+//@else
 long __ftl_big_size(char* b) { return b ? __FTL_SIZE(*(long*)(b - 16)) : 0; }
+//@end-cuda
 #define __FTL_BIG_SHARED 4
 char* __ftl_big_shared[__FTL_BIG_SHARED];
 unsigned __ftl_big_turn;
+//@cuda
+//@else
 void __ftl_big_unmap(char* b) { __builtin_syscall(__FTL_NR_munmap, (long)(b - 16), __ftl_big_size(b) + 16); }
+//@end-cuda
 __attribute__((noinline)) char* __ftl_big_take(long n) {
   for (int k = 0; k < __FTL_BIG_SHARED; k++) {
     if (!__FTL_LOADP(&__ftl_big_shared[k])) continue;
@@ -456,37 +513,77 @@ __attribute__((noinline)) void __ftl_big_give(char* b) {
   b = (char*)__FTL_XCHGP(&__ftl_big_shared[(unsigned)__FTL_XADD4(&__ftl_big_turn, 1) % __FTL_BIG_SHARED], (long)b);
   if (b) __ftl_big_unmap(b);
 }
+//@cuda
+void __ftl_big_drop(char* b) {
+  long sz = __ftl_big_size(b);
+  __ftl_big_dropped += sz;
+  if (__builtin_ftl_threads_used() && __ftl_threaded && sz <= 67108864
+      && (sz <= __FTL_BIG_KEEP || !__builtin_syscall(__FTL_NR_madvise, (long)(b + __FTL_BIG_KEEP), sz - __FTL_BIG_KEEP, 4)))
+    __ftl_big_give(b);
+  else __ftl_big_unmap(b);
+}
+//@end-cuda
 __attribute__((noinline)) void* __ftl_malloc_slow(unsigned long n) {
   if (__FTL_HARD && !__ftl_heap_key) __ftl_heap_key_init();
   if (n > 1048576) {
     if (n > 0x7fffffffffffL) { errno = 12; return 0; }
+//@cuda
+    int best = -1;
+    for (int k = __ftl_big_count - 1; k >= 0; k--) {
+      long sz = __ftl_big_size(__ftl_big_cache[k]);
+      if (sz >= (long)n && (best < 0 || sz < __ftl_big_size(__ftl_big_cache[best]))) best = k;
+    }
+//@else
     long s0 = __ftl_big_size(__ftl_big_cache[0]), s1 = __ftl_big_size(__ftl_big_cache[1]);
     int k = s0 >= s1 ? 0 : 1;
     if ((k ? s1 : s0) < (long)n) k = -1;
+//@end-cuda
     char* b = 0;
+//@cuda
+    if (best >= 0) b = __ftl_big_remove(best);
+    else if (__builtin_ftl_threads_used() && __ftl_threaded) b = __ftl_big_take((long)n);
+//@else
     if (k >= 0) {
       b = __ftl_big_cache[k];
       __ftl_big_cache[k] = 0;
     } else if (__builtin_ftl_threads_used() && __ftl_threaded) {
       b = __ftl_big_take((long)n);
     }
+//@end-cuda
     if (b) {
       __ftl_mem_live += __ftl_big_size(b);
       *(long*)(b - 8) = __FTL_TAG(b);
       __ftl_last_block_zeroed = 0;
       return b;
     }
+//@cuda
+    if (__ftl_big_dropped >= (long)n && __ftl_big_doubled < 2) __ftl_big_doubled++, __ftl_big_dropped = 0;
+    long pages = n >= 2097152 ? __ftl_big_blocks++ & 15 : 0, shift = __FTL_SHIFT(pages);
+//@end-cuda
     long pm = (long)__FTL_PAGE_MASK;
+//@cuda
+    long len = ((long)n + shift + 16 + pm) & ~pm;
+//@else
     long len = ((long)n + 16 + pm) & ~pm;
+//@end-cuda
     long up = (len + 2097151) & ~2097151L;
     if (up - len <= len / 16) len = up;
     else if (len >= 2097152) len = (len + 65535) & ~65535L;
     char* h = len >= 2097152 ? __ftl_mmap_aligned(len, 2097152, 34) : __ftl_mmap_raw(len);
     if (!h) { errno = 12; return 0; }
     if (len >= 2097152) __ftl_huge(h, len);
+//@cuda
+    h += shift;
+    *(long*)h = (len - shift - 16) | pages | (255L << 48);
+//@else
     *(long*)h = (len - 16) | (255L << 48);
+//@end-cuda
     *(long*)(h + 8) = __FTL_TAG(h + 16);
+//@cuda
+    __ftl_mem_live += len - shift - 16;
+//@else
     __ftl_mem_live += len - 16;
+//@end-cuda
     __ftl_last_block_zeroed = 1;
     return h + 16;
   }
@@ -604,6 +701,13 @@ void __ftl_free_slow(char* c, long w) {
   long sz = __FTL_SIZE(w);
   if (cls == 255) {
     __ftl_mem_live -= sz;
+//@cuda
+    long most = (long)__FTL_PURGE_BYTES << __ftl_big_doubled;
+    if (sz > most) return __ftl_big_drop(c);
+    while (__ftl_big_kept + sz > most) __ftl_big_drop(__ftl_big_remove(0));
+    __ftl_big_cache[__ftl_big_count++] = c;
+    __ftl_big_kept += sz;
+//@else
     if (sz <= 67108864) {
       int k = __ftl_big_size(__ftl_big_cache[0]) <= __ftl_big_size(__ftl_big_cache[1]) ? 0 : 1;
       char* e = __ftl_big_cache[k];
@@ -623,6 +727,7 @@ void __ftl_free_slow(char* c, long w) {
       }
     }
     __builtin_syscall(__FTL_NR_munmap, (long)(c - 16), sz + 16);
+//@end-cuda
   } else if (cls == 254) {
     void free(void* p);
     free(c - sz);
@@ -631,7 +736,12 @@ void __ftl_free_slow(char* c, long w) {
 __attribute__((noinline)) void __ftl_free_dead(char* c) {
   long cls = *(long*)(c - 16) >> 48;
   if (cls < 105 && ((long*)c)[1] == __ftl_heap_key) __ftl_double_free_check(c, __ftl_free_lists[cls]);
+//@cuda
+  for (int k = 0; cls == 255 && k < __ftl_big_count; k++)
+    if (c == __ftl_big_cache[k]) __ftl_double_free_check(c, c);
+//@else
   if (cls == 255 && (c == __ftl_big_cache[0] || c == __ftl_big_cache[1])) __ftl_double_free_check(c, c);
+//@end-cuda
   if (__builtin_ftl_threads_used() && cls == 255)
     for (int k = 0; k < __FTL_BIG_SHARED; k++)
       if (c == (char*)__FTL_LOADP(&__ftl_big_shared[k])) __ftl_double_free_check(c, c);
@@ -703,7 +813,11 @@ char* __ftl_alloc(long n) {
   }
   char* p = (char*)__ftl_malloc_slow((unsigned long)n);
   if (!p) __ftl_out_of_memory();
+//@cuda
+  if (!__ftl_last_block_zeroed) memset(p, 0, (unsigned long)n);
+//@else
   if (!__ftl_last_block_zeroed) memset(p, 0, (unsigned long)(n < __FTL_BIG_KEEP ? n : __FTL_BIG_KEEP));
+//@end-cuda
   return p;
 }
 char* __ftl_alloc_raw(long n) {
@@ -781,7 +895,11 @@ void* calloc(unsigned long n, unsigned long m) {
   if (t <= 1024 && __ftl_free_lists[(t + 15) >> 4]) return __ftl_alloc((long)t);
   char* p = (char*)__ftl_malloc_slow(t);
   if (!p) { errno = 12; return 0; }
+//@cuda
+  if (!__ftl_last_block_zeroed) memset(p, 0, t);
+//@else
   if (!__ftl_last_block_zeroed) memset(p, 0, t < __FTL_BIG_KEEP ? t : __FTL_BIG_KEEP);
+//@end-cuda
   return p;
 }
 _Alignas(16) char __ftl_exc_spare[4][512];
@@ -841,21 +959,47 @@ void* realloc(void* p, unsigned long n) {
   if ((long)n > old && cls < 105 && __ftl_grow_in_place(c, w, n)) return p;
   if (cls == 255 && n > 1048576) {
     if ((long)n <= old && ((long)n >= old / 2 || old - (long)n <= 8388608)) return p;
+//@cuda
+    long pages = w & 15, shift = __FTL_SHIFT(w), base = (long)(c - 16) - shift, had = old + 16 + shift;
+//@end-cuda
     long pm = (long)__FTL_PAGE_MASK;
+//@cuda
+    long len = ((long)n + shift + 16 + pm) & ~pm, exact = len;
+//@else
     long len = ((long)n + 16 + pm) & ~pm, exact = len;
+//@end-cuda
 #if !defined(__wasm__)
     if ((long)n > old) len += len / 8 & ~pm;
 #endif
+//@cuda
+    long r = __builtin_syscall(__FTL_NR_mremap, base, had, len, 1);
+    if (r == -14) __ftl_huge((char*)base, had);
+//@else
     long r = __builtin_syscall(__FTL_NR_mremap, (long)(c - 16), old + 16, len, 1);
     if (r == -14) __ftl_huge(c - 16, old + 16);
+//@end-cuda
     if (r < 0 && r > -4096)
+//@cuda
+      r = __builtin_syscall(__FTL_NR_mremap, base, had, len = exact, 1);
+//@else
       r = __builtin_syscall(__FTL_NR_mremap, (long)(c - 16), old + 16, len = exact, 1);
+//@end-cuda
     if (r < 0 && r > -4096) goto copy;
     char* h = (char*)r;
+//@cuda
+    if (len >= 2097152 && had < 2097152) __ftl_huge(h, len);
+    h += shift;
+    *(long*)h = (len - shift - 16) | pages | (255L << 48);
+//@else
     if (len >= 2097152 && old + 16 < 2097152) __ftl_huge(h, len);
     *(long*)h = (len - 16) | (255L << 48);
+//@end-cuda
     *(long*)(h + 8) = __FTL_TAG(h + 16);
+//@cuda
+    __ftl_mem_live += len - shift - 16 - old;
+//@else
     __ftl_mem_live += len - 16 - old;
+//@end-cuda
     return h + 16;
   }
 copy:;

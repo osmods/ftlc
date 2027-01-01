@@ -475,8 +475,21 @@ double __builtin_ftl_fmaxnum(double, double);
 float fminf(float x, float y) { return (float)__builtin_ftl_fminnum(x, y); }
 float fmaxf(float x, float y) { return (float)__builtin_ftl_fmaxnum(x, y); }
 #else
+//@cuda
+float fminf(float x, float y) {
+  if (y != y) return x;
+  if (x != x) return y;
+  return y < x ? y : x;
+}
+float fmaxf(float x, float y) {
+  if (y != y) return x;
+  if (x != x) return y;
+  return y > x ? y : x;
+}
+//@else
 float fminf(float x, float y) { return y != y || (x == x && x <= y) ? x : y; }
 float fmaxf(float x, float y) { return y != y || (x == x && x >= y) ? x : y; }
+//@end-cuda
 #endif
 float copysignf(float x, float y) { return __ftl_u2f((__ftl_f2u(x) & 0x7fffffffu) | (__ftl_f2u(y) & 0x80000000u)); }
 long lroundf(float x) { return (long)round(x); }

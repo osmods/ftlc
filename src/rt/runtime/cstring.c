@@ -20,14 +20,22 @@ __attribute__((pure)) int strcmp(const char* a, const char* b) {
 #if !defined(__aarch64__)
 __attribute__((noinline, pure)) int __ftl_strcmp_rest(const char* a, const char* b) {
   for (;;)
+//@cuda
+    if (!__builtin_ftl_device() && (__builtin_ftl_isa() & 256) && ((unsigned long)a & 4095) <= 4064 && ((unsigned long)b & 4095) <= 4064) {
+//@else
     if ((__builtin_ftl_isa() & 256) && ((unsigned long)a & 4095) <= 4064 && ((unsigned long)b & 4095) <= 4064) {
+//@end-cuda
       long m = __ftl_strdiff32(a, b);
       if (m) {
         unsigned k = (unsigned)__builtin_ctz((unsigned)m);
         return (unsigned char)a[k] - (unsigned char)b[k];
       }
       a += 32, b += 32;
+//@cuda
+    } else if (!__builtin_ftl_device() && (((unsigned long)a | (unsigned long)b) & 4095) <= 4080) {
+//@else
     } else if ((((unsigned long)a | (unsigned long)b) & 4095) <= 4080) {
+//@end-cuda
       long m = __ftl_strdiff16(a, b);
       if (m) {
         unsigned k = (unsigned)__builtin_ctz((unsigned)m);
@@ -41,7 +49,11 @@ __attribute__((noinline, pure)) int __ftl_strcmp_rest(const char* a, const char*
 }
 __attribute__((noinline, pure)) int strncmp(const char* a, const char* b, unsigned long n) {
   while (n) {
+//@cuda
+    if (!__builtin_ftl_device() && (((unsigned long)a | (unsigned long)b) & 4095) <= 4080) {
+//@else
     if ((((unsigned long)a | (unsigned long)b) & 4095) <= 4080) {
+//@end-cuda
       long m = __ftl_strdiff16(a, b);
       if (m) {
         unsigned long k = (unsigned long)__builtin_ctz((unsigned)m);
@@ -163,6 +175,13 @@ int __ftl_cmp_diff(const unsigned char* x, const unsigned char* y, unsigned long
 __attribute__((pure)) int memcmp(const void* a, const void* b, unsigned long n) {
   const unsigned char* x = (const unsigned char*)a;
   const unsigned char* y = (const unsigned char*)b;
+//@cuda
+  if (__builtin_ftl_device() && (((unsigned long)x | (unsigned long)y | n) & 7)) {
+    for (; n; n--, x++, y++)
+      if (*x != *y) return (int)*x - (int)*y;
+    return 0;
+  }
+//@end-cuda
   if (n >= 8) {
     unsigned long d = *(const unsigned long*)x ^ *(const unsigned long*)y;
     if (d) return __ftl_cmp_diff(x, y, d);
@@ -1351,7 +1370,11 @@ static void __ftl_msort2(char* a, char* tmp, unsigned long n, unsigned long sz,
       char *pi = a + lo * sz, *pm = a + mid * sz, *pj = pm, *ph = a + hi * sz, *pk = tmp;
       if (cmp(pm - sz, pm) <= 0) continue;
       while (pi < pm && pj < ph) {
+//@cuda
+        if (cmp(pi, pj) > 0) __ftl_qmove(pk, pj, sz), pj += sz;
+//@else
         if (cmp(pj, pi) < 0) __ftl_qmove(pk, pj, sz), pj += sz;
+//@end-cuda
         else __ftl_qmove(pk, pi, sz), pi += sz;
         pk += sz;
       }
@@ -1378,7 +1401,11 @@ static void __ftl_msort3(char* a, char* tmp, unsigned long n, unsigned long sz,
       char *pi = a + lo * sz, *pm = a + mid * sz, *pj = pm, *ph = a + hi * sz, *pk = tmp;
       if (cmp(pm - sz, pm, arg) <= 0) continue;
       while (pi < pm && pj < ph) {
+//@cuda
+        if (cmp(pi, pj, arg) > 0) __ftl_qmove(pk, pj, sz), pj += sz;
+//@else
         if (cmp(pj, pi, arg) < 0) __ftl_qmove(pk, pj, sz), pj += sz;
+//@end-cuda
         else __ftl_qmove(pk, pi, sz), pi += sz;
         pk += sz;
       }
