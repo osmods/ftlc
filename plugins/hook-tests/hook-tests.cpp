@@ -1,7 +1,7 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-// Tests src/plugin/hooks.h: says when FTLC calls a hook, and with what. Only for run.sh, which has its options:
+// The tests of src/plugin/hooks.h, not a plugin to use: says when FTLC calls a hook, and with what. Only for run.sh, which has its options:
 //   --hook=NAME[:TEXT]  print each call of NAME (that prints TEXT), and let 'effects' below change something
 //   --stop=NAME[:TEXT]  the same, and end there: what would follow needs more than a test
 //   --on=SWITCH         a variable of Ftl::Plugin
