@@ -13,12 +13,9 @@ InferenceState* get_inference_state() {
 
 void put_inference_state(InferenceState* n) {
     n->visited.clear_();
-    *n = InferenceState{.inferences = n->inferences.to(0),
-                        .visited = n->visited,
-                        .source_stack = n->source_stack.to(0),
-                        .target_stack = n->target_stack.to(0),
-                        .calls = n->calls.to(0),
-                        .next = freeinference_state};
+    *n = InferenceState{
+        .inferences = n->inferences.to(0), .visited = n->visited, .source_stack = n->source_stack.to(0),
+        .target_stack = n->target_stack.to(0), .calls = n->calls.to(0), .next = freeinference_state};
     freeinference_state = n;
 }
 
@@ -72,7 +69,7 @@ void infer_from_types_once(InferenceState* n) {
     reliability_flags = RelationComparisonResult(0);
     infer_from_types(n, n->original_source, n->original_target);
     bool final = work_done() == start && unfinished == 0 && reliability_flags == RelationComparisonResult(0)
-        && Core::every(type_resolutions, [](TypeResolution r) { return r.result; });
+        && every(type_resolutions, [](TypeResolution r) { return r.result; });
     reliability_flags |= save_reliability_flags;
     if (!final) return;
     bool changed = false;
@@ -125,7 +122,7 @@ void infer_from_types(InferenceState* n, Type* source, Type* target) {
             ? get_union_of_its_types(source)
             : get_union_type(sources);
     } else if ((target->flags_ & TypeFlagsIntersection)
-               && !Core::every(target->types(), [this](Type* a0) { return is_non_generic_object_type(a0); })) {
+               && !every(target->types(), [this](Type* a0) { return is_non_generic_object_type(a0); })) {
         if (!(source->flags_ & TypeFlagsUnion)) {
             auto only = few<Type*>(source);
             Slice<Type*> source_types = source->flags_ & TypeFlagsIntersection ? source->types() : Slice<Type*>(only);
@@ -147,7 +144,7 @@ void infer_from_types(InferenceState* n, Type* source, Type* target) {
         if (auto inference = get_inference_info_for_type(n, target)) {
             if ((source->object_flags_ & ObjectFlagsNonInferrableType) || source == non_inferrable_any_type) return;
             if (!inference->is_fixed) {
-                auto candidate = Core::or_else(n->propagation_type, source);
+                auto candidate = or_else(n->propagation_type, source);
                 if (candidate == blocked_string_type) return;
                 if (n->priority < inference->priority) {
                     inference->candidates = nullptr;
@@ -245,7 +242,7 @@ Type* get_union_of_its_types(Type* t) {
 
 void infer_from_alias_type_arguments(InferenceState* n, Type* source, Type* target) {
     auto params = type_alias_links.get(source->alias->symbol_)->type_parameters;
-    auto node_is_in_js_file = Ast::is_in_js_file(source->alias->symbol_->value_declaration());
+    auto node_is_in_js_file = is_in_js_file(source->alias->symbol_->value_declaration());
     auto source_types = fill_missing_type_arguments(source->alias->type_arguments_, params, node_is_in_js_file);
     auto target_types = fill_missing_type_arguments(target->alias->type_arguments_, params, node_is_in_js_file);
     infer_from_type_arguments(n, source_types, target_types, get_alias_variances(source->alias->symbol_));
@@ -338,7 +335,7 @@ void infer(InferenceState* n, Type* source, Type* target, InferenceAction action
         auto& seen = seen_actions[key.b >> 18];
         if (seen != key.a) {
             seen = key.a;
-        } else if (Core::every(type_resolutions, [](TypeResolution r) { return r.result; })) {
+        } else if (every(type_resolutions, [](TypeResolution r) { return r.result; })) {
             if (inference_actions == nullptr) inference_actions = make_map<CacheHashKey, Slice<InferenceCall>>();
             inference_actions.set(key, Slices::clone<Slice<InferenceCall>>(n->calls.from(first)));
             target->kept_inference = true;
@@ -513,7 +510,7 @@ void infer_to_conditional_type(InferenceState* n, Type* source, Type* target) {
 void infer_to_template_literal_type(InferenceState* n, Type* source, TemplateLiteralType* target) {
     auto matches = infer_types_from_template_literal_type(source, target, compare_types_assignable);
     auto types = target->types_;
-    if (len(matches) != 0 || Core::every<Str>(target->texts, [&](Str s) -> bool { return s == ""; })) {
+    if (len(matches) != 0 || every<Str>(target->texts, [&](Str s) -> bool { return s == ""; })) {
         for (auto [i, target] : enumerate(types)) {
             Type* source = len(matches) != 0 ? matches[i] : never_type;
             if ((source->flags_ & TypeFlagsStringLiteral) && (target->flags_ & TypeFlagsTypeVariable)) {
@@ -752,11 +749,11 @@ void infer_from_properties(InferenceState* n, Type* source, Type* target) {
     auto properties = get_properties_of_object_type(target);
     for (auto target_prop : properties) {
         auto source_prop = get_property_of_type(source, target_prop->name());
-        if (source_prop && !Core::some(source_prop->declarations(), [this](Ast::Node* a0) {
+        if (source_prop && !Core::some(source_prop->declarations(), [this](Node* a0) {
                 return is_skip_direct_inference_node(a0);
             })) {
-            auto type_of = [&](Ast::Symbol* prop) {
-                return remove_missing_type(get_type_of_symbol(prop), bool(prop->flags() & Ast::SymbolFlagsOptional));
+            auto type_of = [&](Symbol* prop) {
+                return remove_missing_type(get_type_of_symbol(prop), bool(prop->flags() & SymbolFlagsOptional));
             };
             auto source_type = type_of(source_prop);
             infer_from_types(n, source_type, type_of(target_prop));
@@ -780,9 +777,9 @@ void infer_from_signatures(InferenceState* n, Type* source, Type* target, Signat
 void infer_from_signature(InferenceState* n, Signature* source, Signature* target) {
     if (!(source->flags & SignatureFlagsIsNonInferrable)) {
         auto save_bivariant = n->bivariant;
-        Ast::Kind kind = target->declaration_ ? target->declaration_->kind : Ast::KindUnknown;
-        n->bivariant = n->bivariant || kind == Ast::KindMethodDeclaration || kind == Ast::KindMethodSignature
-            || kind == Ast::KindConstructor;
+        Ast::Kind kind = target->declaration_ ? target->declaration_->kind : KindUnknown;
+        n->bivariant =
+            n->bivariant || kind == KindMethodDeclaration || kind == KindMethodSignature || kind == KindConstructor;
         apply_to_parameter_types(source, target, [&](Type* s, Type* t) {
             infer_from_contravariant_types_if_strict_function_types(n, s, t);
         });
@@ -843,8 +840,7 @@ void infer_from_index_types(InferenceState* n, Type* source, Type* target) {
                         get_literal_type_from_property(prop, TypeFlagsStringOrNumberLiteralOrUnique, false),
                         target_info->key_type)) {
                     auto prop_type = get_type_of_symbol(prop);
-                    if (prop->flags() & Ast::SymbolFlagsOptional)
-                        prop_type = remove_missing_or_undefined_type(prop_type);
+                    if (prop->flags() & SymbolFlagsOptional) prop_type = remove_missing_or_undefined_type(prop_type);
                     prop_types.push(prop_type);
                 }
             }
@@ -862,8 +858,7 @@ void infer_from_index_types(InferenceState* n, Type* source, Type* target) {
 bool infer_to_mapped_type(InferenceState* n, Type* source, Type* target, Type* constraint_type) {
     if (constraint_type->flags_ & TypeFlagsUnionOrIntersection) {
         bool result = false;
-        for (auto t : constraint_type->types())
-            result = Core::or_else(infer_to_mapped_type(n, source, target, t), result);
+        for (auto t : constraint_type->types()) result = or_else(infer_to_mapped_type(n, source, target, t), result);
         return result;
     }
     if (constraint_type->flags_ & TypeFlagsIndex) {
@@ -886,13 +881,13 @@ bool infer_to_mapped_type(InferenceState* n, Type* source, Type* target, Type* c
             constraint_type, InferencePriorityMappedTypeConstraint);
         auto extended_constraint = get_constraint_of_type(constraint_type);
         if (extended_constraint && infer_to_mapped_type(n, source, target, extended_constraint)) return true;
-        auto prop_types = Core::map<Ast::Symbol*, Type*>(
-            get_properties_of_type(source), [this](Ast::Symbol* a0) -> Type* { return get_type_of_symbol(a0); });
+        auto prop_types = Core::map<Symbol*, Type*>(get_properties_of_type(source),
+                                                    [this](Symbol* a0) -> Type* { return get_type_of_symbol(a0); });
         auto index_types = Core::map<IndexInfo*, Type*>(get_index_infos_of_type(source), [&](IndexInfo* info) -> Type* {
             if (info != enum_number_index_info) return info->value_type;
             return never_type;
         });
-        auto value_type = get_union_type(Core::concatenate(prop_types, index_types));
+        auto value_type = get_union_type(concatenate(prop_types, index_types));
         infer_from_types(n, value_type, get_template_type_from_mapped_type(target));
         return true;
     }
@@ -920,16 +915,15 @@ Type* create_reverse_mapped_type(Type* source, Type* target, Type* constraint) {
         auto element_types = Core::map<Type*, Type*>(get_element_types(source), [&](Type* t) -> Type* {
             return infer_reverse_mapped_type(t, target, constraint);
         });
-        if (!Core::every(element_types, [&](Type* t) { return t != nullptr; })) return nullptr;
+        if (!every(element_types, [&](Type* t) { return t != nullptr; })) return nullptr;
         auto element_infos = source->target_tuple_type()->element_infos;
         if (get_mapped_type_modifiers(target) & MappedTypeModifiersIncludeOptional) {
-            element_infos =
-                Core::same_map<TupleElementInfo>(element_infos, [&](TupleElementInfo info) -> TupleElementInfo {
-                    if (info.flags & ElementFlagsOptional)
-                        return TupleElementInfo{.flags = ElementFlagsRequired,
-                                                .labeled_declaration = info.labeled_declaration};
-                    return info;
-                });
+            element_infos = same_map<TupleElementInfo>(element_infos, [&](TupleElementInfo info) -> TupleElementInfo {
+                if (info.flags & ElementFlagsOptional)
+                    return TupleElementInfo{.flags = ElementFlagsRequired,
+                                            .labeled_declaration = info.labeled_declaration};
+                return info;
+            });
         }
         return create_tuple_type_ex(element_types, element_infos, source->target_tuple_type()->readonly);
     }
@@ -944,14 +938,14 @@ bool is_partially_inferable_type(Type* t) {
     return !(t->object_flags_ & ObjectFlagsNonInferrableType)
         || is_object_literal_type(t)
         && Core::some(get_properties_of_type(t),
-                      [&](Ast::Symbol* prop) { return is_partially_inferable_type(get_type_of_symbol(prop)); })
+                      [&](Symbol* prop) { return is_partially_inferable_type(get_type_of_symbol(prop)); })
         || is_tuple_type(t)
         && Core::some(get_element_types(t), [this](Type* a0) { return is_partially_inferable_type(a0); });
 }
 
 Type* infer_reverse_mapped_type(Type* source, Type* target, Type* constraint) {
     auto key = ReverseMappedTypeKey{.source_id = source->id, .target_id = target->id, .constraint_id = constraint->id};
-    if (auto [cached, ok] = reverse_mapped_cache.find(key); ok) return Core::or_else(cached, unknown_type);
+    if (auto [cached, ok] = reverse_mapped_cache.find(key); ok) return or_else(cached, unknown_type);
     reverse_mapped_source_stack.push(source);
     reverse_mapped_target_stack.push(target);
     auto save_expanding_flags = reverse_expanding_flags;
@@ -972,7 +966,7 @@ Type* infer_reverse_mapped_type_worker(Type* source, Type* target, Type* constra
     auto template_type = get_template_type_from_mapped_type(target);
     auto inference = new_inference_info(type_parameter);
     infer_types(few<InferenceInfo*>(inference), source, template_type, InferencePriorityNone, false);
-    return get_widened_type(Core::or_else(get_type_from_inference(inference), unknown_type));
+    return get_widened_type(or_else(get_type_from_inference(inference), unknown_type));
 }
 
 void resolve_reverse_mapped_type_members(Type* t) {
@@ -980,28 +974,26 @@ void resolve_reverse_mapped_type_members(Type* t) {
     auto index_info = get_index_info_of_type(r->source, string_type);
     auto modifiers = get_mapped_type_modifiers(r->mapped_type);
     auto readonly_mask = (modifiers & MappedTypeModifiersIncludeReadonly) == MappedTypeModifiers(0);
-    auto optional_mask =
-        modifiers & MappedTypeModifiersIncludeOptional ? Ast::SymbolFlags(0) : Ast::SymbolFlagsOptional;
+    auto optional_mask = modifiers & MappedTypeModifiersIncludeOptional ? SymbolFlags(0) : SymbolFlagsOptional;
     Slice<IndexInfo*> index_infos{};
     if (index_info) {
         auto value_type = infer_reverse_mapped_type(index_info->value_type, r->mapped_type, r->constraint_type);
-        index_infos = slice_of<IndexInfo*>(new_index_info(string_type, Core::or_else(value_type, unknown_type),
+        index_infos = slice_of<IndexInfo*>(new_index_info(string_type, or_else(value_type, unknown_type),
                                                           readonly_mask && index_info->is_readonly, nullptr, nullptr));
     }
-    auto members = Ast::new_symbol_table_with_capacity(get_property_count_of_type(r->source));
+    auto members = new_symbol_table_with_capacity(get_property_count_of_type(r->source));
     auto limited_constraint = get_limited_constraint(t);
     for (auto prop : get_properties_of_type(r->source)) {
-        if (get_declaration_modifier_flags_from_symbol(prop) & Ast::ModifierFlagsNonPublicAccessibilityModifier)
-            continue;
+        if (get_declaration_modifier_flags_from_symbol(prop) & ModifierFlagsNonPublicAccessibilityModifier) continue;
         if (limited_constraint) {
             auto property_name_type =
                 get_literal_type_from_property(prop, TypeFlagsStringOrNumberLiteralOrUnique, false);
             if (!is_type_assignable_to(property_name_type, limited_constraint)) continue;
         }
-        auto check_flags = Ast::CheckFlagsReverseMapped
-            | (readonly_mask && is_readonly_symbol(prop) ? Ast::CheckFlagsReadonly : Ast::CheckFlags(0));
+        auto check_flags =
+            CheckFlagsReverseMapped | (readonly_mask && is_readonly_symbol(prop) ? CheckFlagsReadonly : CheckFlags(0));
         auto inferred_prop =
-            new_symbol_ex(Ast::SymbolFlagsProperty | (prop->flags() & optional_mask), prop->name(), check_flags);
+            new_symbol_ex(SymbolFlagsProperty | (prop->flags() & optional_mask), prop->name(), check_flags);
         inferred_prop->set_declarations(prop->declarations());
         value_symbol_links.get(inferred_prop)->set_name_type(this, value_symbol_links.get(prop)->get_name_type());
         auto links = reverse_mapped_symbol_links.get(inferred_prop);
@@ -1023,14 +1015,14 @@ void resolve_reverse_mapped_type_members(Type* t) {
     set_structured_type_members(t, members, nullptr, nullptr, index_infos);
 }
 
-SLOW Type* get_type_of_reverse_mapped_symbol(Ast::Symbol* symbol) {
+SLOW Type* get_type_of_reverse_mapped_symbol(Symbol* symbol) {
     auto links = value_symbol_links.get(symbol);
     if (!links->resolved_type) {
         auto reverse_links = reverse_mapped_symbol_links.get(symbol);
         links->resolved_type =
-            Core::or_else(infer_reverse_mapped_type(reverse_links->property_type, reverse_links->mapped_type,
-                                                    reverse_links->constraint_type),
-                          unknown_type);
+            or_else(infer_reverse_mapped_type(reverse_links->property_type, reverse_links->mapped_type,
+                                              reverse_links->constraint_type),
+                    unknown_type);
     }
     return links->resolved_type;
 }
@@ -1081,11 +1073,11 @@ bool is_type_closely_matched_by(Type* s, Type* t) {
 }
 
 Type* create_empty_object_type_from_string_literal(Type* t) {
-    auto members = Ast::new_symbol_table();
+    auto members = new_symbol_table();
     for (auto t2 : t->distributed()) {
         if (!(t2->flags_ & TypeFlagsStringLiteral)) continue;
         auto name = get_string_literal_value(t2);
-        auto literal_prop = new_symbol(Ast::SymbolFlagsProperty, name);
+        auto literal_prop = new_symbol(SymbolFlagsProperty, name);
         value_symbol_links.get(literal_prop)->resolved_type = any_type;
         if (t2->symbol_) {
             literal_prop->set_declarations(t2->symbol_->declarations());
@@ -1128,7 +1120,7 @@ InferenceContext* new_inference_context_worker(Slice<InferenceInfo*> inferences,
     return n;
 }
 
-void add_intra_expression_inference_site(InferenceContext* n, Ast::Node* node, Type* t) {
+void add_intra_expression_inference_site(InferenceContext* n, Node* node, Type* t) {
     if (!n->intra_expression_inference_sites)
         n->intra_expression_inference_sites = create<Slice<IntraExpressionInferenceSite>>();
     n->intra_expression_inference_sites->push(IntraExpressionInferenceSite{.node = node, .t = t});
@@ -1137,7 +1129,7 @@ void add_intra_expression_inference_site(InferenceContext* n, Ast::Node* node, T
 void infer_from_intra_expression_sites(InferenceContext* n) {
     if (!n->intra_expression_inference_sites) return;
     for (auto site : *n->intra_expression_inference_sites) {
-        auto contextual_type = Ast::is_method_declaration(site.node)
+        auto contextual_type = is_method_declaration(site.node)
             ? get_contextual_type_for_object_literal_method(site.node, ContextFlagsNoConstraints)
             : get_contextual_type(site.node, ContextFlagsNoConstraints);
         if (contextual_type) infer_types(n->inferences, site.t, contextual_type, InferencePriorityNone, false);
@@ -1165,11 +1157,11 @@ Type* get_inferred_type(InferenceContext* n, int index) {
                             && Core::some<Type*>(
                                 inference->contra_candidates,
                                 [&](Type* t) { return is_type_assignable_to(inferred_covariant_type, t); })
-                            && Core::every<InferenceInfo*>(n->inferences, [&](InferenceInfo* other) -> bool {
+                            && every<InferenceInfo*>(n->inferences, [&](InferenceInfo* other) -> bool {
                                    return other != inference
                                        && get_constraint_of_type_parameter(other->type_parameter)
                                            != inference->type_parameter
-                                       || Core::every<Type*>(other->candidates, [&](Type* t) {
+                                       || every<Type*>(other->candidates, [&](Type* t) {
                                               return is_type_assignable_to(t, inferred_covariant_type);
                                           });
                                }));
@@ -1255,10 +1247,9 @@ Type* get_covariant_inference(InferenceInfo* inference, Signature* signature) {
     Slice<Type*> base_candidates{};
     if (primitive_constraint)
         base_candidates =
-            Core::same_map(candidates, [this](Type* a0) -> Type* { return get_regular_type_of_literal_type(a0); });
+            same_map(candidates, [this](Type* a0) -> Type* { return get_regular_type_of_literal_type(a0); });
     else if (widen_literal_types)
-        base_candidates =
-            Core::same_map(candidates, [this](Type* a0) -> Type* { return get_widened_literal_type(a0); });
+        base_candidates = same_map(candidates, [this](Type* a0) -> Type* { return get_widened_literal_type(a0); });
     else base_candidates = candidates;
     Type* unwidened_type{};
     if (inference->priority & InferencePriorityPriorityImpliesCombination)
@@ -1280,7 +1271,7 @@ Slice<Type*> union_object_and_array_literal_candidates(Slice<Type*> candidates) 
             auto literals_type = get_union_type_ex(object_literals, UnionReductionSubtype, nullptr, nullptr);
             auto non_literal_types =
                 Core::filter(candidates, [&](Type* t) { return !is_object_or_array_literal_type(t); });
-            return Core::concatenate(non_literal_types, slice_of<Type*>(literals_type));
+            return concatenate(non_literal_types, slice_of<Type*>(literals_type));
         }
     }
     return candidates;
@@ -1322,7 +1313,7 @@ Type* get_common_supertype(Slice<Type*> types) {
     if (len(types) == 1) return types[0];
     auto primary_types = types;
     if (strict_null_checks) {
-        primary_types = Core::same_map(types, [&](Type* t) -> Type* {
+        primary_types = same_map(types, [&](Type* t) -> Type* {
             return filter_type(t, [&](Type* u) { return (u->flags_ & TypeFlagsNullable) == TypeFlags(0); });
         });
     }
@@ -1335,7 +1326,7 @@ Type* get_common_supertype(Slice<Type*> types) {
 Type* get_single_common_supertype(Slice<Type*> types) {
     auto candidate = find_leftmost_type(
         types, [](Checker* s_, Type* a0, Type* a1) { return s_->is_type_strict_subtype_of(a0, a1); });
-    if (Core::every(types, [&](Type* t) { return t == candidate || is_type_strict_subtype_of(t, candidate); }))
+    if (every(types, [&](Type* t) { return t == candidate || is_type_strict_subtype_of(t, candidate); }))
         return candidate;
     return find_leftmost_type(types, [](Checker* s_, Type* a0, Type* a1) { return s_->is_type_subtype_of(a0, a1); });
 }
@@ -1376,10 +1367,10 @@ bool literal_types_with_same_base_type(Slice<Type*> types) {
 
 bool is_from_inference_blocked_source(Type* t) {
     return t->symbol_
-        && Core::some(t->symbol_->declarations(), [this](Ast::Node* a0) { return is_skip_direct_inference_node(a0); });
+        && Core::some(t->symbol_->declarations(), [this](Node* a0) { return is_skip_direct_inference_node(a0); });
 }
 
-bool is_skip_direct_inference_node(Ast::Node* node) { return skip_direct_inference_nodes.has(node); }
+bool is_skip_direct_inference_node(Node* node) { return skip_direct_inference_nodes.has(node); }
 
 void merge_inferences(Slice<InferenceInfo*> target, Slice<InferenceInfo*> source) {
     for (int i = 0; i < len(target); ++i)

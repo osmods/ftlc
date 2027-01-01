@@ -1,0 +1,76 @@
+#pragma once
+// The command line and linking against shared libraries.
+//   -freal-function-pointers  function pointers are code addresses
+//   -shared                   write a shared library; -Wl,-soname,NAME  -Wl,-rpath,DIR
+//   libX.so[.N], -lX          link against a shared library
+//   --libc=system, --own=...  the system's C library, and what of it stays FTLC's; -nostdlib  none
+//   -rdynamic                 with one of the above: export the program's functions and the C runtime's
+#include "interop/elf.cpp"
+
+namespace {
+
+constexpr const char* ftlx_system_dirs[] = {"/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64", "/lib", "/usr/lib"};
+
+struct FtlxArgs {
+    Vec<String> files;
+    bool export_all = false;
+};
+FtlxArgs ftlx_args;
+
+#include "interop/libraries.cpp"
+#include "interop/system_options.cpp"
+
+// Takes argv[i] (and what follows it) if it is one of ours.
+bool ftlx_option(Options& o, int, char** argv, int& i) {
+    if (!Ftl::target_os_linux) return false;
+    const StringView a = argv[i];
+    if (!a.starts_with("-")) {
+        if (o.lang != Options::Lang::ByExtension || !ftlx_is_library(argv[i])) return false;
+        ftlx_args.files.push_back(argv[i]);
+        return true;
+    }
+    if (a == "-freal-function-pointers" || a == "-fno-real-function-pointers") return o.link.fn_addresses = a[2] == 'r', true;
+    return ftlx_dyn_option(o, a) || ftlx_libc_option(o, a);
+}
+
+// After all options are known: finds -lX as libX.so and settles the mode.
+void ftlx_link_inputs(Options& o) {
+    Ftl::Ftlx::Dynamic& d = Ftl::Ftlx::dyn;
+    if (!Ftl::target_os_linux) return;
+    if (o.compile_only || o.preprocess || o.syntax_only) {
+        // (as gcc does: libraries and -shared matter when linking. The .o has the source: whose C library it is, the link says.)
+        d.shared = d.system = false;
+        return;
+    }
+    ftlx_settle_own(d);
+    for (const String& f : ftlx_args.files) ftlx_read_library(f);
+    ftlx_find_libraries(o);
+    if (d.none) {
+        // (-lgcc is usual here: its functions are built in)
+        std::erase_if(o.libs, [](const auto& l) { return l.second == "gcc"; });
+        if (d.system) Ftl::fatal("-nostdlib and --libc=system exclude each other");
+        if (!d.libs.empty() || !o.libs.empty()) Ftl::fatal("-nostdlib: linking libraries is not supported");
+        if (o.link.pie && !d.shared) Ftl::fatal("-nostdlib: -pie is not supported");
+        o.link.fn_addresses = true;
+        o.reactor = true;  // (FTLC's word for: main may be missing)
+    }
+    ftlx_system_libraries(d);
+    Ftl::Plugin::other_malloc = d.system && !d.own_memory;  // the system's calloc knows which memory is zero already
+    d.export_all = ftlx_args.export_all && (o.link.fn_addresses || d.active());
+    if (d.active()) o.link.fn_addresses = Ftl::Plugin::dynamic_image = true, Ftl::Plugin::image_headers = Ftl::Backend::ftlx_headers;
+    if (d.shared) o.link.pie = true;
+    if (d.shared && !o.output_set) o.output = "a.out";
+}
+
+// The flags the program is compiled with, those of its .o files too. -fdlopen (FTLC's own way to the system's libraries: glibc's loader starts
+// the program, function pointers stay numbers) isn't mixed with ours.
+void ftlx_flags(const LinkFlags& l) {
+    Ftl::Plugin::fn_addresses = l.fn_addresses;
+    if (l.fn_addresses && !Ftl::Ftlx::supported) Ftl::fatal("-freal-function-pointers is supported on x86-64 Linux only");
+    if (!l.glibc_bridge) return;
+    if (Ftl::Plugin::dynamic_image || Ftl::Ftlx::dyn.none)
+        Ftl::fatal("-fdlopen can't be used with -shared, shared libraries, --libc=system or -nostdlib (a program linked with a shared library has dlopen without it)");
+    if (l.fn_addresses) Ftl::fatal("-fdlopen can't be used with -freal-function-pointers");
+}
+
+}

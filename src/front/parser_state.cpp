@@ -25,6 +25,7 @@ void Parser::track_constructed(Expr*& seq, Expr* obj, Type* t, SrcLoc loc, bool 
     seq = comma(seq, assign(var_ref(pv, loc), addr_of(obj)));
     live_.push_back({pv, depth(), true});
     live_.back().sub = sub;
+    FTLC_HOOK(if (Plugin::itanium && sub) Plugin::hooks->part(*this, pv, obj);)
 }
 
 Vec<usize> Parser::elem_temp_starts(const Vec<Expr*>& args) {
@@ -418,6 +419,8 @@ Type* Parser::declared_array(Type* base, i64 n) {
     if ((base->kind == TypeKind::Void || base->kind == TypeKind::Ref || base->kind == TypeKind::Func) && !in_runtime()
         && !(base->kind == TypeKind::Void && cxx() && auto_paren_array())) [[unlikely]]
         fatal(peek().loc(), "creating array of '{}'", Types::display(base));
+    if (base->kind == TypeKind::Array && base->count == Type::unknown_count && !in_runtime()) [[unlikely]]
+        fatal(peek().loc(), "array has incomplete element type '{}'", Types::display(base));
     if (n > 0 && base->size && u64(n) > u64{0xFFFFFFFF} / base->size && !in_runtime())
         fatal(peek().loc(), "array of %lld elements of %u byte%s is too large (FTLC objects must be smaller than 4 GiB)",
               static_cast<long long>(n), base->size, base->size == 1 ? "" : "s");
@@ -569,6 +572,9 @@ bool Parser::std_name_hidden(const Entry* e) const {
 const Entry* Parser::lookup_q(int q, u32 sym) const {
     need_decl(sym);
     if (q == -2) {
+        // (the program's std)
+        FTLC_HOOK(if (Plugin::std_ns != ~0u && !in_runtime())
+            if (const Entry* e = lookup_in(Plugin::std_ns, sym, false)) return e;)
         if (sym < table_.size())
             for (usize i = table_[sym].size(); i-- > 0;) {
                 const Entry& u = table_[sym][i];
@@ -926,8 +932,9 @@ void Parser::declare(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc loc) {
                                                      : (kind == EntryKind::Type || kind == EntryKind::Template)
                                                            && (stack.back().kind == EntryKind::Type
                                                                || stack.back().kind == EntryKind::Template))))) {
-            if (d == cond_body_depth_ && !stack.empty() && stack.back().depth == cond_decl_depth_
-                && cond_decl_depth_ >= floor_ && !stack.back().member && stack.back().kind == EntryKind::Var
+            if (d == cond_body_depth_ && !stack.empty()
+                && (stack.back().depth == cond_decl_depth_ || (cond_init_depth_ && stack.back().depth == cond_init_depth_))
+                && cond_decl_depth_ >= floor_ && stack.back().depth >= floor_ && !stack.back().member && stack.back().kind == EntryKind::Var
                 && !static_cast<Var*>(stack.back().p)->cap_ref) [[unlikely]]
                 redeclared_in_body(sym, loc);
             stack.push_back(
@@ -998,6 +1005,10 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
         scopes_[0].push_back(sym);
         return;
     }
+    if (kind == EntryKind::Var && depth() == 0 && !class_body_depth_ && !stack.empty() && stack.back().kind == EntryKind::Func
+        && !stack.back().rt && !in_runtime() && stack.back().depth == 0 && stack.back().ns == cur_ns_
+        && (!tu_main_lines_ || static_cast<const Func*>(stack.back().p)->loc.line >= toks_[tu_start_].line))
+        fatal(loc, "redefinition of '{}' as a different kind of entity: a variable", interner().name(sym));
     bool shadows_runtime = !stack.empty() && stack.back().rt && (!in_runtime() || in_c_lib());
     bool member_shadow = class_body_depth_ > 0 && body_class_ && depth() == 0
         && (class_scoped(sym, kind, p)
@@ -1454,7 +1465,6 @@ Type* Parser::typedef_named(u32 sym) const {
 
 Func* Parser::rt(StringView name) {
     Func* f = runtime_func(name);
-    FNP_NOTE(if (!f) f = ftlx_runtime(name))
     if (!f) fatal("internal: runtime function '{}' missing", name);
     use(f);
     return f;

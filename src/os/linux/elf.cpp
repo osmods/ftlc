@@ -167,9 +167,6 @@ struct SymbolData {
 #include "os/windows/pe.h"
 #endif
 
-#ifdef FTLC_EXT_DYNAMIC
-#include "ftlx/dyn/elf_dyn.inc"
-#endif
 #include "os/linux/glibc_bridge.h"
 
 [[gnu::always_inline]] static inline void mark_live(const LinkImage& img, const IR::Module& m, Vec<u8>& glob_live,
@@ -178,6 +175,7 @@ struct SymbolData {
     for (auto& r : img.relocs) {
         if (r.kind != RelocKind::Abs32 && r.kind != RelocKind::Rel32 && r.kind != RelocKind::TpOff32
             && r.kind != RelocKind::A64MovAbs32 && r.kind != RelocKind::ImageOff32
+            && r.kind != RelocKind::A64Adr21 && r.kind != RelocKind::A64Literal19
             && r.kind != RelocKind::A64MovTpOff32 && r.kind != RelocKind::A64AdrPage21
             && r.kind != RelocKind::A64TpSub12)
             continue;
@@ -190,9 +188,7 @@ struct SymbolData {
             work.push_back(r.index);
         }
     }
-#ifdef FTLC_EXT_DYNAMIC
-    ftlx_mark(m, glob_live, work);
-#endif
+    FTLC_HOOK(if (Plugin::dynamic_image) Plugin::hooks->live(m, glob_live, work);)
     while (!work.empty()) {
         i32 g = take_back(work);
         for (auto& r : m.globals[g].relocs) {
@@ -230,14 +226,15 @@ StartFixups start_fixups(const LinkImage& img, const IR::Module& m) {
 }
 
 usize text_start(const LinkImage& img) {
-    usize align = max<usize>(img.code_align, 16), headers = (img.pie ? 8 : 4) + 3 * glibc_bridge DYN_FN(+ (Ftlx::dyn.active() ? ftlx_headers : 0));
+    usize align = max<usize>(img.code_align, 16), headers = (img.pie ? 8 : 4) + 3 * glibc_bridge FTLC_HOOK(+ Plugin::image_headers);
     return target_os_windows ? page : (64 + headers * 56 + align - 1) & ~(align - 1);
 }
 
 void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     const u64 image_base = img.pie ? 0 : fixed_image_base;
     const StartFixups need = start_fixups(img, m);
-    [[maybe_unused]] const u16 headers = u16(4 + 3 * glibc_bridge + img.pie + need.relocates() + 2 * need.relro DYN_FN(+ (Ftlx::dyn.active() ? ftlx_headers : 0)));
+    [[maybe_unused]] const u16 headers =
+        u16(4 + 3 * glibc_bridge + img.pie + need.relocates() + 2 * need.relro FTLC_HOOK(+ Plugin::image_headers));
     usize text_off = text_start(img);
     usize text_end = text_off + img.code_size;
     const u64 segment_align = img.pie ? need.image_align() : page;
@@ -345,9 +342,9 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
             const auto& g = m.globals[i];
             if (g.zero || !glob_live[i]) continue;
             for (auto& r : g.relocs) {
-#ifdef FTLC_EXT_DYNAMIC
-                if (ftlx_from_outside(r)) continue;
-#endif
+                // (filled in when it is loaded)
+                FTLC_HOOK(if (Plugin::hooks && r.global_index < 0 && r.string_index < 0 && r.addend < 0)
+                    continue;)
                 at.push_back(glob_addr[i] + r.offset);
                 if (g.tls) at.push_back(at.back() + tls_init + 64);
             }
@@ -373,10 +370,10 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         const auto& g = m.globals[i];
         if (g.zero || !glob_live[i]) continue;
         for (auto& r : g.relocs) {
-#ifdef FTLC_EXT_FNPTR
-            if (r.global_index < 0 && r.string_index < 0) {
-                const IR::Function* f = r.addend < 0 ? nullptr : m.ext.fns[usize(r.addend)];
-                u64 at = f && f->text_pos >= 0 ? image_base + text_off + u64(f->text_pos) : 0;
+#ifdef FTLC_PLUGINS
+            if (Plugin::hooks && r.global_index < 0 && r.string_index < 0) {
+                const i64 pos = Plugin::hooks->function_at(m, r.addend);
+                const u64 at = pos >= 0 ? image_base + text_off + u64(pos) : 0;
                 std::memcpy(image_at(glob_addr[i]) + r.offset, &at, 8);
                 continue;
             }
@@ -445,6 +442,14 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
                 if (r.kind == RelocKind::A64MovAbs32 && addr > 0xffffffff) fatal("data segment too large for absolute addressing");
                 patch_or(r.at, (v & 0xFFFF) << 5);
                 patch_or(r.at + 4, (v >> 16) << 5);
+                break;
+            }
+            case RelocKind::A64Adr21:
+            case RelocKind::A64Literal19: {
+                i64 off = i64((r.is_string ? str_addr[r.index] : glob_addr[r.index]) + u64(r.addend)) - i64(image_base + text_off + r.at);
+                if (off >= (i64{1} << 20) || off < -(i64{1} << 20)) fatal("internal: data too far for adr");
+                if (r.kind == RelocKind::A64Literal19 && (off & 3)) fatal("internal: a misaligned literal");
+                patch_or(r.at, u32(off & 3) << 29 | (u32(off >> 2) & 0x7FFFF) << 5);
                 break;
             }
             case RelocKind::A64TpSub12: {
@@ -582,12 +587,9 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         append_symbols(out, tail, data_off + data.size(), img, m,
                        {image_base, text_off, data_off, data.size(), max<usize>(bss, data.size()), data_addr, ro_off,
                         ro.size(), ro_addr, relro_off, relro.size(), relro_addr, dynamic_size, &glob_addr, &glob_live});
-#ifdef FTLC_EXT_LIBC
-    if (Ftlx::dyn.none && !Ftlx::dyn.shared) ftlx_own_entry(m, out, image_base + text_off);
-#endif
-#ifdef FTLC_EXT_DYNAMIC
-    if (Ftlx::dyn.active())
-        ftlx_dynamic_segment(img, m, {out, tail, data_off + data.size(), data_off, image_base, text_off, glob_addr, glob_live,
+#ifdef FTLC_PLUGINS
+    if (Plugin::hooks)
+        Plugin::hooks->image(img, m, {out, tail, data_off + data.size(), data_off, image_base, text_off, glob_addr, glob_live,
                                       tls_start, tls_size, tls_init, tls_align, data_addr,
                                       data_addr + max<usize>(bss, max<usize>(data.size(), 1)), segment_align}, image_at);
 #endif

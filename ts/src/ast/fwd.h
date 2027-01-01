@@ -3,6 +3,36 @@
 // Based on Microsoft TypeScript, Copyright (c) Microsoft Corporation, licensed under Apache-2.0.
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
+namespace Ast {} namespace Core {} namespace Diagnostics {} namespace TsPath {}
+namespace Ast { using namespace Core; using namespace Diagnostics; using namespace TsPath; }
+namespace Binder { using namespace Ast; using namespace Core; using namespace Diagnostics; }
+namespace Building { using namespace Ast; using namespace Core; using namespace Diagnostics; using namespace TsPath; }
+namespace CachedVfs { using namespace TsPath; }
+namespace Checker { using namespace Ast; using namespace Core; using namespace Diagnostics; using namespace TsPath; }
+namespace Compiler { using namespace Ast; using namespace Core; using namespace Diagnostics; using namespace TsPath; }
+namespace Core { using namespace TsPath; }
+namespace Declarations { using namespace Ast; using namespace Core; using namespace Diagnostics; }
+namespace DiagnosticWriter { using namespace Ast; using namespace Core; using namespace Diagnostics; using namespace TsPath; }
+namespace Emit { using namespace Ast; using namespace Core; using namespace TsPath; }
+namespace Evaluator { using namespace Ast; }
+namespace Module { using namespace Ast; using namespace Core; using namespace Diagnostics; using namespace TsPath; }
+namespace ModuleSpecifiers { using namespace Ast; using namespace Core; using namespace TsPath; }
+namespace Nodebuilder { using namespace Ast; }
+namespace OutputPaths { using namespace Ast; using namespace Core; using namespace TsPath; }
+namespace PackageJson { using namespace Core; using namespace Diagnostics; using namespace TsPath; }
+namespace Parser { using namespace Ast; using namespace Core; using namespace Diagnostics; using namespace TsPath; }
+namespace Printer { using namespace Ast; }
+namespace PseudoChecker { using namespace Ast; using namespace Core; }
+namespace Saved { using namespace Ast; using namespace Core; using namespace Diagnostics; using namespace TsPath; }
+namespace Scanner { using namespace Ast; using namespace Core; using namespace Diagnostics; }
+namespace Semver { using namespace Core; }
+namespace Snapshot { using namespace Ast; using namespace Core; using namespace TsPath; }
+namespace Symlinks { using namespace TsPath; }
+namespace TsOptions { using namespace Ast; using namespace Core; using namespace Diagnostics; using namespace TsPath; }
+namespace Vfs { using namespace TsPath; }
+namespace VfsMatch { using namespace Core; using namespace TsPath; }
+namespace Watching { using namespace Core; using namespace Diagnostics; using namespace TsPath; }
+
 namespace Collections {
 template <class T> struct SyncSet; template <class K, class V> struct CopyOnWriteMap;
 template <class K> struct CopyOnWriteSet; template <class K, class V> struct MultiMap;
@@ -429,7 +459,7 @@ enum EscapeSequenceScanningFlags : i32 {
 };
 struct GroupNameReference; struct DecimalEscapeValue; struct RegExpParser; struct KeywordEntry; struct ScannerState;
 struct Scanner; struct SkipTriviaOptions;
-using ErrorCallback = Func<void(Diagnostics::Message*, int, int, Slice<Any>)>;
+using ErrorCallback = Func<void(Message*, int, int, Slice<Any>)>;
 
 }
 namespace Parser {
@@ -550,7 +580,7 @@ struct Binder; struct ActiveLabel; struct NameResolver;
 }
 namespace Evaluator {
 struct Result;
-using Evaluator = Func<Result(Ast::Node*, Ast::Node*)>;
+using Evaluator = Func<Result(Node*, Node*)>;
 
 }
 namespace Symlinks {
@@ -1041,10 +1071,10 @@ struct IntersectionType; struct TypeParameter; struct IndexType; struct IndexedA
 struct StringMappingType; struct SubstitutionType; struct ConditionalRoot; struct ConditionalType; struct Signature;
 struct SignatureExtra; struct CompositeSignature; struct TypePredicate; struct IndexInfo;
 struct LanguageFeatureMinimumTargetMap; struct Anon2; struct Anon3; struct Anon4;
-using ErrorReporter = Func<void(Diagnostics::Message*, Slice<Any>)>;
+using ErrorReporter = Func<void(Message*, Slice<Any>)>;
 using TypeId = u32;
 using SignatureId = u32;
-using MembersAndExportsLinks = Array<Ast::SymbolMap*, 2>;
+using MembersAndExportsLinks = Array<SymbolMap*, 2>;
 using TypeComparer = Func<Ternary(Type*, Type*, bool)>;
 
 }
@@ -1073,9 +1103,7 @@ using FileIncludeKind = u8;
 }
 namespace Core {
 int thread_count();
-void do_not_wait();
-bool is_awaited();
-void start_helpers();
+int fork_alone();
 struct WorkGroup {
   virtual void queue(Func<void()> fn) = 0;
   virtual void run_and_wait() = 0;
@@ -1085,19 +1113,20 @@ struct WorkGroup {
 }
 namespace Ast {
 struct HasFileName {
-  virtual TsPath::RootedFilePath file_name() = 0;
-  virtual TsPath::PathKey path_key() = 0;
+  virtual RootedFilePath file_name() = 0;
+  virtual PathKey path_key() = 0;
 };
 
 }
 namespace Vfs {
 struct FS {
-  virtual bool directory_exists(TsPath::RootedDirectoryPath path) = 0;
-  virtual bool file_exists(TsPath::RootedFilePath path) = 0;
-  virtual void exists(TsPath::RootedFilePath path);
-  virtual Entries get_accessible_entries(TsPath::RootedDirectoryPath path) = 0;
-  virtual Tup2<Str, bool> read_file(TsPath::RootedFilePath path) = 0;
-  virtual TsPath::RootedPath realpath(TsPath::RootedPath path) = 0;
+  virtual bool directory_exists(RootedDirectoryPath path) = 0;
+  virtual bool file_exists(RootedFilePath path) = 0;
+  virtual void exists(RootedFilePath path);
+  virtual Entries get_accessible_entries(RootedDirectoryPath path) = 0;
+  virtual Tup2<Str, bool> read_file(RootedFilePath path) = 0;
+  virtual void expect(RootedFilePath) {}
+  virtual RootedPath realpath(RootedPath path) = 0;
 };
 
 }
@@ -1107,14 +1136,14 @@ struct Element {};
 }
 namespace OutputPaths {
 struct OutputPathsHost {
-  virtual TsPath::RootedDirectoryPath common_source_directory() = 0;
+  virtual RootedDirectoryPath common_source_directory() = 0;
 };
 
 }
 namespace TsOptions {
 struct ExtendedConfigCache {
   virtual ExtendedConfigCacheEntry* get_extended_config(
-      TsPath::RootedFilePath file_name, TsPath::PathKey path, Slice<TsPath::PathKey> resolution_stack, Vfs::FS* fs) = 0;
+      RootedFilePath file_name, PathKey path, Slice<PathKey> resolution_stack, Vfs::FS* fs) = 0;
 };
 
 }
@@ -1132,8 +1161,8 @@ enum Problem : u8 {
 };
 struct SymbolTracker {
   virtual void report(Problem problem, Str name = "", Str symbol_name = "") = 0;
-  virtual void report_inference_fallback(Ast::Node* node) = 0;
-  virtual bool track_symbol(Ast::Symbol* symbol, Ast::Node* enclosing_declaration, Ast::SymbolFlags meaning) = 0;
+  virtual void report_inference_fallback(Node* node) = 0;
+  virtual bool track_symbol(Symbol* symbol, Node* enclosing_declaration, SymbolFlags meaning) = 0;
 };
 
 }
@@ -1149,12 +1178,12 @@ struct Discriminator {
 namespace Declarations {}
 namespace Compiler {
 struct CompilerHost {
-  virtual TsPath::RootedDirectoryPath default_library_path() = 0;
+  virtual RootedDirectoryPath default_library_path() = 0;
   virtual Vfs::FS* fs() = 0;
   virtual TsOptions::ParsedCommandLine* get_resolved_project_reference(
-      TsPath::RootedFilePath file_name, TsPath::PathKey path) = 0;
-  virtual Ast::SourceFile* get_source_file(Ast::SourceFileParseOptions opts) = 0;
-  virtual void trace(Diagnostics::Message* msg, Slice<Any> args) = 0;
+      RootedFilePath file_name, PathKey path) = 0;
+  virtual SourceFile* get_source_file(SourceFileParseOptions opts) = 0;
+  virtual void trace(Message* msg, Slice<Any> args) = 0;
 };
 
 }

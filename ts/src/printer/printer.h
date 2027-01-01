@@ -5,20 +5,20 @@
 
 namespace Printer {
 struct EmitContext {
-    P<Ast::NodeFactory> factory{};
-    HashMap<Ast::Node*, Ast::Node*> original_{};
-    HashMap<Ast::Node*, Ast::NodeList*> display{};
-    Collections::Set<Ast::Node*> verbatim{};
-    void set_original(Ast::Node* node, Ast::Node* original, bool allow_overwrite = false);
-    Ast::Node* original(Ast::Node* node) { return original_[node]; }
-    Ast::Node* most_original(Ast::Node* node);
+    P<NodeFactory> factory{};
+    HashMap<Node*, Node*> original_{};
+    HashMap<Node*, NodeList*> display{};
+    Collections::Set<Node*> verbatim{};
+    void set_original(Node* node, Node* original, bool allow_overwrite = false);
+    Node* original(Node* node) { return original_[node]; }
+    Node* most_original(Node* node);
 };
 
 struct SymbolAccessibilityResult {
     SymbolAccessibility accessibility{};
-    Slice<Ast::Node*> aliases_to_make_visible{};
+    Slice<Node*> aliases_to_make_visible{};
     Str error_symbol_name{};
-    Ast::Node* error_node{};
+    Node* error_node{};
     Str error_module_name{};
 };
 

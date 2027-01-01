@@ -4,32 +4,28 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace Symlinks {
-bool KnownSymlinks::has_directory(TsPath::PathKey symlink_path) { return directories.m.load(symlink_path).b; }
-
-Collections::SyncMap<TsPath::PathKey, Collections::SyncSet<TsPath::RootedDirectoryPath>*>*
+Collections::SyncMap<PathKey, Collections::SyncSet<RootedDirectoryPath>*>*
 
 KnownSymlinks::directories_by_realpath() {
     return &directories_by_realpath_;
 }
 
-void KnownSymlinks::process_resolution(TsPath::RootedFilePath original_file_name,
-                                       TsPath::RootedFilePath resolved_file_name) {
+void KnownSymlinks::process_resolution(RootedFilePath original_file_name, RootedFilePath resolved_file_name) {
     if (original_file_name == "" || resolved_file_name == "") return;
     auto [common_resolved, common_original] =
         guess_directory_symlink_from_file_paths(resolved_file_name, original_file_name);
     if (common_resolved != "" && common_original != "") {
-        auto symlink_path = TsPath::to_path_key(common_original);
-        if (!TsPath::contains_ignored_path_key(symlink_path) && directories.add_if_absent(symlink_path)) {
-            auto real_path = TsPath::to_path_key(common_resolved);
-            directories_by_realpath_
-                .load_or_store(real_path, create<Collections::SyncSet<TsPath::RootedDirectoryPath>>())
+        auto symlink_path = to_path_key(common_original);
+        if (!contains_ignored_path_key(symlink_path) && directories.add_if_absent(symlink_path)) {
+            auto real_path = to_path_key(common_resolved);
+            directories_by_realpath_.load_or_store(real_path, create<Collections::SyncSet<RootedDirectoryPath>>())
                 .a->add(common_original);
         }
     }
 }
 
-Tup2<TsPath::RootedDirectoryPath, TsPath::RootedDirectoryPath> KnownSymlinks::guess_directory_symlink_from_file_paths(
-    TsPath::RootedFilePath a, TsPath::RootedFilePath b) {
+Tup2<RootedDirectoryPath, RootedDirectoryPath> KnownSymlinks::guess_directory_symlink_from_file_paths(
+    RootedFilePath a, RootedFilePath b) {
     bool is_directory = false;
     while (true) {
         auto a_parent = a.directory();

@@ -4,7 +4,7 @@
 // Translated to C++ and modified by Rysana, Inc. in 2026. See NOTICE.md.
 
 namespace Parser {
-Slice<Ast::Node*> parse_jsdoc_for_node(Ast::SourceFile* source_file, Ast::Node* node) {
+Slice<Node*> parse_jsdoc_for_node(SourceFile* source_file, Node* node) {
     auto p = get_parser();
     auto taken = p;
     Defer give_back([&] { put_parser(taken); });
@@ -23,7 +23,7 @@ void put_parser(Parser* p) {
     parser_pool.put(Any(p));
 }
 
-Ast::SourceFile* parse_source_file(Ast::SourceFileParseOptions opts, Str source_text, Core::ScriptKind script_kind) {
+SourceFile* parse_source_file(SourceFileParseOptions opts, Str source_text, ScriptKind script_kind) {
     if (opts.lazy && Skim::has_odd_lines(source_text)) opts.lazy = false;
     if (opts.lazy && source_text.p[source_text.n])
         source_text = (source_text + Str("\0")).to(source_text.n);
@@ -32,29 +32,29 @@ Ast::SourceFile* parse_source_file(Ast::SourceFileParseOptions opts, Str source_
     Defer give_back([&] { put_parser(taken); });
     p->initialize_state(opts, source_text, script_kind);
     p->next_token();
-    if (p->script_kind == Core::ScriptKindJSON) return p->parse_json_text();
-    Ast::building = true;
-    Defer not_building([] { Ast::building = false; });
+    if (p->script_kind == ScriptKindJSON) return p->parse_json_text();
+    building = true;
+    Defer not_building([] { building = false; });
     return p->parse_source_file_worker();
 }
 
-Ast::Node* parse_isolated_entity_name(Str text) {
+Node* parse_isolated_entity_name(Str text) {
     auto p = get_parser();
     auto taken = p;
     Defer give_back([&] { put_parser(taken); });
-    p->initialize_state(Ast::SourceFileParseOptions{}, text, Core::ScriptKindJS);
+    p->initialize_state(SourceFileParseOptions{}, text, ScriptKindJS);
     p->next_token();
     auto entity_name = p->parse_entity_name(true, false, nullptr);
-    return p->token == Ast::KindEndOfFile && len(p->diagnostics) == 0 ? entity_name : nullptr;
+    return p->token == KindEndOfFile && len(p->diagnostics) == 0 ? entity_name : nullptr;
 }
 
-template <Ast::Kind operator_, Ast::Node* (Parser::*parse_constituent_type)()>
-Ast::Node* Parser::parse_union_or_intersection_type() {
+template <Ast::Kind operator_, Node* (Parser::*parse_constituent_type)()>
+Node* Parser::parse_union_or_intersection_type() {
     auto pos = node_pos();
     auto type_node = token == operator_ ? nullptr : (this->*parse_constituent_type)();
     if (token != operator_) return type_node;
     return parse_union_or_intersection_type_rest(
-        operator_, [](Parser* p) -> Ast::Node* { return (p->*parse_constituent_type)(); }, type_node, pos);
+        operator_, [](Parser* p) -> Node* { return (p->*parse_constituent_type)(); }, type_node, pos);
 }
 
 }
