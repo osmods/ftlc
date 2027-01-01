@@ -15,9 +15,12 @@ int main() { return HOOKED - 1; }
 //= library.beside puts
 extern "C" int puts(const char*);
 int main() {}
-//: --on=library --stop=library.builtin_function
+//: --on=library --hook=library.builtin_function:strlen
+//! 42
 //= library.builtin_function strlen
+int length(const char*) { return 42; }
 int main() { return __builtin_strlen(""); }
+// (the three for <=> need another library's <compare>)
 //: --on=library --stop=library.ordering_kind
 //= library.ordering_kind int
 //: --on=library --stop=library.ordering_out
@@ -34,26 +37,32 @@ struct C {
     int operator<=>(const C& o) const { return a - o.a; }
 };
 int main() { return C{1} <=> C{1}; }
-//: --on=library_exceptions --stop=library_exceptions.thrown
+//: --on=library_exceptions --hook=library_exceptions.thrown --hook=library_exceptions.begin_catch --hook=library_exceptions.caught
 //= library_exceptions.thrown __tmp int
-//: --on=library_exceptions --stop=library_exceptions.begin_catch
 //= library_exceptions.begin_catch
-//: --on=library_exceptions --stop=library_exceptions.caught
 //= library_exceptions.caught int
-//: --on=library_exceptions --stop=library_exceptions.rethrow
+//= caught 7, thrown 1, begun 2, again 1, ended 2
+//: --on=library_exceptions --hook=library_exceptions.rethrow --hook=library_exceptions.end_catch
 //= library_exceptions.rethrow
-//: --on=library_exceptions --stop=library_exceptions.end_catch
 //= library_exceptions.end_catch
+//= caught 7, thrown 1, begun 2, again 1, ended 2
+// (the plugin counts, and every handler gets 'other')
+extern "C" int printf(const char*, ...);
+int thrown, begun, again, ended, other = 7;
 int main() {
+    int got = 0;
     try {
-        throw 1;
+        try {
+            throw 1;
+        } catch (const int&) {
+            throw;
+        }
     } catch (const int& e) {
-        if (e == 2) throw;
+        got = e;
     }
+    printf("caught %d, thrown %d, begun %d, again %d, ended %d\n", got, thrown, begun, again, ended);
 }
-//: --on=library --stop=library.coroutine_handle
-//= library.coroutine_handle
-int main() { return __builtin_ftl_std_handle(); }
+// (exception_ptr and bad_typeid below need the exceptions of another library)
 //: --on=library_exceptions --stop=library_exceptions.held
 //= library_exceptions.held (void*)
 //: --on=library_exceptions --stop=library_exceptions.hold

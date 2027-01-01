@@ -26,7 +26,7 @@ bool PluginParser::mentions(usize from, usize to) {
                 && (toks_[k - 1].kind == Tok::ColonColon || toks_[k - 1].kind == Tok::Dot
                     || toks_[k - 1].kind == Tok::Arrow)))
             continue;
-        for (const TParamDef& p : Plugin::exact_words.on->params)
+        for (const TParamDef& p : Plugin::exact_words.of->params)
             if (p.sym == toks_[k].sym) return true;
         if (param_number(toks_[k].sym) >= 0) return true;
     }
@@ -35,7 +35,7 @@ bool PluginParser::mentions(usize from, usize to) {
 // The number of a parameter of the function, whose list stands before pos_; -1: none.
 int PluginParser::param_number(u32 sym) {
     usize open = 0;
-    for (usize k = Plugin::exact_words.on->pos; k < pos_ && !open; ++k) {
+    for (usize k = Plugin::exact_words.of->pos; k < pos_ && !open; ++k) {
         if (toks_[k].kind != Tok::LParen) continue;
         const usize c = closer(k);
         const Token& before = toks_[k ? k - 1 : 0];
@@ -51,7 +51,7 @@ int PluginParser::param_number(u32 sym) {
     int n = 0, angle = 0;
     const usize c = min(closer(open), pos_);  // (inside of the list: the parameters before)
     ext().deeper_ = closer(open) >= pos_
-        || (Plugin::exact_words.on->trailing_req_pos && pos_ >= Plugin::exact_words.on->trailing_req_pos);
+        || (Plugin::exact_words.of->trailing_req_pos && pos_ >= Plugin::exact_words.of->trailing_req_pos);
     for (usize k = open + 1; k < c; ++k) {
         const Tok t = toks_[k].kind, next = toks_[k + 1].kind;
         if (t == Tok::Ident && toks_[k].sym == sym && !angle
@@ -123,8 +123,8 @@ ExprPieces PluginParser::read_primary() {
     }
     if (t.kind == Tok::Ident && peek(1).kind != Tok::ColonColon) {
         const u32 sym = t.sym;
-        for (usize i = 0; i < Plugin::exact_words.on->params.size(); ++i)
-            if (const TParamDef& p = Plugin::exact_words.on->params[i]; p.sym == sym && !p.is_type && !p.is_template)
+        for (usize i = 0; i < Plugin::exact_words.of->params.size(); ++i)
+            if (const TParamDef& p = Plugin::exact_words.of->params[i]; p.sym == sym && !p.is_type && !p.is_template)
                 return p.is_pack ? not_understood() : (next(), text_piece(with_number("T", i64(i))));
         if (const int n = param_number(sym); n >= 0)
             return next(), text_piece(with_number(ext().deeper_ ? "fL0p" : "fp", n));
@@ -273,10 +273,10 @@ ExprPieces PluginParser::read_unary() {
     if (accept(Tok::Ellipsis)) {
         if (!accept(Tok::LParen) || !is(Tok::Ident)) return not_understood();
         const u32 sym = next().sym;
-        for (usize i = 0; i < Plugin::exact_words.on->params.size(); ++i) {
-            if (Plugin::exact_words.on->params[i].sym != sym) continue;
+        for (usize i = 0; i < Plugin::exact_words.of->params.size(); ++i) {
+            if (Plugin::exact_words.of->params[i].sym != sym) continue;
             ExprPieces r = text_piece("sZ");
-            if (Plugin::exact_words.on->params[i].is_type) r.emplace_back().type = tparam_type(i);
+            if (Plugin::exact_words.of->params[i].is_type) r.emplace_back().type = tparam_type(i);
             else r.emplace_back().text = with_number("T", i64(i));
             return accept(Tok::RParen) ? r : not_understood();
         }
@@ -470,7 +470,7 @@ Type* PluginParser::note_decltype() {
 }
 // auto and decltype(auto) as the return type, before the function's name.
 Type* PluginParser::note_auto(const Type* declared, u8 cv, bool decltype_auto) {
-    for (usize k = Plugin::exact_words.on->pos; k < pos_; ++k)
+    for (usize k = Plugin::exact_words.of->pos; k < pos_; ++k)
         Ftlx::inexact |= toks_[k].kind == Tok::Ident && is_concept_sym(toks_[k].sym);
     Type* t = dep_type();
     t->count = keep_expr(text_piece(decltype_auto ? "Dc" : "Da"));
@@ -512,7 +512,8 @@ const PluginParser::TemplateSignature* PluginParser::template_signature(Template
         const auto dflt = td->pattern_defaults;
         Type* const was = td->pattern;
         td->pattern = nullptr;
-        Override naming(Plugin::exact_words.on, td);
+        Override naming(Plugin::exact_words.on, true);
+        Override of(Plugin::exact_words.of, td);
         Ftlx::inexact = false;
         ext().first_ = td->head_req_pos ? min<usize>(td->head_req_pos, td->pos) : td->pos;
         for (const TParamDef& p : td->params)

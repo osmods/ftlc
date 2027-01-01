@@ -1509,7 +1509,7 @@ Options parse_args(int argc, char** argv) {
     if (o.link.glibc_bridge && !static_flag.empty())
         note_no_effect("-static has no effect with -fdlopen: the program is a dynamic executable that glibc's loader starts");
     // (a plugin that writes .o files makes them so)
-    if (!pic_option.empty() && !(Ftl::Plugin::driver.on && o.compile_only) && !o.link.pie && !Ftl::target_os_macos)
+    if (!pic_option.empty() && !(Ftl::Plugin::objects.on && o.compile_only) && !o.link.pie && !Ftl::target_os_macos)
         note_no_effect(pic_option + (Ftl::target_can_pie ? " only defines its macros: -pie makes a position-independent executable"
                                                          : " has no effect: FTLC's executables load at a fixed address"));
     if (o.link.hardened && !ssp_given && !Ftl::target_has_stack_protector)
@@ -2256,6 +2256,7 @@ void code_flags(const Options& opt) {
     Ftl::rounding_math = l.rounding_math;
     Ftl::glibc_bridge = l.glibc_bridge;
     if (Ftl::Plugin::driver.on) Ftl::Plugin::driver.flags(l);
+    Ftl::Plugin::check_target();
 }
 
 bool runtime_library(StringView n) {
@@ -3925,7 +3926,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
 #if FTLC_CUDA
     if (in_device_pass && summarize_device_pass(prog, cxx, deps, system_deps)) return 0;
 #endif
-    if (object && !Plugin::objects.on) {
+    if (object && !Plugin::writes_object()) {
         Unit& u = (*units)[0];
 #if FTLC_CUDA
         join_device_pass(deps, system_deps, u);
@@ -4195,7 +4196,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     }
     if (cache_session) cache_session->inputs_done();
     String exe_bytes;
-    if (Plugin::objects.on) {
+    if (Plugin::writes_object()) {
         if (cache_session) Ftl::output_copy = &exe_bytes;
         Plugin::objects.write(exe, object, opt.opt_level);
         Ftl::output_copy = nullptr;
@@ -4444,7 +4445,12 @@ bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache:
         if (a.starts_with("-m") && a.ends_with("=native"))
             h.add_u64(isa_native()), p.add_u64(isa_native()), flags.add_u64(isa_native());
     }
-    if (Ftl::Plugin::driver.on) Ftl::Plugin::driver.key(h);
+    if (Ftl::Plugin::driver.on) {
+        Ftl::Hasher own;
+        Ftl::Plugin::driver.key(own);
+        const Ftl::Hash128 k = own.finish();
+        for (Ftl::Hasher* x : {&h, &p, &flags}) x->add_u64(k.lo).add_u64(k.hi);
+    }
     key = h.finish();
     pack = p.finish();
     if (related) (*related)[1] = flags.finish(), (*related)[0] = flags.field(cwd).finish();

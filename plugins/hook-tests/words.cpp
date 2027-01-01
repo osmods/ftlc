@@ -1,4 +1,5 @@
-// exact_words: a template's declaration read once more, for its exact words.
+// exact_words: a template's declaration read once more, for its exact words. What the hooks return is only for the plugin's
+// own use (names for other files), so no program can show it: most runs end in the hook.
 //: --on=exact_words --hook=whole.finish --stop=exact_words.decltype_
 //= whole.finish
 //= exact_words.decltype_

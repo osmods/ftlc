@@ -480,7 +480,7 @@ String PluginParser::gnu_tags(Type* of, StructDef* outer, u32 ns, const Func* f)
 String PluginParser::gnu_symbol(Func* f, char part) {
     while (f->link) f = f->link;
     if (f->dispatcher || f->fp_thunk || f->dispatch_of() || f->runtime || c_named(f) || (f->attrs & FnAttr::Internal) ||
-        (f->is_static && !f->cls))
+        (!f->cls && (f->is_static || (f->inst_of && f->inst_of->is_static))))
         return "";
     if ((!f->loc.line && !f->method) || f == prog_.main) return "";
     if (const auto label = ext().labels_.find(f); label != ext().labels_.end())
