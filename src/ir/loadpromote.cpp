@@ -10,7 +10,11 @@ namespace {
 
 using LpAddr = BaseOffset<Inst>;
 u32 lp_width(Ty t) { return is_vec_ty(t) ? 0 : ty_size(t); }
+#if FTLC_CUDA
+Ty lp_value_ty(Ty mem) { return !machine.tuned_for_cpus ? mem : mem == Ty::I8 || mem == Ty::I16 ? Ty::I32 : mem; }
+#else
 Ty lp_value_ty(Ty mem) { return mem == Ty::I8 || mem == Ty::I16 ? Ty::I32 : mem; }
+#endif
 
 struct LpCand {
     Inst* addr;
@@ -24,13 +28,21 @@ struct LpCand {
 static AddrForm carried_form(Inst* a) {
     AddrForm fa = address_form(a);
     i64 o = 0;
+#if FTLC_CUDA
+    if (Inst* s = fa.base; machine.tuned_for_cpus && !fa.idx && s->op == Op::Add && s->ty == Ty::I64)
+#else
     if (Inst* s = fa.base; !fa.idx && s->op == Op::Add && s->ty == Ty::I64)
+#endif
         for (int k = 1; k >= 0 && !fa.idx; --k)
             if (s->ops[k]->op == Op::Phi || s->ops[k]->op == Op::ZExt) {
                 auto [p, po] = base_offset(s->ops[1 - k]);
                 fa = {p, s->ops[k], 1, fa.off + po};
             }
+#if FTLC_CUDA
+    bool narrow = machine.tuned_for_cpus && fa.idx && fa.idx->op == Op::ZExt && fa.idx->ops[0]->ty == Ty::I32 && !fa.off;
+#else
     bool narrow = fa.idx && fa.idx->op == Op::ZExt && fa.idx->ops[0]->ty == Ty::I32 && !fa.off;
+#endif
     if (narrow) fa.idx = fa.idx->ops[0];
     if (fa.idx && fa.idx->op == Op::Add && fa.idx->ops[1]->is_const() && (narrow || fa.idx->ty == Ty::I64)
         && !__builtin_mul_overflow(fa.scale, fa.idx->ops[1]->imm, &o) && !__builtin_add_overflow(fa.off, o, &o))
@@ -90,7 +102,13 @@ bool forward_carried_store(Function& f, Block* h, Block* pre, const Vec<Block*>&
             if (writes_unknown_memory(i)) ok = false;
             if (i->op != Op::Store || !ok) continue;
             AddrForm fa = carried_form(i->ops[0]);
+#if FTLC_CUDA
+            if (!iv && fa.idx && fa.idx->op == Op::Phi && fa.idx->block == h
+                && (fa.idx->ty == Ty::I64 || machine.tuned_for_cpus) && outside_def(fa.base) && lp_width(i->mem)
+                && i->ops[1]->ty == lp_value_ty(i->mem)) {
+#else
             if (!iv && fa.idx && fa.idx->op == Op::Phi && fa.idx->block == h && outside_def(fa.base) && lp_width(i->mem) && i->ops[1]->ty == lp_value_ty(i->mem)) {
+#endif
                 iv = fa.idx, at = fa, ty = i->mem;
                 step = back_edge_step(h, iv);
                 if (!step) ok = false;

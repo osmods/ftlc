@@ -47,7 +47,11 @@ void print(const Function& f, FILE* out) {
             if (i->op == Op::Const || i->op == Op::FConst) continue;
             std::fprintf(out, "  ");
             if (i->ty != Ty::None) std::fprintf(out, "%%%d:%s = ", i->id, ty_name(i->ty));
+#if FTLC_CUDA
+            std::fprintf(out, "%s%s", op_name(i->op), i->nsw ? "!" : "");
+#else
             std::fprintf(out, "%s", op_name(i->op));
+#endif
             if (i->op == Op::Load || i->op == Op::Store) std::fprintf(out, ".%s%s", i->mem_signed && i->op == Op::Load ? "s" : "", ty_name(i->mem));
             if (i->tbaa) std::fprintf(out, "!t%d", i->tbaa);
             if (i->op == Op::Call) std::fprintf(out, " @%s", i->callee->name.c_str());

@@ -134,7 +134,11 @@ inline int main(int argc, char** argv, int first, bool diff) {
     String script = argv[i];
     Vec<String> units;
     auto is_source = [](StringView f) {
+#if FTLC_CUDA
+        for (const char* x : {".c", ".cu", ".i", ".cpp", ".cc", ".cxx", ".C", ".c++", ".s", ".S", ".sx"})
+#else
         for (const char* x : {".c", ".i", ".cpp", ".cc", ".cxx", ".C", ".c++", ".s", ".S", ".sx"})
+#endif
             if (f.ends_with(x)) return true;
         return false;
     };

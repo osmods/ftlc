@@ -15,11 +15,11 @@ bool PluginParser::ftlx_everywhere(const Func* f) const {
 // An explicit specialization of a function: like any other function one file defines it, unless it is inline. That goes by its own declarations, not by the
 // template's.
 void PluginParser::ftlx_note_special(Func* f, bool is_inline) {
-    if (Plugin::class_tables && !in_runtime()) ext().specials_[f] |= is_inline;
+    if (Ftlx::class_tables && !in_runtime()) ext().specials_[f] |= is_inline;
 }
 // The same for a member function of a class template's instance, declared from from to pos_.
 void PluginParser::ftlx_note_special(Func* f, usize from) {
-    if (!Plugin::class_tables || in_runtime()) return;
+    if (!Ftlx::class_tables || in_runtime()) return;
     static const u32 sym_constexpr = interner().intern("constexpr");
     bool is_inline = false;
     for (usize k = from; k < pos_ && toks_[k].kind != Tok::LParen; ++k)
@@ -33,7 +33,7 @@ void PluginParser::ftlx_note_special(Func* f, usize from) {
 bool PluginParser::ftlx_note_special(Type* cls, Var* v, usize from) {
     const Type* c = cls;
     while (c && c->is_struct() && !c->sd->tmpl) c = c->sd->outer;
-    if (!Plugin::class_tables || in_runtime() || !c || !c->is_struct()) return false;
+    if (!Ftlx::class_tables || in_runtime() || !c || !c->is_struct()) return false;
     if (!v->spec_def) {
         v->undefined = true;
         for (const LazyStatic& l : lazy_statics_)  // (the general one's start code)
@@ -44,26 +44,26 @@ bool PluginParser::ftlx_note_special(Type* cls, Var* v, usize from) {
 }
 // The specialization of a member template with its body: other files may call it, so it is made even if this one doesn't.
 void PluginParser::ftlx_define_special(TemplateDef* m, const Vec<TArg>& args) {
-    if (!Plugin::class_tables || in_runtime()) return;
+    if (!Ftlx::class_tables || in_runtime()) return;
     Override at(pos_, pos_);
     if (Func* f = instantiate_func(m, args)) use(f);
 }
 
 // Explicit instantiations: other files may see only the declaration of the template, and count on the instance being here.
 Func* PluginParser::ftlx_instantiated(Func* f) {
-    if (Plugin::class_tables && !in_runtime()) ext().instances_.insert(f);
+    if (Ftlx::class_tables && !in_runtime()) ext().instances_.insert(f);
     return f;
 }
 // A member of a class that is instantiated; false: it has a specialization, which isn't.
 bool PluginParser::ftlx_instantiates(Func* m) {
     if (ext().specials_.contains(m)) return false;
     if (!m->in_class) ftlx_instantiated(m);
-    else if (Plugin::itanium && !in_runtime() && !m->tmpl_inst && !m->implicit && !m->req_unsat && !m->is_pure && deferred_constraint_holds(m)) {
+    else if (Ftlx::itanium && !in_runtime() && !m->tmpl_inst && !m->implicit && !m->req_unsat && !m->is_pure && deferred_constraint_holds(m)) {
         ext().instantiates_ = true;
         ftlx_instantiated(m);  // (after 'extern template' g++ calls also those that are defined in the class)
         if (!m->body && !m->queued) use(m);
     }
-    else if (Plugin::class_tables && !in_runtime() && m->lazy && !m->body && !m->queued && !m->tmpl_inst && !m->implicit && !m->defaulted && !m->req_unsat
+    else if (Ftlx::class_tables && !in_runtime() && m->lazy && !m->body && !m->queued && !m->tmpl_inst && !m->implicit && !m->defaulted && !m->req_unsat
              && deferred_constraint_holds(m)) {
         ext().instantiates_ = true;
         use(m);  // (who sees the class has the function, but maybe not the templates it uses)
@@ -79,7 +79,7 @@ bool PluginParser::ftlx_for_others(const Func* f) const {
 // from at on: upstream does nothing for them. Without 'template' it is the declaration of a member outside its class or of a specialization, which
 // upstream reads; where it knows the class or the template it comes back here, to one of the ftlx_instantiate().
 bool PluginParser::ftlx_instantiate_member(usize at) {
-    Override on(Plugin::instantiating, true);
+    Override on(Plugin::instantiation.reading, true);
     pos_ = at;
     if (member_specialization()) return true;
     usize last = 0;

@@ -42,7 +42,7 @@ Expr* PluginParser::ftlx_fn_word(Func* f) {
 // Whether a class is copied like C's when it is an argument or a result. With -fabi=gnu its assignments don't count (std::pair has some): it must have a
 // copy or move constructor that isn't deleted, and those and the destructor must be trivial.
 bool PluginParser::ftlx_plain_copy(Type* t) {
-    if (!Plugin::itanium || !t->is_struct() || !t->sd->complete) return trivially_copyable(t);  // (which doesn't look at the destructor)
+    if (!Ftlx::itanium || !t->is_struct() || !t->sd->complete) return trivially_copyable(t);  // (which doesn't look at the destructor)
     signed char& known = ext().plain_copies_[t->sd];
     if (known) return known > 0;
     auto is = [&](const char* trait) { return trait_value(trait, {t}); };
@@ -521,7 +521,7 @@ Expr* PluginParser::ftlx_va_next(Expr* ap, Type* t, i64 step, SrcLoc loc) {
 
 // The runtime's printf and scanf walk over slots by hand: where cursors can reach them they turn one into slots first.
 bool PluginParser::ftlx_formats() {
-    if (!ext().cursors_ && !Plugin::dynamic_image) return false;
+    if (!ext().cursors_ && !Ftlx::dynamic_image) return false;
     bool changed = false;
     SrcLoc loc{};
     for (const char* name : {"__ftl_vformat_out", "__ftl_vscan", "vsscanf"}) {
@@ -543,7 +543,7 @@ bool PluginParser::ftlx_formats() {
 // Before the dispatchers are built: the entry of every function whose address is taken.
 bool PluginParser::ftlx_prepare() {
     bool assigned = ftlx_assigned();
-    if (!Plugin::fn_addresses) return assigned;
+    if (!Ftlx::fn_addresses) return assigned;
     bool changed = Ftlx::dyn.none && !Ftlx::dyn.shared ? ftlx_no_main() : ftlx_dynamic();
     changed |= ftlx_formats() | assigned;
     for (usize k = 0; k < func_by_id_.size(); ++k) {
@@ -553,7 +553,7 @@ bool PluginParser::ftlx_prepare() {
         deduce_ret_now(f);
         if (k >= ext().types_.size()) ext().types_.resize(k + 1, nullptr), ext().fns.resize(k + 1, nullptr);
         ext().types_[k] = f->ty;
-        if (i64 w = 0; Plugin::itanium && ftlx_gnu_member_slot(i64(k) + Ftlx::first_fn, w)) ext().member_slots[k] = w;
+        if (i64 w = 0; Ftlx::itanium && ftlx_gnu_member_slot(i64(k) + Ftlx::first_fn, w)) ext().member_slots[k] = w;
         const bool entry = !ext().imports.contains(f) && ftlx_marshalled(f->ty, 0);
         ext().fns[k] = entry ? ftlx_entry(f) : ftlx_leaves(f) ? ftlx_gnu_entry(f, k) : f;
         changed = true;

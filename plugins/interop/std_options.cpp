@@ -51,9 +51,9 @@ const char* const ftlx_gnu_mode_macros = "#define __GLIBCXX_TYPE_INT_N_0 __int12
 const char* const ftlx_gnu_source = "#define _GNU_SOURCE 1\n";
 // -stdlib=libstdc++: g++'s headers and libraries, of the gcc that g++ is (its .o files are meant to fit), else of the newest.
 void ftlx_gnu_std(Options& o) {
-    if (const i64 y = Ftl::Plugin::cxx_year)
+    if (const i64 y = Ftl::Ftlx::cxx_year)
         Ftl::Ftlx::cxx_standard = y < 2014 ? 201103 : y < 2017 ? 201402 : y < 2020 ? 201703 : y < 2023 ? 202002 : y < 2026 ? 202302 : 202400;
-    Ftl::Plugin::itanium = Ftl::Ftlx::dyn.system = true;
+    Ftl::Ftlx::itanium = Ftl::Ftlx::dyn.system = true;
     const String real = canonical_path("/usr/bin/g++");
     const FtlxGcc gcc = ftlx_find_gcc(real.contains("g++-") ? real.substr(real.rfind('-') + 1) : String());
     if (gcc.dir.empty()) Ftl::fatal("-stdlib=libstdc++: no gcc found in /usr/lib/gcc or /usr/lib64/gcc");
@@ -96,7 +96,7 @@ void ftlx_std_unit(bool cxx, bool strict, Vec<String>* dirs, String& predefs) {
 
 // The options of this file: true if A was one.
 bool ftlx_std_option([[maybe_unused]] Options& o, StringView a) {
-    if (a == "-stdlib=libstdc++" || a == "-stdlib=ftlc") return Ftl::Plugin::other_std = a.ends_with("++"), true;
+    if (a == "-stdlib=libstdc++" || a == "-stdlib=ftlc") return Ftl::Ftlx::other_std = a.ends_with("++"), true;
     if (a.starts_with("-stdlib=")) Ftl::fatal("%s: the choices are -stdlib=ftlc (the default) and -stdlib=libstdc++", a.data());
     return false;
 }

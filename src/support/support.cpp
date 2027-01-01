@@ -745,6 +745,11 @@ static int open_file_number(StringView path) {
     return -1;
 }
 void write_output_file(const char* path, InitList<StringView> parts, bool executable) {
+#if FTLC_CUDA
+    write_output_file(path, Span<const StringView>(parts.begin(), parts.size()), executable);
+}
+void write_output_file(const char* path, Span<const StringView> parts, bool executable) {
+#endif
     if (output_copy)
         for (StringView p : parts) output_copy->append(p);
     auto put_all = [&](int fd) {

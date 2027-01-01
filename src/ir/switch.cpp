@@ -95,7 +95,12 @@ struct SwitchLowering {
                 if (!like_dflt[cases[i].succ]) kept.push_back(cases[i]);
             cases = kept.data(), n = ncases = kept.size();
         }
+#if FTLC_CUDA
+        const u64 all = v->ty == Ty::I64 ? ~0ull : 0xffffffffull;
+        dispatch(v, 0, n, dflt, 0, machine.threads_in_step && !count ? std::min(all, known_umax(v)) : all);
+#else
         dispatch(v, 0, n, dflt, 0, v->ty == Ty::I64 ? ~0ull : 0xffffffffull);
+#endif
     }
     bool bit_test(Inst* v, usize lo, usize hi, Block* dflt, u64 vlo, u64 vhi) {
         if (hi - lo < min_bits) return false;
@@ -166,10 +171,18 @@ struct SwitchLowering {
                 return;
             }
         }
+#if FTLC_CUDA
+        if (hi - lo <= (machine.threads_in_step ? 2u : 4u)) {
+#else
         if (hi - lo <= 4) {
+#endif
             for (usize k = lo; k < hi; ++k) {
                 const SwitchCase& c = cases[k];
+#if FTLC_CUDA
+                if ((c.lo != c.hi || machine.threads_in_step) && c.lo <= vlo && c.hi >= vhi) {
+#else
                 if (c.lo != c.hi && c.lo <= vlo && c.hi >= vhi) {
+#endif
                     br(target(k));
                     return;
                 }

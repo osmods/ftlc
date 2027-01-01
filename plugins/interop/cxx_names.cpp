@@ -218,7 +218,7 @@ bool PluginParser::ftlx_put_var(Var* v, String& r) {
 // What upstream does not keep: called where it makes these.
 void PluginParser::ftlx_note_enum(const Type* t, StructDef* owner, u32 name) {
     if (fn_ || (owner && (owner->local_class || owner->local_fn || owner->local_id))) ext().local_enums.insert(t);
-    if (!Plugin::class_tables) return;
+    if (!Ftlx::class_tables) return;
     FtlxEnum e{owner, owner ? nullptr : fn_, name, 0};
     if (e.fn)
         for (const auto& [u, o] : ext().enums_) e.nth += o.fn == e.fn && o.name == name;
@@ -228,13 +228,13 @@ void PluginParser::ftlx_note_typedef(const Type* t, u32 name) {
     if (auto it = t->is_enum ? ext().enums_.find(t) : ext().enums_.end(); it != ext().enums_.end() && !it->second.name) it->second.name = name;
 }
 void PluginParser::ftlx_note_inst(const Func* f, const Vec<TArg>& args) {
-    if (Plugin::class_tables) ext().inst_args_[f] = args;
+    if (Ftlx::class_tables) ext().inst_args_[f] = args;
 }
 void PluginParser::ftlx_note_member(const Var* v, StructDef* sd, u32 name) {
-    if (Plugin::class_tables) ext().members_[v] = {sd, name};
+    if (Ftlx::class_tables) ext().members_[v] = {sd, name};
 }
 void PluginParser::ftlx_note_var_inst(const Var* v, TemplateDef* td, const Vec<TArg>& args) {
-    if (!Plugin::class_tables || (in_runtime() ) || td->is_static) return;
+    if (!Ftlx::class_tables || (in_runtime() ) || td->is_static) return;
     for (usize k = td->pos; !td->owner && k-- > 0 && (toks_[k].kind == Tok::KwConstexpr || toks_[k].kind == Tok::KwInline || toks_[k].kind == Tok::KwStatic);)
         if (toks_[k].kind == Tok::KwStatic) return;
     ext().var_insts_[v] = {td, args};

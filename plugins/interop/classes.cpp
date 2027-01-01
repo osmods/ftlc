@@ -1,4 +1,4 @@
-// C++ across separately compiled files (Plugin::class_tables). Upstream numbers classes, exception types and the callables
+// C++ across separately compiled files (Ftlx::class_tables). Upstream numbers classes, exception types and the callables
 // in std::function over the whole program. Here an object, an exception and a std::function hold the address of a constant
 // record instead, and what two files have to agree on goes by name.
 // During constant evaluation upstream's class numbers stay; ftlx_image() replaces them in the finished data.
@@ -8,12 +8,12 @@ namespace Ftl {
 namespace {
 
 // (The two forms of classes, -fabi=gnu and -fabi=ftlc, don't fit together: their names differ, so nothing of one is taken for the other's.)
-static String ftlx_form() { return String("@") + ftlc_public_version + (Plugin::itanium ? "-gnu" : ""); }
+static String ftlx_form() { return String("@") + ftlc_public_version + (Ftlx::itanium ? "-gnu" : ""); }
 static String ftlx_versioned(String s) { return s + ftlx_form(); }
 
 // The name other files know a C++ function by; empty if it is this file's own.
 String PluginParser::ftlx_cxx_name(Func* f, bool library) {
-    if (Plugin::itanium && cxx() && !f->link) {
+    if (Ftlx::itanium && cxx() && !f->link) {
         String s = ftlx_gnu_symbol(f);
         // Clang has no whole-object constructor of an abstract class.
         if (String twin = ftlx_offers(s) ? String() : ftlx_gnu_twin(f); !twin.empty() && ftlx_offers(twin)) return twin;
@@ -41,7 +41,7 @@ bool PluginParser::ftlx_exports(const String& name) const {
 // same one of each module whose thread-locals this one uses.
 static String ftlx_touch_name(const String& name) {
     // G++ calls it before each use too, if there is one.
-    if (Plugin::itanium && !name.contains('@')) return "_ZTH" + (name.starts_with("_Z") ? name.substr(2) : std::to_string(name.size()) + name);
+    if (Ftlx::itanium && !name.contains('@')) return "_ZTH" + (name.starts_with("_Z") ? name.substr(2) : std::to_string(name.size()) + name);
     return name.substr(0, name.find('@')) + ".touch" + ftlx_form();
 }
 void PluginParser::ftlx_touch_import(const String& name) {
@@ -107,7 +107,7 @@ bool PluginParser::ftlx_cxx_variables() {
         if (!v->undefined) ext().settled_vars_.insert(v);
         String n;
         if (ext().user_vars_.contains(v) || (v->undefined && !v->referenced) || !ftlx_put_var(v, n)) continue;
-        const String symbol = Plugin::itanium ? ftlx_gnu_symbol(v) : String();
+        const String symbol = Ftlx::itanium ? ftlx_gnu_symbol(v) : String();
         if (ftlx_share(v, symbol.empty() ? ftlx_versioned(n) : symbol)) {
             changed = true;
             if (!ext().var_imports.contains(v)) ext().once_.insert(v);
@@ -119,7 +119,7 @@ bool PluginParser::ftlx_cxx_variables() {
         if (!s.fn || !s.var || s.var->tls || !ftlx_everywhere(s.fn) || !s.fn->body) continue;
         String f = ftlx_own_name(s.fn, true);
         if (f.empty()) continue;
-        if (String symbol = Plugin::itanium ? ftlx_gnu_local(s.fn, s.name, s.var) : String(); !symbol.empty()) {
+        if (String symbol = Ftlx::itanium ? ftlx_gnu_local(s.fn, s.name, s.var) : String(); !symbol.empty()) {
             changed |= ftlx_share(s.var, "_Z" + symbol);  // (its guard: ftlx_gnu_static)
             continue;
         }
@@ -129,7 +129,7 @@ bool PluginParser::ftlx_cxx_variables() {
         if (auto it = ext().by_name_.find(interner().intern(String(interner().name(s.var->name)) + ".guard")); it != ext().by_name_.end())
             changed |= ftlx_share(it->second, n + ".guard");
     }
-    if (Plugin::itanium) changed |= ftlx_gnu_shares();
+    if (Ftlx::itanium) changed |= ftlx_gnu_shares();
     // typeid compares addresses.
     for (auto& [v, t] : ext().typeids_)
         if (String n = "typeid "; ftlx_put_type(t, n)) changed |= ftlx_share(v, ftlx_versioned(n));
@@ -204,7 +204,7 @@ void PluginParser::ftlx_once_list(Vec<Stmt*>& from, bool tls) {
         Var* d = new_global(String(interner().name(v->name)) + ".once", long_type);
         d->referenced = d->written = true;
         d->tls = tls;
-        const String symbol = Plugin::itanium ? ftlx_gnu_symbol(v) : String();
+        const String symbol = Ftlx::itanium ? ftlx_gnu_symbol(v) : String();
         if (!symbol.empty()) ftlx_share(d, "_ZGV" + (symbol.starts_with("_Z") ? symbol.substr(2) : std::to_string(symbol.size()) + symbol));
         else if (String n; ftlx_put_var(v, n)) ftlx_share(d, ftlx_versioned(n + ".once"));
         Stmt* i = mk_stmt(StmtKind::If, loc);
@@ -290,7 +290,7 @@ Var* PluginParser::ftlx_table(Type* c, u32 word) {
 }
 
 Pair<Var*, i64> PluginParser::ftlx_word_table(Type* c, u32 word) {
-    if (!Plugin::itanium) return {ftlx_table(c, word), 0};
+    if (!Ftlx::itanium) return {ftlx_table(c, word), 0};
     const FtlxGroup& t = ftlx_gnu_group(c);
     for (usize i = 0; i < t.parts.size(); ++i)
         if (t.parts[i].word == word) return {t.g, t.first[i]};
@@ -300,7 +300,7 @@ Pair<Var*, i64> PluginParser::ftlx_word_table(Type* c, u32 word) {
 // The word an object of class c gets: its number while constants are evaluated, else the table's address.
 Expr* PluginParser::ftlx_store_words(Type* c, Expr* obj) {
     SrcLoc loc{};
-    if (Plugin::itanium && !c->sd->vbases.empty()) return ftlx_gnu_store(c, obj);
+    if (Ftlx::itanium && !c->sd->vbases.empty()) return ftlx_gnu_store(c, obj);
     auto word = [&](Expr* at, u32 k, Expr* table) {
         Expr* v = cond_of({long_type, call(rt("__builtin_is_constant_evaluated"), {}, loc), int_lit(word_class_id(c, k), long_type), table}, loc);
         return assign(at, v);
@@ -352,8 +352,8 @@ Func* PluginParser::ftlx_slot(const FtlxTable& t, Func* f, FtlxOne* out) {
     const i64 delta = i64(oi) - i64(of);
     FtlxOne one{{t.c, impl, of, oi}, delta};
     if (out) *out = one;
-    if (!delta && (same_type(impl->ty->base, f->ty->base) || (Plugin::itanium && !ftlx_gnu_moves(impl, f)))) return impl;
-    return ftlx_adjuster("__ftlx_adjust<" + String(interner().name(t.g->name)) + "," + (Plugin::itanium ? std::to_string(t.word) + "," : "") +
+    if (!delta && (same_type(impl->ty->base, f->ty->base) || (Ftlx::itanium && !ftlx_gnu_moves(impl, f)))) return impl;
+    return ftlx_adjuster("__ftlx_adjust<" + String(interner().name(t.g->name)) + "," + (Ftlx::itanium ? std::to_string(t.word) + "," : "") +
                              String(interner().name(f->name)) + "," + std::to_string(f->vslot) + ">",
         f, one);
 }
@@ -367,9 +367,9 @@ Func* PluginParser::ftlx_adjuster(const String& name, Func* f, const FtlxOne& on
     d->locals = d->params;
     if (d->va) d->va = d->params.back();
     prog_.funcs.push_back(d);
-    Plugin::overrider = &one;
+    Plugin::classes.overrider = &one;
     build_dispatcher(f, d);
-    Plugin::overrider = nullptr;
+    Plugin::classes.overrider = nullptr;
     use(d);
     return d;
 }
@@ -384,9 +384,9 @@ void PluginParser::ftlx_data_words(Var* g, const Vec<FtlxWord>& w) {
 }
 void PluginParser::ftlx_put_typeid(Var* g, u32 at, Type* t) {
     if (const Entry* e = std_entry(interner().intern("type_info")); e && e->kind == EntryKind::Type && static_cast<Type*>(e->p)->sd->complete) {
-        Var* v = Plugin::itanium ? ftlx_gnu_type_info(t) : typeid_object(t, SrcLoc{})->var;
+        Var* v = Ftlx::itanium ? ftlx_gnu_type_info(t) : typeid_object(t, SrcLoc{})->var;
         v->referenced = true;
-        g->relocs().push_back({at, -1, v, Plugin::itanium && !Plugin::other_std ? 8 : 0});
+        g->relocs().push_back({at, -1, v, Ftlx::itanium && !Ftlx::other_std ? 8 : 0});
     }
 }
 
@@ -458,7 +458,7 @@ bool PluginParser::ftlx_may_raise(const Func* f) {
     });
 }
 Expr* PluginParser::ftlx_exc_alloc(Var* p, Type* t, SrcLoc loc) {
-    if (Plugin::other_std) return ftlx_gnu_exc_alloc(p, t, loc);
+    if (Ftlx::other_std) return ftlx_gnu_exc_alloc(p, t, loc);
     ext().marking_ = true;
     Expr* a = exc_alloc(p, t, loc);
     ext().marking_ = false;
@@ -476,7 +476,7 @@ Expr* PluginParser::ftlx_exc_alloc(Var* p, Type* t, SrcLoc loc) {
 }
 // Upstream's number of the type thrown: the same in every file. The code asks it only for these two, else the record.
 int PluginParser::ftlx_exc_number(int id) {
-    if (!Plugin::class_tables) return id;
+    if (!Ftlx::class_tables) return id;
     static const u32 cancel = interner().intern("__ftl_co_cancel_t");
     Type* t = exc_types_[usize(id) - 1];
     return t->nullp ? 2 : t->is_struct() && !t->sd->user_class && !t->sd->tmpl && t->sd->name == cancel ? 3 : 1;
@@ -562,11 +562,11 @@ void PluginParser::ftlx_exc_aside() {
 
 // Called where upstream has built its functions over all exception types: these look at the record instead.
 void PluginParser::ftlx_exc_finish() {
-    if (!Plugin::class_tables) return;
+    if (!Ftlx::class_tables) return;
     SrcLoc loc{};
     catch_all_ = true;  // (another file may have a handler)
     prog_.has_handlers = true;
-    if (Plugin::other_std) return ftlx_gnu_exc_finish();
+    if (Ftlx::other_std) return ftlx_gnu_exc_finish();
     if (!ext().caught_) ext().caught_ = new_global("__ftlx_caught", array(long_type, 1));
     Vec<FtlxWord> w{0};
     for (Type* t : exc_types_) w.push_back(ftlx_type(t));
@@ -587,7 +587,7 @@ void PluginParser::ftlx_exc_finish() {
 void PluginParser::ftlx_exc_outside() {
     for (auto& [f, name] : ext().imports)
         if (!f->is_noexcept && ftlx_may_raise(f)) const_cast<Func*>(f)->may_throw = true;
-        else if (Plugin::other_std && !f->c_runtime) const_cast<Func*>(f)->exc_checks = true;  // (g++'s may call this program's, which take the flag to be clear)
+        else if (Ftlx::other_std && !f->c_runtime) const_cast<Func*>(f)->exc_checks = true;  // (g++'s may call this program's, which take the flag to be clear)
     ftlx_exc_aside();
     drain_lazy();
 }
@@ -595,7 +595,7 @@ void PluginParser::ftlx_exc_current() {
     SrcLoc loc{};
     auto info = [&](Var* obj, int k) { return call(ftlx_rt("__ftl_x_exc_info"), {var_ref(obj, loc), int_lit(k, int_type)}, loc); };
     if (const Entry* e = std_entry(interner().intern("__ftl_exc_type_info")); e && e->kind == EntryKind::Func)
-        if (Func* f = static_cast<Func*>(e->p); f->referenced && !f->body && exc_active_ && !Plugin::other_std) {
+        if (Func* f = static_cast<Func*>(e->p); f->referenced && !f->body && exc_active_ && !Ftlx::other_std) {
             Override in(fn_, f);
             f->body = block_of({return_of(cast(info(exc_hobj_, 4), f->ty->base), loc)}, loc);
         }
@@ -609,7 +609,7 @@ void PluginParser::ftlx_exc_current() {
     Override in(fn_, f);
     Override no_check(no_exc_check_, true);
     Stmt* body = mk_stmt(StmtKind::Block, loc);
-    if (!exc_active_ || Plugin::other_std) {
+    if (!exc_active_ || Ftlx::other_std) {
         f->body = block_of({return_of(cast(int_lit(0, long_type), f->ty->base), loc)}, loc);
         return;
     }
@@ -704,7 +704,7 @@ void PluginParser::ftlx_finish_polymorphism() {
         DynamicCastOffset d = dynamic_cast_offsets_[i];
         if (d.f->body) continue;
         Override in_f(fn_, d.f);
-        if (Plugin::itanium) {
+        if (Ftlx::itanium) {
             d.f->locals.resize(d.f->params.size());
             if (d.target) returns(d.f, ftlx_gnu_cast(d.from, d.target, d.f->params[1]));
             else returns(d.f, bin(ExprKind::Add, long_type, ftlx_entry_of(var_ref(d.f->params[0], loc), GnuTop), int_lit(d.from->sd->cid_offset, long_type)));
@@ -721,12 +721,12 @@ void PluginParser::ftlx_finish_polymorphism() {
         if (!f->body) {
             Override in_f(fn_, f);
             // G++: ::delete gets the static size.
-            returns(f, Plugin::itanium ? int_lit(t->size, ulong_type) : cast(ftlx_entry_of(var_ref(f->params[0], loc), TabSize), ulong_type));
+            returns(f, Ftlx::itanium ? int_lit(t->size, ulong_type) : cast(ftlx_entry_of(var_ref(f->params[0], loc), TabSize), ulong_type));
         }
     for (int destroying = 0; destroying < 2; ++destroying)
         for (auto& [t, f] : destroying ? ddel_funcs_ : mdel_funcs_) {
             if (f->body) continue;
-            if (Plugin::itanium) {  // (only for ::delete: ftlx_gnu_delete)
+            if (Ftlx::itanium) {  // (only for ::delete: ftlx_gnu_delete)
                 Override in_f(fn_, f);
                 returns(f, int_lit(0, int_type));
                 continue;
@@ -745,8 +745,8 @@ void PluginParser::ftlx_finish_polymorphism() {
         }
     if (dyn_typeid_ && !dyn_typeid_->body) {
         Override in_f(fn_, dyn_typeid_);
-        Expr* info = ftlx_entry_of(var_ref(dyn_typeid_->params[0], loc), Plugin::itanium ? i64(GnuType) : i64(TabType));
-        if (Plugin::itanium && !Plugin::other_std) info = bin(ExprKind::Add, long_type, info, int_lit(8, long_type));  // (ftlx_gnu_typeid)
+        Expr* info = ftlx_entry_of(var_ref(dyn_typeid_->params[0], loc), Ftlx::itanium ? i64(GnuType) : i64(TabType));
+        if (Ftlx::itanium && !Ftlx::other_std) info = bin(ExprKind::Add, long_type, info, int_lit(8, long_type));  // (ftlx_gnu_typeid)
         returns(dyn_typeid_, cast(info, dyn_typeid_->ty->base));
     }
     for (; dispatch_checked_ < dispatch_order_.size(); ++dispatch_checked_) {
@@ -756,7 +756,7 @@ void PluginParser::ftlx_finish_polymorphism() {
         Var* self = d->params[f->hidden - 1];
         Expr* table = member(un(ExprKind::Deref, f->cls, var_node(self, self->ty, loc)), f->cls->sd->cid_offset, long_type);
         d->attrs &= u16(~(FnAttr::Pure | FnAttr::Const));
-        ftlx_call_address(d, d->ty, d->params.size(), ftlx_entry_of(table, Plugin::itanium ? ftlx_gnu_slot(f) : TabFirst + f->vslot));
+        ftlx_call_address(d, d->ty, d->params.size(), ftlx_entry_of(table, Ftlx::itanium ? ftlx_gnu_slot(f) : TabFirst + f->vslot));
     }
     // Objects made at compile time need the tables of their classes.
     for (; ext().scanned_ < prog_.globals.size(); ++ext().scanned_) ftlx_image(prog_.globals[ext().scanned_], false);
@@ -806,9 +806,9 @@ bool PluginParser::ftlx_image(Var* g, bool write) {
 
 // The last step of the front end.
 void PluginParser::ftlx_finish() {
-    if (!Plugin::class_tables) return;
+    if (!Ftlx::class_tables) return;
     for (usize i = 0; i < prog_.globals.size(); ++i) ftlx_image(prog_.globals[i], true);
-    for (usize i = 0; Plugin::itanium && i < prog_.globals.size(); ++i) ftlx_gnu_image(prog_.globals[i]);
+    for (usize i = 0; Ftlx::itanium && i < prog_.globals.size(); ++i) ftlx_gnu_image(prog_.globals[i]);
 }
 
 }

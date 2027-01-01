@@ -32,7 +32,7 @@ Func* PluginParser::ftlx_complex_function(StringView name, SrcLoc loc) {
 const char* PluginParser::ftlx_cplx_name(Type* part) {
     if (in_runtime()) return nullptr;
     if (is_ld(part)) return Ftlx::dyn.system ? "__ftl_cplxld" : nullptr;
-    if (!Plugin::other_std || !cxx() || !part->is_float()) return nullptr;
+    if (!Ftlx::other_std || !cxx() || !part->is_float()) return nullptr;
     return same_type(part, floatn_type(S__Float32)) ? "__ftl_cplxf32" : same_type(part, floatn_type(S__Float64)) ? "__ftl_cplxf64" : nullptr;
 }
 // A struct of the runtime by its name. The library image holds back what the program doesn't mention.

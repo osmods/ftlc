@@ -291,7 +291,12 @@ static bool known_non_zero(const Inst* v, int depth = 0) {
 }
 
 static u64 known_umax_if(const Inst* c, bool holds, const Inst* x, u64 m) {
+#if FTLC_CUDA
+    if (!machine.tuned_for_cpus || !is_int_compare(c->op) || !c->ops[1]->is_const()) return m;
+    if (x->ty != Ty::I32 && x->ty != Ty::I64) return m;
+#else
     if (!is_int_compare(c->op) || !c->ops[1]->is_const() || (x->ty != Ty::I32 && x->ty != Ty::I64)) return m;
+#endif
     const Inst* y = c->ops[0];
     if ((x->op == Op::SExt || x->op == Op::ZExt) && x->ops[0]->ty == Ty::I32 && y != x) {
         const u64 low = known_umax_if(c, holds, x->ops[0], min(m, u64{0xFFFFFFFFu}));
@@ -316,10 +321,19 @@ u64 known_umax(const Inst* v, int depth) {
         case Op::ZExt: return known_umax(v->ops[0], depth + 1) & 0xFFFFFFFFu;
         case Op::SExt: {
             u64 m = known_umax(v->ops[0], depth + 1);
+#if FTLC_CUDA
+            return v->ops[0]->ty == Ty::I32 && m <= u64(INT32_MAX) && machine.tuned_for_cpus ? m : all;
+#else
             return v->ops[0]->ty == Ty::I32 && m <= u64(INT32_MAX) ? m : all;
+#endif
         }
         case Op::ZExt8: return 0xFF;
         case Op::ZExt16: return 0xFFFF;
+#if FTLC_CUDA
+        case Op::Call:
+            if (v->callee && v->callee->ptx && v->ty == Ty::I32) [[unlikely]] return ptx_umax(v->callee->ptx, all);
+            return all;
+#endif
         case Op::Trunc: return min(known_umax(v->ops[0], depth + 1), all);
         case Op::And: return min(known_umax(v->ops[0], depth + 1), known_umax(v->ops[1], depth + 1));
         case Op::Select:
@@ -397,7 +411,12 @@ static bool byte_perm(const Inst* v, int nb, int depth, BytePerm& out) {
         for (int j = 0; j < nb; ++j) out.src[j] = i8(j);
         return true;
     };
+#if FTLC_CUDA
+    const int max_depth = machine.tuned_for_cpus ? nb + 2 : 6;
+    if (depth >= max_depth || v->ops.empty() || v->ty != (nb == 8 ? Ty::I64 : Ty::I32)) return as_leaf();
+#else
     if (depth >= nb + 2 || v->ops.empty() || v->ty != (nb == 8 ? Ty::I64 : Ty::I32)) return as_leaf();
+#endif
     auto sh = [&](int& bytes) {
         if (!v->ops[1]->is_const()) return false;
         i64 c = v->ops[1]->imm;
@@ -606,14 +625,31 @@ static bool ult_one_as_eq(const Inst* i) {
     return (i->op != Op::Eq && i->op != Op::Ne && i->op != Op::Sle) || i->ops[1]->op != Op::Const;
 }
 
+#if FTLC_CUDA
+static int same_distance(const Inst* i) {
+    i64 off[2] = {0, 0};
+    const Inst* root[2];
+#else
 static bool offset_of_other(const Inst* i) {
+#endif
     for (usize s = 0; s < 2; ++s) {
+#if FTLC_CUDA
+        const Inst* a = i->ops[s];
+        if (a->op == Op::Add && a->ops[1]->is_const()) off[s] = a->ops[1]->imm, a = a->ops[0];
+        root[s] = a;
+#else
         const Inst *a = i->ops[s], *c = i->ops[1 - s];
         if (c->op == Op::Add && c->ops[0] == a && c->ops[1]->is_const()
             && (a->ty == Ty::I64 ? c->ops[1]->imm != 0 : i32(c->ops[1]->imm) != 0))
             return true;
+#endif
     }
+#if FTLC_CUDA
+    if (root[0] != root[1]) return -1;
+    return root[0]->ty == Ty::I64 ? off[0] == off[1] : static_cast<i32>(off[0]) == static_cast<i32>(off[1]);
+#else
     return false;
+#endif
 }
 
 static int sign_test(const Inst* t) {
@@ -644,6 +680,28 @@ static bool mask_of(const Inst* m, const Inst* x) {
     return 3;
 }
 
+#if FTLC_CUDA
+static int compare_of_exact_sums(const Inst* i) {
+    if (i->op != Op::Slt && i->op != Op::Sle && i->op != Op::Sgt && i->op != Op::Sge) return -1;
+    const Inst* base[2];
+    i64 off[2] = {};
+    for (usize k = 0; k < 2; ++k) {
+        base[k] = i->ops[k];
+        if (base[k]->op == Op::Add && base[k]->nsw && base[k]->ops[1]->is_const()) {
+            off[k] = signed_imm(base[k]->ops[1]);
+            base[k] = base[k]->ops[0];
+        }
+    }
+    if (base[0] != base[1]) return -1;
+    switch (i->op) {
+        case Op::Slt: return off[0] < off[1];
+        case Op::Sle: return off[0] <= off[1];
+        case Op::Sgt: return off[0] > off[1];
+        default: return off[0] >= off[1];
+    }
+}
+
+#endif
 bool fold_known_compares(Function& f) {
     bool changed = false;
     for (Block* b : f.blocks) {
@@ -661,8 +719,13 @@ bool fold_known_compares(Function& f) {
                 bool eq = i->op == Op::Eq || i->op == Op::Sle || i->op == Op::Sge || i->op == Op::Ule || i->op == Op::Uge;
                 become_const(i, eq);
                 changed = true;
+#if FTLC_CUDA
+            } else if ((i->op == Op::Eq || i->op == Op::Ne) && same_distance(i) >= 0) {
+                become_const(i, (i->op == Op::Eq) == (same_distance(i) == 1));
+#else
             } else if ((i->op == Op::Eq || i->op == Op::Ne) && offset_of_other(i)) {
                 become_const(i, i->op == Op::Ne);
+#endif
                 changed = true;
             } else if ((i->op == Op::Ne || i->op == Op::Eq) && is_compare(x->op) && is_compare(i->ops[1]->op)) {
                 Inst* y = i->ops[1];
@@ -703,6 +766,11 @@ bool fold_known_compares(Function& f) {
                     ++k;
                     changed = true;
                 }
+#if FTLC_CUDA
+            } else if (int r = compare_of_exact_sums(i); r >= 0) {
+                become_const(i, r);
+                changed = true;
+#endif
             } else if (int n = i->ops[1]->op != Op::Const ? fold_compare_of_parts(f, b, k, i) : -1; n >= 0) {
                 k += usize(n);
                 changed = true;
@@ -835,11 +903,19 @@ static u64 result_word_padding(const Inst* v) {
 
 static u64 known_zero_bits(const Inst* v, int depth = 0) {
     if (v->is_const()) return ~u64(v->imm);
+#if FTLC_CUDA
+    if (v->op == Op::Alloca) return (v->align() - 1) | u64{1} << 62;
+#else
     if (v->op == Op::Alloca) return v->align() - 1;
+#endif
     if (v->ty != Ty::I32 && v->ty != Ty::I64) return 0;
     if (v->op == Op::Call || v->op == Op::CallHi) return result_word_padding(v);
     if (v->op == Op::ZExt8 || (v->op == Op::Load && v->mem == Ty::I8 && !v->mem_signed)) return ~u64{0xff};
     if (v->op == Op::ZExt16 || (v->op == Op::Load && v->mem == Ty::I16 && !v->mem_signed)) return ~u64{0xffff};
+#if FTLC_CUDA
+    if (v->op == Op::ZExt && v->ops[0]->ty == Ty::I32)
+        return ~u64{0xFFFFFFFF} | (depth > 4 ? 0 : known_zero_bits(v->ops[0], depth + 1));
+#endif
     if (depth > 4 || v->ops.size() != 2) return 0;
     int w = v->ty == Ty::I64 ? 64 : 32;
     u64 high = w == 64 ? 0 : ~u64{0} << 32;
@@ -923,7 +999,11 @@ static bool may_reassemble(const Inst* i) {
         Inst* v = rep.resolve(work.back());
         work.pop_back();
         if (v->op != Op::Or || v->ty != i->ty) leaves.push_back(v);
+#if FTLC_CUDA
+        else if (n >= 16) return nullptr;
+#else
         else if (n == 16) return nullptr;
+#endif
         else work.push_back(v->ops[0]), work.push_back(v->ops[1]);
     }
     u64 w = i->ty == Ty::I64 ? ~u64{0} : 0xFFFFFFFFu;
@@ -1226,7 +1306,11 @@ static bool value_where_equal(const Inst* e, const Inst* x, const Inst* y, i64 v
         case Op::Sub: return a == Op::Sub || c == Op::Sub;
         case Op::Or:
         case Op::Xor: return a == Op::Not || c == Op::Not || a == Op::And || c == Op::And;
+#if FTLC_CUDA
+        case Op::And: return a == Op::Not || c == Op::Not || a == Op::Or || c == Op::Or;
+#else
         case Op::And: return a == Op::Or || c == Op::Or;
+#endif
         default: return false;
     }
 }
@@ -1248,8 +1332,13 @@ static bool value_where_equal(const Inst* e, const Inst* x, const Inst* y, i64 v
         case Op::And:
             for (usize s = 0; s < 2; ++s) {
                 Inst *p = i->ops[s], *q = i->ops[1 - s];
+#if FTLC_CUDA
+                if (p->op == Op::Not && p->ops[0] == q)
+                    return IRBuilder(f).at(b, k).constant(i->ty, i->op == Op::And ? 0 : -1);
+#else
                 if (i->op != Op::And && p->op == Op::Not && p->ops[0] == q)
                     return IRBuilder(f).at(b, k).constant(i->ty, -1);
+#endif
                 Op absorbing = i->op == Op::Or ? Op::And : Op::Or;
                 if (i->op != Op::Xor && p->op == absorbing && (p->ops[0] == q || p->ops[1] == q))
                     return q;
@@ -1695,6 +1784,16 @@ bool simplify(Function& f, bool lower_div, OfferedUses* offered) {
                     continue;
                 }
             }
+#if FTLC_CUDA
+            if (machine.shifts_all_out && (i->op == Op::Shl || i->op == Op::Shr || i->op == Op::Sar) && i->ops[1]->is_const()
+                && u32(i->ops[1]->imm) >= (i->ty == Ty::I64 ? 64u : 32u)) [[unlikely]] {
+                if (i->op == Op::Sar)
+                    set_operand(i, 1, IRBuilder(f).at(b, k).constant(i->ops[1]->ty, i->ty == Ty::I64 ? 63 : 31));
+                else become_const(i, 0);
+                changed = true;
+                continue;
+            }
+#endif
             if (i->ops.size() == 1 && i->ops[0]->is_const()) {
                 i64 x = i->ops[0]->imm;
                 bool ok = true;
@@ -1871,7 +1970,13 @@ bool simplify(Function& f, bool lower_div, OfferedUses* offered) {
                 }
                 if (i->ops.size() == 1 && i->ops[0]->op == Op::FConst) {
                     f64 x = i->ops[0]->fimm;
+#if FTLC_CUDA
+                    const u32 b32 = std::bit_cast<u32>(f32_value(x));
+                    const bool snan32 = (b32 & 0x7fc00000) == 0x7f800000 && (b32 & 0x003fffff);
+                    if ((i->op == Op::FRound32 || i->op == Op::FTrunc || (i->op == Op::FExt && !snan32))
+#else
                     if ((i->op == Op::FRound32 || i->op == Op::FTrunc || i->op == Op::FExt)
+#endif
                         && !(rounding_math && !std::isnan(x) && f64(f32(x)) != x)) {
                         f64 r = f64(f32(x));
                         become_fconst(i, i->op != Op::FRound32 ? f32_as_f64(f32_value(x)) : r);
@@ -1908,8 +2013,16 @@ bool simplify(Function& f, bool lower_div, OfferedUses* offered) {
                         changed = true;
                         continue;
                     }
+#if FTLC_CUDA
+                    if (i->op == Op::FToSI && (i->imm <= fp_to_u64 || machine.fp_to_int_saturates)
+                        && (i->ty == Ty::I64 || i->ty == Ty::I32)) {
+                        const bool saturates = i->imm > fp_to_u64;
+                        const int bytes = i->imm == fp_to_u32_saturated ? 4 : 8;
+                        become_const(i, saturates ? fp_to_int(x, bytes, true) : fp_to_int_insn(x, i->ty == Ty::I64));
+#else
                     if (i->op == Op::FToSI && i->imm <= fp_to_u64 && (i->ty == Ty::I64 || i->ty == Ty::I32)) {
                         become_const(i, fp_to_int_insn(x, i->ty == Ty::I64));
+#endif
                         changed = true;
                         continue;
                     }
@@ -1963,7 +2076,12 @@ bool simplify(Function& f, bool lower_div, OfferedUses* offered) {
                     changed = replaced(rep, i, i->ops[0]->ops[0]);
                     continue;
                 }
+#if FTLC_CUDA
+                if (Inst* s = i->ops[0];
+                    machine.tuned_for_cpus && i->op == Op::Bitcast && i->ty == Ty::F64 && s->op == Op::Select
+#else
                 if (Inst* s = i->ops[0]; i->op == Op::Bitcast && i->ty == Ty::F64 && s->op == Op::Select
+#endif
                     && s->ops[1]->op == Op::Bitcast && s->ops[2]->op == Op::Bitcast
                     && (s->ops[0]->op == Op::FLt || s->ops[0]->op == Op::FGt)) {
                     Inst *c = s->ops[0], *x = s->ops[1]->ops[0], *y = s->ops[2]->ops[0];
@@ -2279,6 +2397,22 @@ bool simplify(Function& f, bool lower_div, OfferedUses* offered) {
                         }
                     }
                     break;
+#if FTLC_CUDA
+                case Op::SDiv:
+                case Op::UDiv: {
+                    if (!machine.divides_once || !target_is_x64 || (i->ty != Ty::I32 && i->ty != Ty::I64)) break;
+                    if (i->ops[1]->is_const() || k + 2 >= b->insts.size()) break;
+                    Inst *product = b->insts[k + 1], *diff = b->insts[k + 2];
+                    if (product->op != Op::Mul || diff->op != Op::Sub || product->ty != i->ty || diff->ty != i->ty
+                        || diff->ops[0] != i->ops[0] || diff->ops[1] != product) break;
+                    const int side = product->ops[0] == i ? 0 : 1;
+                    if (product->ops[side] != i || product->ops[1 - side] != i->ops[1] || !single_use(product)) break;
+                    diff->set_op(i->op == Op::SDiv ? Op::SRem : Op::URem);
+                    set_operands(diff, {i->ops[0], i->ops[1]});
+                    changed = true;
+                    break;
+                }
+#endif
                 case Op::SRem:
                 case Op::URem: rem_left = true; break;
                 default: break;
@@ -2343,7 +2477,12 @@ bool simplify(Function& f, bool lower_div, OfferedUses* offered) {
                     bool is_or = i->op == Op::Or;
                     Inst* p = i->ops[0];
                     Inst* q = i->ops[1];
+#if FTLC_CUDA
+                    const bool uns = machine.tuned_for_cpus && min(p->op, q->op) >= Op::Ult
+                        && max(p->op, q->op) <= Op::Uge;
+#else
                     const bool uns = min(p->op, q->op) >= Op::Ult && max(p->op, q->op) <= Op::Uge;
+#endif
                     auto bound = [&](Inst* c, bool lower, i64* v) {
                         if (!c->ops[1]->is_const()) return false;
                         i64 k = c->ops[1]->imm;
@@ -2630,12 +2769,21 @@ bool simplify(Function& f, bool lower_div, OfferedUses* offered) {
                     continue;
                 }
                 if (i->op == Op::Mul && x->ty == i->ty && !is_pow2(c)
+#if FTLC_CUDA
+                    && ((x->op == Op::Mul && x->ops[1]->is_const() && machine.tuned_for_cpus)
+#else
                     && ((x->op == Op::Mul && x->ops[1]->is_const())
+#endif
                         || (x->op == Op::Shl && x->ops[1]->is_const() && x->ops[1]->imm > 0
                             && x->ops[1]->imm < (i->ty == Ty::I64 ? 64 : 32)))) {
                     if (single_use(x)) {
                         i64 m = i64(x->op == Op::Mul ? u64(c) * u64(x->ops[1]->imm) : u64(c) << x->ops[1]->imm);
+#if FTLC_CUDA
+                        i->nsw = machine.int_offsets && i->nsw && x->nsw && i->ty == Ty::I32
+                            && m == static_cast<i64>(static_cast<i32>(m)) && std::abs(c) < 65536;
+#else
                         i->nsw = false;
+#endif
                         set_operands(i, {x->ops[0], IRBuilder(f).at(b, k).constant(i->ty, m)});
                         if (usize(x->ops[0]->id) < nuses.size()) ++nuses[x->ops[0]->id];
                         --nuses[x->id];
@@ -2643,8 +2791,15 @@ bool simplify(Function& f, bool lower_div, OfferedUses* offered) {
                         continue;
                     }
                 }
+#if FTLC_CUDA
+#endif
                 if (i->op == Op::Add && (i->ty == Ty::I32 || i->ty == Ty::I64) && mul_of_add_const(x) && x->ty == i->ty
+#if FTLC_CUDA
+                    && !iv_increment(x->ops[0])
+                    && !(machine.int_offsets && i->ty == Ty::I32 && i->nsw && x->nsw && x->ops[0]->nsw)) {
+#else
                     && !iv_increment(x->ops[0])) {
+#endif
                     if (single_use(x)) {
                         Inst* y = x->ops[0]->ops[0];
                         u64 n = u64(x->ops[1]->imm), m = n;
@@ -2793,6 +2948,18 @@ bool simplify(Function& f, bool lower_div, OfferedUses* offered) {
                 } else if (lower_div && (i->op == Op::UDiv || i->op == Op::URem) && !pow2_as_unsigned() && c != 0) {
                     u64 d = i->ty == Ty::I64 ? u64(c) : u32(c);
                     if (i->ty == Ty::I64) lowered_max.push_back({i, i->op == Op::URem ? d - 1 : umax(x) / d});
+#if FTLC_CUDA
+                    if (machine.slow_division && umax(x) / d <= 1) [[unlikely]] {
+                        auto ib = IRBuilder(f).at(b, k);
+                        Inst* by = ib.constant(i->ty, c);
+                        Inst* one = ib.cmp(Op::Uge, x, by);
+                        if (i->op == Op::URem) set_form(i, Op::Select, {one, ib.make(Op::Sub, i->ty, {x, by}), x});
+                        else if (i->ty == Ty::I64) set_form(i, Op::ZExt, {one});
+                        else set_form(i, Op::Copy, {one});
+                        changed = true;
+                        continue;
+                    }
+#endif
                     int p32 = 0;
                     u64 m32 = 0;
                     auto narrow = [&] {

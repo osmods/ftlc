@@ -37,7 +37,7 @@ bool ftlx_option(Options& o, int, char** argv, int& i) {
     }
     if (a == "-freal-function-pointers" || a == "-fno-real-function-pointers") return o.link.fn_addresses = a[2] == 'r', true;
     if (a == "-fclass-tables" || a == "-fno-class-tables") return ftlx_args.tables = a[2] == 'c', true;
-    if (a == "-fabi=gnu" || a == "-fabi=ftlc") return Ftl::Plugin::itanium = a.ends_with("gnu"), true;
+    if (a == "-fabi=gnu" || a == "-fabi=ftlc") return Ftl::Ftlx::itanium = a.ends_with("gnu"), true;
     if (a.starts_with("-fabi=")) Ftl::fatal("%s: the choices are -fabi=ftlc (the default) and -fabi=gnu", a.data());
     return ftlx_std_option(o, a) || ftlx_dyn_option(o, a) || ftlx_libc_option(o, a);
 }
@@ -46,7 +46,7 @@ bool ftlx_option(Options& o, int, char** argv, int& i) {
 void ftlx_link_inputs(Options& o) {
     Ftl::Ftlx::Dynamic& d = Ftl::Ftlx::dyn;
     if (!Ftl::target_os_linux) return;
-    if (Ftl::Plugin::other_std) ftlx_gnu_std(o);
+    if (Ftl::Ftlx::other_std) ftlx_gnu_std(o);
     if (o.compile_only || o.preprocess || o.syntax_only) {
         // (as gcc does: libraries and -shared matter when linking. The .o has the source: whose C library it is, the link says.)
         d.shared = d.system = false;
@@ -65,9 +65,9 @@ void ftlx_link_inputs(Options& o) {
         o.reactor = true;  // (FTLC's word for: main may be missing)
     }
     ftlx_system_libraries(d);
-    Ftl::Plugin::other_malloc = d.system && !d.own_memory;  // the system's calloc knows which memory is zero already
+    Ftl::Plugin::whole.other_malloc = d.system && !d.own_memory;  // the system's calloc knows which memory is zero already
     d.export_all = ftlx_args.export_all && (o.link.fn_addresses || d.active());
-    if (d.active()) o.link.fn_addresses = Ftl::Plugin::dynamic_image = true, Ftl::Plugin::image_headers = Ftl::Backend::ftlx_headers;
+    if (d.active()) o.link.fn_addresses = Ftl::Ftlx::dynamic_image = true, Ftl::Plugin::whole.image_headers = Ftl::Backend::ftlx_headers;
     // (a library made from C++ exports this one)
     const String version = "@" + String(ftlc_public_version);
     const bool cxx_library = any_of(d.libs, [&](const auto& l) {
@@ -77,8 +77,8 @@ void ftlx_link_inputs(Options& o) {
             if (name.ends_with(version)) return true;  // (with the system's C library only C++ has such names)
         return false;
     });
-    Ftl::Plugin::class_tables = ftlx_args.tables.value_or(!d.none && (d.shared || d.export_all || cxx_library)) || Ftl::Plugin::itanium;
-    if (Ftl::Plugin::class_tables) o.link.fn_addresses = true;
+    Ftl::Ftlx::class_tables = ftlx_args.tables.value_or(!d.none && (d.shared || d.export_all || cxx_library)) || Ftl::Ftlx::itanium;
+    if (Ftl::Ftlx::class_tables) o.link.fn_addresses = true;
     if (d.shared) o.link.pie = true;
     if (d.shared && !o.output_set) o.output = "a.out";
 }
@@ -86,10 +86,10 @@ void ftlx_link_inputs(Options& o) {
 // The flags the program is compiled with, those of its .o files too. -fdlopen (FTLC's own way to the system's libraries: glibc's loader starts
 // the program, function pointers stay numbers) isn't mixed with ours.
 void ftlx_flags(const LinkFlags& l) {
-    Ftl::Plugin::fn_addresses = l.fn_addresses;
+    Ftl::Ftlx::fn_addresses = l.fn_addresses;
     if (l.fn_addresses && !Ftl::Ftlx::supported) Ftl::fatal("-freal-function-pointers is supported on x86-64 Linux only");
     if (!l.glibc_bridge) return;
-    if (Ftl::Plugin::dynamic_image || Ftl::Ftlx::dyn.none || Ftl::Plugin::class_tables)
+    if (Ftl::Ftlx::dynamic_image || Ftl::Ftlx::dyn.none || Ftl::Ftlx::class_tables)
         Ftl::fatal("-fdlopen can't be used with -shared, shared libraries, --libc=system or -nostdlib (a program linked with a shared library has dlopen without it)");
     if (l.fn_addresses) Ftl::fatal("-fdlopen can't be used with -freal-function-pointers");
 }
