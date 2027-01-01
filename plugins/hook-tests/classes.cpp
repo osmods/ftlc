@@ -1,41 +1,49 @@
-// class_tables: objects, exceptions and callables hold addresses, not numbers of this program.
-//: --on=class_tables --hook=named:Color
-//= named Color - false
-//= named Color - true
+// C++ between files that are compiled apart: names, instantiation, classes, callables, exceptions.
+//: --on=names --hook=names.type:Color
+//= names.type Color - false
+//= names.type Color - true
 enum Color { red };
 typedef Color Paint;
 int main() { return Paint(red); }
-//: --on=class_tables --hook=member
-//= member - C::count C
-//= member C::inside - -
-//: --on=class_tables --hook=late_value
-//= late_value C::count
-//: --on=class_tables --hook=specialized
-//= specialized C - C::count false
+//: --on=names --hook=names.static_member --hook=names.inline_member
+//= names.static_member C::count C
+//= names.inline_member C::inside
+//: --on=names --hook=names.late_value
+//= names.late_value C::count
+//: --on=names --hook=names.specialized
+//= names.specialized C - C::count false
 struct C {
     static int count;
     inline int inside() { return 1; }
 };
 int C::count = 0;
 int main() { return C::count; }
-//: --on=class_tables --hook=instance
-//= instance same<char> - same
-//= instance same<int> - same
-//= instance - __vtmpl0 half
-//: --on=class_tables --hook=specialized
-//= specialized - same<char> - false
+//: --on=names --hook=names.function_instance
+//= names.function_instance same<char> same
+//= names.function_instance same<int> same
+//: --on=names --hook=names.variable_instance
+//= names.variable_instance __vtmpl0 half
+//: --on=names --hook=names.specialized
+//= names.specialized - same<char> - false
 template <class T> T same(T x) { return x; }
 template <> char same(char x) { return x; }
 template <class T> T half = T(1) / 2;
 int main() { return same(0) + half<int>; }
-//: --on=class_tables --hook=instantiate
-//= instantiate
-//: --on=class_tables --hook=instantiate_function
-//= instantiate_function - -
-//: --on=class_tables --hook=instantiated
-//= instantiated Box<int>::get true
-//= instantiated same<short> false
-//= instantiated Box<int>::get false
+//: --on=names --hook=names.constant_instance --hook=names.constant_object
+//= names.constant_instance two
+//= names.constant_object __vtmpl1
+template <class T> constexpr T two = T(2);
+const int* address() { return &two<int>; }
+int main() { return two<int> - *address(); }
+//: --on=instantiation --hook=instantiation.declaration
+//= instantiation.declaration
+//: --on=instantiation --hook=instantiation.function
+//= instantiation.function - -
+//: --on=instantiation --hook=instantiation.asked
+//= instantiation.asked same<short>
+//= instantiation.asked Box<int>::get
+//: --on=instantiation --hook=instantiation.asked_member
+//= instantiation.asked_member Box<int>::get
 template <class T> T same(T x) { return x; }
 template <class T> struct Box {
     T value;
@@ -47,29 +55,30 @@ template short same(short);
 template int Box<int>::get();
 template int Box<int>::as<int>();
 int main() {}
-//: --on=class_tables --hook=instantiate_template
-//= instantiate_template as true
-//= instantiate_template as false
+//: --on=instantiation --hook=instantiation.instance
+//= instantiation.instance as
+//: --on=instantiation --hook=instantiation.specialization
+//= instantiation.specialization as
 template <class T> struct Box {
     template <class U> U as() { return U(1); }
 };
 template <> template <> int Box<int>::as<int>() { return 0; }
 int main() { return Box<int>().as<int>(); }
-//: --on=class_tables --hook=type_info
-//= type_info __ftl_typeid<i> int
-//= type_info __ftl_typeid<l> long
+//: --on=names --hook=names.type_info
+//= names.type_info __ftl_typeid<i> int
+//= names.type_info __ftl_typeid<l> long
 #include <typeinfo>
 int main() { return typeid(int) == typeid(long); }
-//: --on=class_tables --hook=finished --hook=start_code --hook=finish_classes --hook=exc_current
-//= finish_classes
-//= exc_current
-//= finished
-//= start_code
+//: --on=classes --on=exceptions --hook=whole.finished --hook=whole.start_code --hook=classes.finish --hook=exceptions.current
+//= classes.finish
+//= exceptions.current
+//= whole.finished
+//= whole.start_code
 int main() {}
-//: --on=class_tables --stop=store_class
-//= store_class base (base)
-//: --on=class_tables --on=overrider --stop=class_place
-//= class_place whole this
+//: --on=classes --stop=classes.store
+//= classes.store base (base)
+//: --on=classes --on=classes.overrider --stop=classes.place
+//= classes.place whole this
 struct base {
     virtual int f() { return 1; }
     int a = 1;
@@ -82,10 +91,10 @@ int main() {
     base* b = &w;
     return b->f() - 1;
 }
-//: --on=class_tables --hook=exc_alloc --hook=exc_number --hook=may_raise:thrower --stop=exc_finish
-//= exc_alloc __tmp int
-//= exc_number
-//= exc_finish
+//: --on=exceptions --hook=exceptions.alloc --hook=exceptions.number --hook=exceptions.may_raise:thrower --stop=exceptions.finish
+//= exceptions.alloc __tmp int
+//= exceptions.number
+//= exceptions.finish
 int thrower(int x) { throw x; }
 int main() {
     try {
@@ -94,8 +103,8 @@ int main() {
         return e - 1;
     }
 }
-//: --on=class_tables --hook=may_raise:quiet
-//= may_raise quiet
+//: --on=exceptions --hook=exceptions.may_raise:quiet
+//= exceptions.may_raise quiet
 int quiet(int x) { return x; }
 int main() {
     try {
@@ -103,11 +112,11 @@ int main() {
     } catch (int e) {
     }
 }
-//: --on=class_tables --stop=callable
-//= callable (lambda) int(int)
-//: --on=class_tables --hook=callable --stop=callable_entry
-//= callable (lambda) int(int)
-//= callable_entry __ftl_callable_manage
+//: --on=callables --stop=callables.value
+//= callables.value (lambda) int(int)
+//: --on=callables --hook=callables.value --stop=callables.entry
+//= callables.value (lambda) int(int)
+//= callables.entry __ftl_callable_manage
 #include <functional>
 int main(int argc, char**) {
     std::function<int(int)> add = [argc](int x) { return x - argc; };

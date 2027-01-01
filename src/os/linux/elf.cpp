@@ -9,7 +9,15 @@ using namespace IR;
 
 namespace {
 
+#if FTLC_CUDA
+#if defined(FTL_OS_LINUX)
+u64 fixed_image_base = 0x400000;
+#else
 constexpr u64 fixed_image_base = 0x400000;
+#endif
+#else
+constexpr u64 fixed_image_base = 0x400000;
+#endif
 constexpr u64 page = os_info.max_page;
 
 struct Relative {
@@ -44,9 +52,21 @@ struct SymbolData {
     usize dynamic_size;
     const Vec<u64>* glob_addr;
     const Vec<u8>* glob_live;
+#if FTLC_CUDA
+    u64 last_addr;
+    usize last_size;
+    u64 last_align;
+#endif
 };
+#if FTLC_CUDA
+#include "cuda/os/last_object.h"
+#endif
 [[maybe_unused]] void append_symbols(
+#if FTLC_CUDA
+    Vec<u8>& head, Vec<u8>& tail, usize base, LinkImage& img, const IR::Module& m, const SymbolData& sd, bool named
+#else
     Vec<u8>& head, Vec<u8>& tail, usize base, LinkImage& img, const IR::Module& m, const SymbolData& sd
+#endif
 ) {
     auto pad = [&](usize a) {
         while ((base + tail.size()) % a) tail.push_back(0);
@@ -59,7 +79,11 @@ struct SymbolData {
     u64 image_base = sd.image_base;
     Vec<Pair<usize, Function*>> fs;
     for (Function* f : m.funcs)
+#if FTLC_CUDA
+        if (named && f->text_pos >= 0) fs.push_back({usize(f->text_pos), f});
+#else
         if (f->text_pos >= 0) fs.push_back({usize(f->text_pos), f});
+#endif
     stable_sort(fs, [](auto& a, auto& b) { return a.first < b.first; });
     enum : u16 { ShText = 1, ShData = 2, ShBss = 3, ShSymtab = 4, ShStrtab = 5, ShRodata = 6, ShRelro = 7 };
     String strtab(1, '\0');
@@ -85,7 +109,12 @@ struct SymbolData {
             if (!(*sd.glob_live)[i] || g.tls || g.name.empty() || g.name[0] == '.') continue;
             u64 addr = (*sd.glob_addr)[i];
             u16 sec = addr - sd.ro_addr < sd.ro_size ? ShRodata : addr - sd.relro_addr < sd.relro_size ? ShRelro : g.zero ? ShBss : ShData;
+#if FTLC_CUDA
+            if (g.last) sec = u16(ShRelro + (sd.relro_size != 0) + 2 * (sd.dynamic_size != 0));
+            syms.push_back({g.name, 1, sec, addr, g.last ? 0 : g.size});
+#else
             syms.push_back({g.name, 1, sec, addr, g.size});
+#endif
         }
     UnorderedMap<StringView, u32> uses;
     for (const Sym& s : syms) ++uses[s.name];
@@ -130,7 +159,11 @@ struct SymbolData {
     u32 n_dynstr = sd.dynamic_size ? shname(".dynstr") : 0;
     Vec<u32> n_dwarf;
     for (auto& d : dwarf) n_dwarf.push_back(shname(d.first));
+#if FTLC_CUDA
+    u32 n_last = sd.last_size ? shname(".nv_ptx") : 0, n_shstr = shname(".shstrtab");
+#else
     u32 n_shstr = shname(".shstrtab");
+#endif
     put(shstr.data(), shstr.size());
     pad(8);
     usize sh_off = base + tail.size();
@@ -153,9 +186,15 @@ struct SymbolData {
         sh(n_dynstr, 3, 2, sd.data_addr + data_size - 8, sd.data_off + data_size - 8, 1, 0, 0, 1, 0);
         sh(n_dynamic, 6, 3, sd.data_addr + data_size, sd.data_off + data_size, sd.dynamic_size, dynstr, 0, 8, 16);
     }
+#if FTLC_CUDA
+    const u16 shnum = u16(8 + (sd.relro_size != 0) + 2 * (sd.dynamic_size != 0) + (sd.last_size != 0) + dwarf.size());
+    if (sd.last_size) sh(n_last, 1, 2, sd.last_addr, last_offset(sh_off + 64 * shnum, sd.last_align), sd.last_size, 0, 0, 16, 0);
+#endif
     for (usize k = 0; k < dwarf.size(); ++k) sh(n_dwarf[k], 1, 0, 0, dwarf_off[k], dwarf[k].second.size(), 0, 0, 1, 0);
     sh(n_shstr, 3, 0, 0, shstr_off, shstr.size(), 0, 0, 1, 0);
+#if !FTLC_CUDA
     u16 shnum = u16(8 + (sd.relro_size != 0) + 2 * (sd.dynamic_size != 0) + dwarf.size());
+#endif
     auto patch = [&](usize at, auto v) { std::memcpy(&head[at], &v, sizeof v); };
     patch(40, u64{sh_off}), patch(58, u16{64});
     patch(60, shnum), patch(62, u16(shnum - 1));
@@ -188,7 +227,7 @@ struct SymbolData {
             work.push_back(r.index);
         }
     }
-    FTLC_HOOK(if (Plugin::dynamic_image) Plugin::hooks->live(m, glob_live, work);)
+    if (Plugin::shared.on) Plugin::shared.live(m, glob_live, work);
     while (!work.empty()) {
         i32 g = take_back(work);
         for (auto& r : m.globals[g].relocs) {
@@ -225,17 +264,36 @@ StartFixups start_fixups(const LinkImage& img, const IR::Module& m) {
     return need;
 }
 
+#if !FTLC_CUDA
 usize text_start(const LinkImage& img) {
-    usize align = max<usize>(img.code_align, 16), headers = (img.pie ? 8 : 4) + 3 * glibc_bridge FTLC_HOOK(+ Plugin::image_headers);
+#endif
+#if FTLC_CUDA
+static usize most_headers(const LinkImage& img) { return (img.pie ? 8 : 4) + 3 * glibc_bridge; }
+static usize text_behind(const LinkImage& img, usize headers) {
+    usize align = max<usize>(img.code_align, 16);
+#else
+    usize align = max<usize>(img.code_align, 16), headers = (img.pie ? 8 : 4) + 3 * glibc_bridge + Plugin::whole.image_headers;
+#endif
     return target_os_windows ? page : (64 + headers * 56 + align - 1) & ~(align - 1);
 }
+#if FTLC_CUDA
+usize text_start(const LinkImage& img) { return text_behind(img, most_headers(img)); }
+#endif
 
 void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     const u64 image_base = img.pie ? 0 : fixed_image_base;
     const StartFixups need = start_fixups(img, m);
+#if FTLC_CUDA
+    const Global* last = nullptr;
+    for (const Global& g : m.globals)
+        if (g.last) last = &g;
+    [[maybe_unused]] const u16 headers = u16(4 + 3 * glibc_bridge + img.pie + need.relocates() + 2 * need.relro + (last != nullptr));
+    usize text_off = last ? text_behind(img, most_headers(img) + 1) : text_start(img);
+#else
     [[maybe_unused]] const u16 headers =
-        u16(4 + 3 * glibc_bridge + img.pie + need.relocates() + 2 * need.relro FTLC_HOOK(+ Plugin::image_headers));
+        u16(4 + 3 * glibc_bridge + img.pie + need.relocates() + 2 * need.relro + Plugin::whole.image_headers);
     usize text_off = text_start(img);
+#endif
     usize text_end = text_off + img.code_size;
     const u64 segment_align = img.pie ? need.image_align() : page;
     auto next_segment = [&](u64 prev_end, usize off) {
@@ -267,6 +325,9 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         prefault(data.data(), bytes);
     }
     Vec<u64> str_addr(m.strings.size(), 0), glob_addr(m.globals.size(), 0);
+#if FTLC_CUDA
+    StringView lent;
+#endif
     UnorderedMap<StringView, u64> pooled;
     for (usize i = 0; i < m.strings.size(); ++i) {
         if (!str_live[i]) continue;
@@ -278,8 +339,13 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     }
     for (u8 part : {Ro, Relro, Data}) {
         if (part == Relro) {
+#if FTLC_CUDA
+            relro_off = (ro_off + ro.size() + lent.size() + 15) & ~usize(15);
+            relro_addr = next_segment(ro_addr + ro.size() + lent.size(), relro_off);
+#else
             relro_off = (ro_off + ro.size() + 15) & ~usize(15);
             relro_addr = next_segment(ro_addr + ro.size(), relro_off);
+#endif
             if (!img.pie) continue;
         } else if (part == Data) {
             data_off = (relro_off + relro.size() + 15) & ~usize(15);
@@ -289,11 +355,24 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         u64 base = part == Ro ? ro_addr : part == Relro ? relro_addr : data_addr;
         for (usize i = 0; i < m.globals.size(); ++i) {
             auto& g = m.globals[i];
+#if FTLC_CUDA
+            if (g.zero || g.tls || !glob_live[i] || i32(i) == img.tcb || ro_glob[i] != part || !g.lent.empty() || g.last) continue;
+#else
             if (g.zero || g.tls || !glob_live[i] || i32(i) == img.tcb || ro_glob[i] != part) continue;
+#endif
             while ((base + buf.size()) % g.align) buf.push_back(0);
             glob_addr[i] = base + buf.size();
             buf.insert(buf.end(), g.data.begin(), g.data.end());
         }
+#if FTLC_CUDA
+        for (usize i = 0; part == Ro && i < m.globals.size(); ++i) {
+            const auto& g = m.globals[i];
+            if (g.lent.empty() || !glob_live[i] || g.last) continue;
+            if (!lent.empty()) fatal("internal: two lent objects");
+            while ((base + ro.size()) % g.align) ro.push_back(0);
+            glob_addr[i] = base + ro.size(), lent = g.lent;
+        }
+#endif
     }
     auto align_data = [&](u32 al) {
         while ((data_addr + data.size()) % al) data.push_back(0);
@@ -332,7 +411,10 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     data.resize(data.size() + tls_init, 0);
     GlibcBridge bridge;
     if (glibc_bridge) bridge.reserve(data, data_addr);
+#if FTLC_CUDA
+#else
     const bool syms = img.debug || img.symbols || debug_env().syms != nullptr;
+#endif
     Relative relative;
     u64 relr_addr = 0, rela_addr = 0, dynamic_addr = 0;
     usize dynamic_size = 0;
@@ -343,8 +425,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
             if (g.zero || !glob_live[i]) continue;
             for (auto& r : g.relocs) {
                 // (filled in when it is loaded)
-                FTLC_HOOK(if (Plugin::hooks && r.global_index < 0 && r.string_index < 0 && r.addend < 0)
-                    continue;)
+                if (Plugin::function_pointers.on && r.global_index < 0 && r.string_index < 0 && r.addend < 0) continue;
                 at.push_back(glob_addr[i] + r.offset);
                 if (g.tls) at.push_back(at.back() + tls_init + 64);
             }
@@ -353,7 +434,11 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         relative = encode_relative(std::move(at));
         align_data(8);
         relr_addr = data_addr + data.size(), rela_addr = relr_addr + 8 * relative.relr.size();
+#if FTLC_CUDA
+        dynamic_addr = rela_addr + 24 * relative.rela.size() + 48;
+#else
         dynamic_addr = rela_addr + 24 * relative.rela.size() + (syms ? 48 : 40);
+#endif
         dynamic_size = 16 * (relative.rela.empty() ? 11 : 14);
         data.resize(data.size() + (dynamic_addr + dynamic_size - relr_addr), 0);
     }
@@ -366,18 +451,20 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
             glob_addr[i] = data_addr + bss;
             bss += g.size;
         }
+#if FTLC_CUDA
+    const u64 last_addr = (data_addr + max<usize>(bss, 1) + segment_align - 1) & ~(segment_align - 1);
+    if (last) glob_addr[static_cast<usize>(last - m.globals.data())] = last_addr;
+#endif
     for (usize i = 0; i < m.globals.size(); ++i) {
         const auto& g = m.globals[i];
         if (g.zero || !glob_live[i]) continue;
         for (auto& r : g.relocs) {
-#ifdef FTLC_PLUGINS
-            if (Plugin::hooks && r.global_index < 0 && r.string_index < 0) {
-                const i64 pos = Plugin::hooks->function_at(m, r.addend);
+            if (Plugin::function_pointers.on && r.global_index < 0 && r.string_index < 0) {
+                const i64 pos = Plugin::function_pointers.position(m, r.addend);
                 const u64 at = pos >= 0 ? image_base + text_off + u64(pos) : 0;
                 std::memcpy(image_at(glob_addr[i]) + r.offset, &at, 8);
                 continue;
             }
-#endif
             u64 v = (r.global_index >= 0 ? glob_addr[r.global_index] : str_addr[r.string_index])
                 + u64(r.addend);
             std::memcpy(image_at(glob_addr[i]) + r.offset, &v, 8);
@@ -402,9 +489,17 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         }
         u64 no_symbols = rela_addr + 24 * relative.rela.size();
         put(u64{1} << 32 | 1, u64{0}, u64{0}, u64{0}, u64{0});
+#if FTLC_CUDA
+        put(u64{0});
+#else
         if (syms) put(u64{0});
+#endif
         constexpr u64 dt_hash = 4, dt_strtab = 5, dt_symtab = 6, dt_strsz = 10, dt_syment = 11;
+#if FTLC_CUDA
+        put(dt_hash, no_symbols, dt_symtab, no_symbols + 16, dt_syment, u64{24}, dt_strtab, dynamic_addr - 8, dt_strsz, u64{1});
+#else
         put(dt_hash, no_symbols, dt_symtab, no_symbols + 16, dt_syment, u64{24}, dt_strtab, syms ? dynamic_addr - 8 : no_symbols + 16, dt_strsz, u64{1});
+#endif
         constexpr u64 dt_rela = 7, dt_flags = 30, dt_relrsz = 35, dt_relr = 36, dt_relrent = 37, dt_flags_1 = 0x6ffffffb;
         put(dt_relr, relr_addr, dt_relrsz, u64{8 * relative.relr.size()}, dt_relrent, u64{8});
         if (!relative.rela.empty()) put(dt_rela, rela_addr, dt_rela + 1, u64{24 * relative.rela.size()}, dt_rela + 2, u64{24});
@@ -560,6 +655,9 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
                      {".data", data_addr, view(data.data(), data.size()), max<usize>(bss, 1), 0xC0000040}},
                     glob_addr, debug);
 #else
+#if FTLC_CUDA
+    const usize ro_size = ro.size() + lent.size();
+#endif
     Vec<u8> out(text_off, 0), tail;
     auto put = [&](usize at, auto... v) { ((std::memcpy(&out[at], &v, sizeof v), at += sizeof v), ...); };
     const u8 ident[16] = {0x7f, 'E', 'L', 'F', 2, 1, 1, 0};
@@ -576,31 +674,57 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     if (glibc_bridge) bridge.segments(segment, data_off - data_addr, tls_start, tls_size, tls_align);
     if (img.pie) segment(pt_phdr, pf_r, 64, 64, headers * 56, headers * 56, 8);
     segment(pt_load, pf_r | pf_x, 0, image_base, text_end, text_end, segment_align);
+#if FTLC_CUDA
+    segment(pt_load, pf_r, ro_off, ro_addr, ro_size, ro_size, segment_align);
+#else
     segment(pt_load, pf_r, ro_off, ro_addr, ro.size(), ro.size(), segment_align);
+#endif
     if (!relro.empty()) segment(pt_load, pf_r | pf_w, relro_off, relro_addr, relro.size(), relro.size(), segment_align);
     segment(pt_load, pf_r | pf_w, data_off, data_addr, data.size(), max<usize>(bss, 1), segment_align);
     if (dynamic_size)
         segment(pt_dynamic, pf_r | pf_w, data_off + (dynamic_addr - data_addr), dynamic_addr, dynamic_size, dynamic_size, 8);
     if (!relro.empty()) segment(pt_gnu_relro, pf_r, relro_off, relro_addr, relro.size(), relro.size(), 1);
+#if FTLC_CUDA
+    const usize last_header = ph;
+    if (last) ph += 56;
+#endif
     segment(pt_gnu_stack, pf_r | pf_w, 0, 0, 0, 0, 16);
+#if FTLC_CUDA
+    append_symbols(out, tail, data_off + data.size(), img, m,
+                   {image_base, text_off, data_off, data.size(), max<usize>(bss, data.size()), data_addr, ro_off,
+                    ro_size, ro_addr, relro_off, relro.size(), relro_addr, dynamic_size, &glob_addr, &glob_live, last_addr, last ? last->lent.size() : 0, segment_align},
+                   img.debug || img.symbols || debug_env().syms != nullptr);
+#else
     if (syms)
         append_symbols(out, tail, data_off + data.size(), img, m,
                        {image_base, text_off, data_off, data.size(), max<usize>(bss, data.size()), data_addr, ro_off,
                         ro.size(), ro_addr, relro_off, relro.size(), relro_addr, dynamic_size, &glob_addr, &glob_live});
-#ifdef FTLC_PLUGINS
-    if (Plugin::hooks)
-        Plugin::hooks->image(img, m, {out, tail, data_off + data.size(), data_off, image_base, text_off, glob_addr, glob_live,
+#endif
+    if (Plugin::whole.on)
+        Plugin::whole.image(img, m, {out, tail, data_off + data.size(), data_off, image_base, text_off, glob_addr, glob_live,
                                       tls_start, tls_size, tls_init, tls_align, data_addr,
                                       data_addr + max<usize>(bss, max<usize>(data.size(), 1)), segment_align}, image_at);
-#endif
     const u8 pad[16] = {};
     auto bytes = [](const void* p, usize n) { return StringView(static_cast<const char*>(p), n); };
+#if FTLC_CUDA
+    const usize cpu_end = data_off + data.size() + tail.size(), last_off = last ? last_offset(cpu_end, segment_align) : cpu_end;
+    if (last) ph = last_header, segment(pt_load, pf_r, last_off, last_addr, last->lent.size(), last->lent.size(), segment_align);
+    tail.resize(tail.size() + last_off - cpu_end, 0);
+    const StringView cpu[] = {bytes(out.data(), out.size()), bytes(img.code, img.code_size), bytes(pad, ro_off - text_end), bytes(ro.data(), ro.size()), lent,
+                              bytes(pad, relro_off - ro_off - ro_size), bytes(relro.data(), relro.size()), bytes(pad, data_off - relro_off - relro.size()),
+                              bytes(data.data(), data.size()), bytes(tail.data(), tail.size())};
+    const bool exchangeable = last && m.key != Hash128{};
+    const Trailer trailer = exchangeable ? make_trailer(m.key, cpu, last_off) : Trailer{};
+    write_output_file(path, {cpu[0], cpu[1], cpu[2], cpu[3], cpu[4], cpu[5], cpu[6], cpu[7], cpu[8], cpu[9], last ? last->lent : StringView(),
+                             exchangeable ? bytes(&trailer, sizeof trailer) : StringView()}, true);
+#else
     write_output_file(path,
                       {bytes(out.data(), out.size()), bytes(img.code, img.code_size), bytes(pad, ro_off - text_end),
                        bytes(ro.data(), ro.size()), bytes(pad, relro_off - ro_off - ro.size()),
                        bytes(relro.data(), relro.size()), bytes(pad, data_off - relro_off - relro.size()),
                        bytes(data.data(), data.size()), bytes(tail.data(), tail.size())},
                       true);
+#endif
 #endif
 }
 

@@ -1,8 +1,8 @@
 // the declaration of a function template as g++ and clang write it into the names of its instances.
-// Upstream's pattern keeps the types as far as deduction needs them. Here it is built once more with Plugin::naming set: then T::type keeps its
+// Upstream's pattern keeps the types as far as deduction needs them. Here it is built once more with Plugin::exact_words.on set: then T::type keeps its
 // name, and expressions (decltype, computed sizes and values, constraints) are read
 // by ftlx_expr() into the pieces of g++'s notation. A count or value at or below ftlx_expr_base stands for such an expression. What isn't
-// understood sets Plugin::inexact, and the function keeps ftlc's own name.
+// understood sets Ftlx::inexact, and the function keeps ftlc's own name.
 namespace Ftl {
 namespace {
 
@@ -16,7 +16,7 @@ static FtlxSeq ftlx_text(const String& s) {
     return r;
 }
 static String ftlx_ident(StringView n) { return std::to_string(n.size()) + String(n); }
-FtlxSeq PluginParser::ftlx_unread() { return Plugin::inexact = true, FtlxSeq{}; }
+FtlxSeq PluginParser::ftlx_unread() { return Ftlx::inexact = true, FtlxSeq{}; }
 
 // Does [from, to) name a parameter of the template or of the function?
 bool PluginParser::ftlx_mentions(usize from, usize to) {
@@ -24,7 +24,7 @@ bool PluginParser::ftlx_mentions(usize from, usize to) {
         if (toks_[k].kind != Tok::Ident ||
             (k && (toks_[k - 1].kind == Tok::ColonColon || toks_[k - 1].kind == Tok::Dot || toks_[k - 1].kind == Tok::Arrow)))
             continue;
-        for (const TParamDef& p : Plugin::naming->params)
+        for (const TParamDef& p : Plugin::exact_words.on->params)
             if (p.sym == toks_[k].sym) return true;
         if (ftlx_param_number(toks_[k].sym) >= 0) return true;
     }
@@ -33,7 +33,7 @@ bool PluginParser::ftlx_mentions(usize from, usize to) {
 // The number of a parameter of the function, whose list stands before pos_; -1: none.
 int PluginParser::ftlx_param_number(u32 sym) {
     usize open = 0;
-    for (usize k = Plugin::naming->pos; k < pos_ && !open; ++k) {
+    for (usize k = Plugin::exact_words.on->pos; k < pos_ && !open; ++k) {
         if (toks_[k].kind != Tok::LParen) continue;
         const usize c = closer(k);
         const Token& before = toks_[k ? k - 1 : 0];
@@ -47,7 +47,7 @@ int PluginParser::ftlx_param_number(u32 sym) {
     if (!open) return -1;
     int n = 0, angle = 0;
     const usize c = min(closer(open), pos_);  // (inside of the list: the parameters before)
-    ext().deeper_ = closer(open) >= pos_ || (Plugin::naming->trailing_req_pos && pos_ >= Plugin::naming->trailing_req_pos);
+    ext().deeper_ = closer(open) >= pos_ || (Plugin::exact_words.on->trailing_req_pos && pos_ >= Plugin::exact_words.on->trailing_req_pos);
     for (usize k = open + 1; k < c; ++k) {
         const Tok t = toks_[k].kind, next = toks_[k + 1].kind;
         if (t == Tok::Ident && toks_[k].sym == sym && !angle && (next == Tok::Comma || next == Tok::RParen || next == Tok::Assign || next == Tok::LBrack)) {
@@ -70,7 +70,7 @@ static String ftlx_nth(const char* what, i64 i) { return what + (i ? std::to_str
 FtlxSeq PluginParser::ftlx_list(Tok end) {
     FtlxSeq r;
     Override gt(ext().no_gt_, false);
-    while (!is(end) && !Plugin::inexact) {
+    while (!is(end) && !Ftlx::inexact) {
         ftlx_append(r, ftlx_ternary());
         if (is(Tok::Ellipsis)) return ftlx_unread();
         if (!accept(Tok::Comma)) break;
@@ -114,8 +114,8 @@ FtlxSeq PluginParser::ftlx_primary() {
     }
     if (t.kind == Tok::Ident && peek(1).kind != Tok::ColonColon) {
         const u32 sym = t.sym;
-        for (usize i = 0; i < Plugin::naming->params.size(); ++i)
-            if (const TParamDef& p = Plugin::naming->params[i]; p.sym == sym && !p.is_type && !p.is_template)
+        for (usize i = 0; i < Plugin::exact_words.on->params.size(); ++i)
+            if (const TParamDef& p = Plugin::exact_words.on->params[i]; p.sym == sym && !p.is_type && !p.is_template)
                 return p.is_pack ? ftlx_unread() : (next(), ftlx_text(ftlx_nth("T", i64(i))));
         if (const int n = ftlx_param_number(sym); n >= 0) return next(), ftlx_text(ftlx_nth(ext().deeper_ ? "fL0p" : "fp", n));
     }
@@ -184,7 +184,7 @@ FtlxSeq PluginParser::ftlx_primary() {
     FtlxSeq args;
     Override gt(ext().no_gt_, false);
     for (const Tok end = braces ? Tok::RBrace : Tok::RParen; !accept(end); ++n) {
-        if (Plugin::inexact || (n && !accept(Tok::Comma))) return ftlx_unread();
+        if (Ftlx::inexact || (n && !accept(Tok::Comma))) return ftlx_unread();
         ftlx_append(args, ftlx_ternary());
     }
     if (!braces && n != 1) r.emplace_back().text = "_";
@@ -194,7 +194,7 @@ FtlxSeq PluginParser::ftlx_primary() {
 }
 FtlxSeq PluginParser::ftlx_postfix() {
     FtlxSeq r = ftlx_primary();
-    while (!Plugin::inexact) {
+    while (!Ftlx::inexact) {
         FtlxSeq whole;
         if (accept(Tok::LParen)) {
             whole = ftlx_text("cl");
@@ -257,10 +257,10 @@ FtlxSeq PluginParser::ftlx_unary() {
     if (accept(Tok::Ellipsis)) {
         if (!accept(Tok::LParen) || !is(Tok::Ident)) return ftlx_unread();
         const u32 sym = next().sym;
-        for (usize i = 0; i < Plugin::naming->params.size(); ++i) {
-            if (Plugin::naming->params[i].sym != sym) continue;
+        for (usize i = 0; i < Plugin::exact_words.on->params.size(); ++i) {
+            if (Plugin::exact_words.on->params[i].sym != sym) continue;
             FtlxSeq r = ftlx_text("sZ");
-            if (Plugin::naming->params[i].is_type) r.emplace_back().type = tparam_type(i);
+            if (Plugin::exact_words.on->params[i].is_type) r.emplace_back().type = tparam_type(i);
             else r.emplace_back().text = ftlx_nth("T", i64(i));
             return accept(Tok::RParen) ? r : ftlx_unread();
         }
@@ -282,7 +282,7 @@ FtlxSeq PluginParser::ftlx_binary(int least) {
         {Tok::EqEq, 6, "eq"}, {Tok::Ne, 6, "ne"}, {Tok::Lt, 7, "lt"}, {Tok::Gt, 7, "gt"}, {Tok::Le, 7, "le"}, {Tok::Ge, 7, "ge"}, {Tok::Shl, 9, "ls"},
         {Tok::Shr, 9, "rs"}, {Tok::Plus, 10, "pl"}, {Tok::Minus, 10, "mi"}, {Tok::Star, 11, "ml"}, {Tok::Slash, 11, "dv"}, {Tok::Percent, 11, "rm"}};
     FtlxSeq r = ftlx_unary();
-    for (bool more = true; more && !Plugin::inexact;) {
+    for (bool more = true; more && !Ftlx::inexact;) {
         more = false;
         for (const auto& x : ops) {
             if (!is(x.t) || x.prec < least || (ext().no_gt_ && (x.t == Tok::Gt || x.t == Tok::Shr))) continue;
@@ -318,7 +318,7 @@ FtlxSeq PluginParser::ftlx_ternary() {
 }
 FtlxSeq PluginParser::ftlx_comma() {
     FtlxSeq r = ftlx_ternary();
-    while (!Plugin::inexact && accept(Tok::Comma)) {
+    while (!Ftlx::inexact && accept(Tok::Comma)) {
         FtlxSeq whole = ftlx_text("cm");
         ftlx_append(whole, std::move(r));
         ftlx_append(whole, ftlx_ternary());
@@ -386,7 +386,7 @@ i64 PluginParser::ftlx_keep(FtlxSeq&& s) {
 // Outside of the declaration (in an alias or a default argument) the names are other ones: an expression with names isn't read there.
 bool PluginParser::ftlx_elsewhere(usize to) {
     if (pos_ >= ext().first_ && pos_ < ext().last_) return false;
-    for (usize k = pos_; k < to; ++k) Plugin::inexact |= toks_[k].kind == Tok::Ident;
+    for (usize k = pos_; k < to; ++k) Ftlx::inexact |= toks_[k].kind == Tok::Ident;
     return true;
 }
 // The hooks. An array's size, from pos_ to its bracket.
@@ -398,7 +398,7 @@ bool PluginParser::ftlx_note_size(i64& n) {
     if (ftlx_elsewhere(end) || end == pos_ + 1 || !ftlx_mentions(pos_, end)) return false;
     Override gt(ext().no_gt_, false);
     n = ftlx_keep(ftlx_ternary());
-    if (pos_ != end) Plugin::inexact = true;
+    if (pos_ != end) Ftlx::inexact = true;
     pos_ = end;
     return true;
 }
@@ -414,11 +414,11 @@ bool PluginParser::ftlx_note_value(Vec<TArg>& v, bool type_param) {
         else if (angle && (t == Tok::Gt || t == Tok::Shr)) angle = max(0, angle - (t == Tok::Shr ? 2 : 1));
     }
     if (k <= pos_ + 1 || ftlx_elsewhere(k) || !ftlx_mentions(pos_, k)) return false;
-    if (toks_[k - 1].kind == Tok::Ellipsis) return Plugin::inexact |= k > pos_ + 2, false;
+    if (toks_[k - 1].kind == Tok::Ellipsis) return Ftlx::inexact |= k > pos_ + 2, false;
     Override gt(ext().no_gt_, true);
     TArg a;
     a.value = ftlx_keep(ftlx_ternary()), a.vph = 1;
-    if (!is(Tok::Comma) && !is(Tok::Gt) && !is(Tok::Shr)) Plugin::inexact = true;
+    if (!is(Tok::Comma) && !is(Tok::Gt) && !is(Tok::Shr)) Ftlx::inexact = true;
     return v.push_back(a), true;
 }
 // decltype(...), at its name.
@@ -426,7 +426,7 @@ Type* PluginParser::ftlx_note_decltype() {
     next();
     const usize end = closer(pos_);
     next();
-    if (ftlx_elsewhere(end) || !ftlx_mentions(pos_, end)) Plugin::inexact = true;
+    if (ftlx_elsewhere(end) || !ftlx_mentions(pos_, end)) Ftlx::inexact = true;
     Override gt(ext().no_gt_, false);
     const bool parens = is(Tok::LParen) && closer(pos_) + 1 == end;
     FtlxSeq s = ftlx_text("DT"), of = ftlx_comma();
@@ -436,16 +436,16 @@ Type* PluginParser::ftlx_note_decltype() {
         s[0].text = "Dt";
     ftlx_append(s, std::move(of));
     s.emplace_back().text = "E";
-    if (pos_ != end) Plugin::inexact = true;
+    if (pos_ != end) Ftlx::inexact = true;
     pos_ = end + 1;
-    Plugin::inexact |= is(Tok::ColonColon);
+    Ftlx::inexact |= is(Tok::ColonColon);
     Type* t = dep_type();
     t->count = ftlx_keep(std::move(s));
     return t;
 }
 // auto and decltype(auto) as the return type, before the function's name.
 Type* PluginParser::ftlx_note_auto(const Type* declared, u8 cv, bool decltype_auto) {
-    for (usize k = Plugin::naming->pos; k < pos_; ++k) Plugin::inexact |= toks_[k].kind == Tok::Ident && is_concept_sym(toks_[k].sym);
+    for (usize k = Plugin::exact_words.on->pos; k < pos_; ++k) Ftlx::inexact |= toks_[k].kind == Tok::Ident && is_concept_sym(toks_[k].sym);
     Type* t = dep_type();
     t->count = ftlx_keep(ftlx_text(decltype_auto ? "Dc" : "Da"));
     return Types::qual(t, u8(declared->cv | cv));
@@ -466,7 +466,7 @@ void PluginParser::ftlx_note_constraints(TemplateDef* td) {
             const bool of_expr = is_ident(S_decltype) && peek(2).kind == Tok::KwAuto;
             if (!of_expr && !is(Tok::KwAuto)) continue;
             pos_ += of_expr ? 4 : 1;
-            if (is(Tok::Star) || is(Tok::Amp) || is(Tok::AmpAmp) || is(Tok::KwConst)) Plugin::inexact = true;
+            if (is(Tok::Star) || is(Tok::Amp) || is(Tok::AmpAmp) || is(Tok::KwConst)) Ftlx::inexact = true;
             w.emplace_back().text = p.constraint_pos ? "TnDk" : of_expr ? "TnDc" : "TnDa";
         } else if (p.constraint_pos) {
             w.emplace_back().text = "Tk";
@@ -486,8 +486,8 @@ const PluginParser::FtlxSignature* PluginParser::ftlx_signature(TemplateDef* td)
         const auto dflt = td->pattern_defaults;
         Type* const was = td->pattern;
         td->pattern = nullptr;
-        Override naming(Plugin::naming, td);
-        Plugin::inexact = false;
+        Override naming(Plugin::exact_words.on, td);
+        Ftlx::inexact = false;
         ext().first_ = td->head_req_pos ? min<usize>(td->head_req_pos, td->pos) : td->pos;
         for (const TParamDef& p : td->params)
             if (p.constraint_pos) ext().first_ = min<usize>(ext().first_, p.constraint_pos);
@@ -497,12 +497,12 @@ const PluginParser::FtlxSignature* PluginParser::ftlx_signature(TemplateDef* td)
             if (t.kind == Tok::Arrow && toks_[ext().last_ - 1].kind != Tok::Ident)  // (a deduced type after the arrow)
                 for (usize k = ext().last_ + 1;
                     k < ext().last_ + 5 && toks_[k].kind != Tok::LBrace && toks_[k].kind != Tok::LazyBody && toks_[k].kind != Tok::Eof; ++k)
-                    Plugin::inexact |= toks_[k].kind == Tok::KwAuto;
+                    Ftlx::inexact |= toks_[k].kind == Tok::KwAuto;
             if (opens(t.kind)) ext().last_ = closer(ext().last_);
         }
         const bool ok = softly([&] { return build_pattern(td), td->pattern != nullptr; }, true);
         FtlxSignature& s = ext().signatures_[td];
-        if (ok && !Plugin::inexact && td->pattern->kind == TypeKind::Func) s.type = td->pattern;
+        if (ok && !Ftlx::inexact && td->pattern->kind == TypeKind::Func) s.type = td->pattern;
         td->pattern = was, td->pattern_defaults = dflt;
     }
     const FtlxSignature& s = ext().signatures_[td];

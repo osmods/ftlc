@@ -28,7 +28,7 @@ void ftlx_system_libraries(Ftl::Ftlx::Dynamic& d) {
             d.libs.back().as_needed = d.libs.back().soname != "libc.so.6";
         }
     // As g++ does: its library, if something of it is used (-fabi=gnu: dynamic_cast, what type_info begins with).
-    if (d.system && Ftl::Plugin::itanium)
+    if (d.system && Ftl::Ftlx::itanium)
         for (const char* name : {"libstdc++.so.6", "libgcc_s.so.1"}) {
             if (std::ranges::any_of(d.libs, [&](const Ftl::Ftlx::Library& l) { return l.soname == name; })) continue;
             const auto dir = std::ranges::find_if(ftlx_system_dirs, [&](const char* at) { return file_exists(String(at) + "/" + name); });

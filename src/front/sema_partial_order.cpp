@@ -201,6 +201,13 @@ bool Parser::hides_template(TemplateDef* x, TemplateDef* y) {
     return subsumption_order(x, y, &eq) == 2 || eq;
 }
 
+#if FTLC_CUDA
+bool Parser::hides_conversion(TemplateDef* x, TemplateDef* y) {
+    return x->pattern && y->pattern && x->params.size() == y->params.size() && x->pattern->base && y->pattern->base
+        && Deduction::same(x->pattern->base, y->pattern->base) && hides_template(x, y);
+}
+
+#endif
 int Parser::partial_spec_order(TemplateDef* td, TemplateDef* x, TemplateDef* y) {
     const Vec<TArg>* px = partial_pattern(td, x, td->params.size());
     const Vec<TArg>* py = partial_pattern(td, y, td->params.size());

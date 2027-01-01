@@ -47,8 +47,21 @@ bool const_bits(const Inst* s, i64& w, u64& bits) {
 
 }
 
+#if FTLC_CUDA
+bool merge_constant_stores(Function& f, bool* fresh_loads, bool narrow_locals) {
+#else
 bool merge_constant_stores(Function& f, bool* fresh_loads) {
+#endif
     bool changed = false;
+#if FTLC_CUDA
+    UnorderedSet<const Inst*> in_words;
+    if (narrow_locals)
+        for (const Block* b : f.blocks)
+            for (const Inst* i : b->insts)
+                if ((i->op == Op::Load || i->op == Op::Store) && ty_size(i->mem) > 2)
+                    if (const Inst* a = base_offset(i->ops[0], true, 1).base; a->op == Op::Alloca) in_words.insert(a);
+    if (narrow_locals && in_words.empty()) return false;
+#endif
     Vec<Piece> group;
     Inst* gbase = nullptr;
     i64 lo = 0, hi = 0;
@@ -71,6 +84,14 @@ bool merge_constant_stores(Function& f, bool* fresh_loads) {
                 i64 off, w;
                 u64 bits;
             };
+#if FTLC_CUDA
+            i64 modulus = 8, residue = 0;
+            if (!machine.any_alignment && !(gbase->op == Op::Alloca && gbase->imm >= 8)) {
+                modulus = 1;
+                for (const Piece& p : group)
+                    if (p.w > modulus) modulus = p.w, residue = (p.w - (p.off % p.w + p.w) % p.w) % p.w;
+            }
+#endif
             Chunk chunks[span_max];
             usize nc = 0;
             usize cost = 0;
@@ -83,6 +104,10 @@ bool merge_constant_stores(Function& f, bool* fresh_loads) {
                 while (end < hi - lo && known[end]) ++end;
                 while (p < end) {
                     i64 w = word_width(end - p);
+#if FTLC_CUDA
+                    if (!machine.any_alignment)
+                        while (w > modulus || (lo + p + residue) % w) w >>= 1;
+#endif
                     u64 bits = 0;
                     for (i64 k = w; k-- > 0;) bits = bits << 8 | val[p + k];
                     cost += w == 8 && i64(bits) != i32(bits) ? 2 : 1;
@@ -122,7 +147,11 @@ bool merge_constant_stores(Function& f, bool* fresh_loads) {
                     continue;
                 }
                 auto [a, off] = base_offset(i->ops[0], true, 1);
+#if FTLC_CUDA
+                if (!ends_by(off, w, INT64_MAX) || (narrow_locals && (w > 2 || !in_words.contains(a)))) {
+#else
                 if (!ends_by(off, w, INT64_MAX)) {
+#endif
                     if (gbase) flush(b);
                     continue;
                 }

@@ -218,8 +218,14 @@ void pass_in_registers(Module& m) {
             for (usize k = 0; k < np; ++k) {
                 if (pl.pieces[k].empty()) continue;
                 Inst* s = f.new_inst(Op::Alloca, ptr_ty);
+#if FTLC_CUDA
+#endif
                 s->imm = 32;
+#if FTLC_CUDA
+                s->set_align(Cuda::pass == Cuda::Pass::Host ? 16 : min<u32>(pl.align[k], 16));
+#else
                 s->set_align(min<u32>(pl.align[k], 16));
+#endif
                 s->block = entry;
                 slot[k] = s;
             }

@@ -538,6 +538,9 @@ class Asm {
         if (s >= ZMM16) evex_rm(1, 2, 0x7F, s, 0, m, l, true, l ? 32 : 16);
         else vex_rm(1, 2, 0x7F, s, 0, m, l);
     }
+#if FTLC_CUDA
+    void vmovntdq_mr(const Mem& m, Reg s) { vex_rm(1, 1, 0xE7, s, 0, m, true); }
+#endif
     void vmovaps_rr(Reg d, Reg s, bool l) {
         if (d == s) return;
         if ((s & 8) && !(d & 8)) vex_rr(1, 0, 0x29, s, 0, d, l);

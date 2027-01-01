@@ -1,42 +1,42 @@
-// The hooks that are called without a switch.
-//: --hook=options
-//= options
+// The topics that are on with any plugin.
+//: --hook=driver.options
+//= driver.options
 //= cxx_year 2023
 //= 1 6
-//: --stop=flags
-//= flags
-//: --stop=tokens
-//= tokens true
-//: --cache=on --hook=key
-//= key
+//: --stop=driver.flags
+//= driver.flags
+//: --stop=source.tokens
+//= source.tokens true
+//: --cache=on --hook=driver.key
+//= driver.key
 //= 1 6
-//: --hook=attribute:hooked --hook=attributed
-//= attribute hooked
-//= attributed marked -
+//: --hook=source.attribute:hooked --hook=source.attributed
+//= source.attribute hooked
+//= source.attributed marked -
 //= value 7
-//= attributed - Marked
+//= source.attributed - Marked
 //= 1 6
-//: --hook=call:answer
-//= call answer
+//: --hook=calls.make:answer
+//= calls.make answer
 //= 42 6
-//: --hook=callee:twice
-//= callee twice
+//: --hook=calls.target:twice
+//= calls.target twice
 //= 1 60
-//: --hook=stdio
-//= stdio printf -
-//: --hook=finish --hook=globals --hook=functions --hook=link --hook=code --hook=image
-//= finish
-//= globals
-//= functions
-//= link
-//= code
-//= image
+//: --hook=calls.stdio
+//= calls.stdio printf -
+//: --hook=whole.finish --hook=whole.globals --hook=whole.functions --hook=whole.link --hook=whole.code --hook=whole.image
+//= whole.finish
+//= whole.globals
+//= whole.functions
+//= whole.link
+//= whole.code
+//= whole.image
 //= 1 6
-//: --stop=link_objects
-//= link_objects
-//: --on=image_headers
+//: --stop=object_link.files
+//= object_link.files
+//: --on=whole.image_headers
 //= 1 6
-//: --on=other_malloc
+//: --on=whole.other_malloc
 //= 1 6
 #include <cstdio>
 #include <cstdlib>
@@ -53,8 +53,8 @@ int main() {
     std::printf("%d %d\n", answer(), twice(*p));
     std::free(p);
 }
-//: --hook=builtin:__builtin_popcount
-//= builtin __builtin_popcount
+//: --hook=calls.builtin:__builtin_popcount
+//= calls.builtin __builtin_popcount
 //= 70
 extern "C" int printf(const char*, ...);
 int main() { printf("%d\n", __builtin_popcount(7)); }

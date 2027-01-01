@@ -26,7 +26,11 @@ class Hasher {
         usize n = s.size();
         len_ += n;
         if (fill_) {
+#if FTLC_CUDA
+            usize take = std::min(n, usize{16} - fill_);
+#else
             usize take = min(n, usize{16} - fill_);
+#endif
             std::memcpy(buf_ + fill_, p, take);
             fill_ += take, p += take, n -= take;
             if (fill_ < 16) return *this;
