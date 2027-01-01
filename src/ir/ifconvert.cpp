@@ -570,7 +570,11 @@ bool if_convert(Function& f, bool wide, bool floats, bool extremes) {
             };
             for (Inst* i : arm->insts)
                 if (i->op != Op::Br) {
+#if FTLC_CUDA
+                    i->leave_branch(machine.never_traps);
+#else
                     i->drop_ub_flags();
+#endif
                     if (!known.empty()) map_operands(i, resolve);
                     if (Inst* same = arm == e && arm_t ? computed_in(a, i) : nullptr) known.push_back({i, same});
                     else a->insert_before_terminator(i);
@@ -770,9 +774,29 @@ static bool chased(const Inst* s) {
 }
 
 bool branch_loaded_steps(Function& f) {
+#if FTLC_CUDA
+    auto candidate = [](const Inst* s) -> const Inst* {
+        if (s->op != Op::Select || (s->ty != Ty::I32 && s->ty != Ty::I64)) return nullptr;
+        const Inst* cmp = s->ops[0];
+        if (is_int_compare(cmp->op) && ((s->ops[1]->is_const() && s->ops[2]->is_const()) || chased(s)))
+            return LoadedStep::loaded(cmp) ? cmp : nullptr;
+        if (!is_compare(cmp->op)) return nullptr;
+        const Inst *load = cmp->ops[0], *key = cmp->ops[1];
+        if (key->op == Op::Load) std::swap(load, key);
+        if (load->op != Op::Load) return nullptr;
+        if (key->op == Op::FTrunc || key->op == Op::FExt) key = key->ops[0];
+        const auto fixed = [](const Inst* x) { return x->is_const() || x->op == Op::FConst; };
+        if (!fixed(key) && !(key->op == Op::Phi && key->block != s->block && any_of(key->ops, fixed))) return nullptr;
+        for (int k : {1, 2}) {
+            const Inst* prior = s->ops[k];
+            if (prior->op == Op::Phi && prior->block == s->block && contains(prior->ops, s)) return load;
+        }
+        return nullptr;
+#else
     auto candidate = [](const Inst* i) {
         return i->op == Op::Select && (i->ty == Ty::I32 || i->ty == Ty::I64) && is_int_compare(i->ops[0]->op)
             && ((i->ops[1]->is_const() && i->ops[2]->is_const()) || chased(i));
+#endif
     };
     bool changed = false;
     Vec<const Inst*> stores;
@@ -782,8 +806,14 @@ bool branch_loaded_steps(Function& f) {
         Block* b = f.blocks[bi];
         for (usize k = 0; k < b->insts.size(); ++k) {
             Inst* s = b->insts[k];
+#if FTLC_CUDA
+            const Inst* source = candidate(s);
+            if (!source) continue;
+            int chain = LoadedStep::on_loaded_chain(f, stores, source, s);
+#else
             if (!candidate(s) || !LoadedStep::loaded(s->ops[0])) continue;
             int chain = LoadedStep::on_loaded_chain(f, stores, s->ops[0], s);
+#endif
             if (chain == 0 || (chain == 2 && !s->ops[1]->is_const())) continue;
             if (chain == 2) {
                 if (!depths) {

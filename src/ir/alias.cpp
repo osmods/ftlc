@@ -98,6 +98,10 @@ AliasInfo::AliasInfo(const Module& m, Function& f, bool lazy_args) : lazy_args_(
                             own_class(i, result_class);
                         } else if (usize(i->imm) < f.restrict_params.size() && f.restrict_params[i->imm]) {
                             own_class(i, new_class(1));
+#if FTLC_CUDA
+                        } else if (f.kernel && f.kernel->params[static_cast<usize>(i->imm)].by_ref) [[unlikely]] {
+                            own_class(i, new_class(1));
+#endif
                         }
                         break;
                     case Op::GlobalAddr:
@@ -122,7 +126,13 @@ AliasInfo::AliasInfo(const Module& m, Function& f, bool lazy_args) : lazy_args_(
                     case Op::Sub:
                         if (!pdiff.empty() && pdiff[i->id]) break;
                         if (cls[i->ops[1]->id] == unknown_class) {
+#if FTLC_CUDA
+                            const bool count = i->ops[1]->is_const()
+                                || (!i->int_addr && (!machine.never_traps || is_count(i->ops[1])));
+                            if (count) c = join_class(i, cls[i->ops[0]->id]);
+#else
                             if (!i->int_addr || i->ops[1]->is_const()) c = join_class(i, cls[i->ops[0]->id]);
+#endif
                         } else {
                             if (pdiff.empty()) pdiff.assign(n, 0);
                             pdiff[i->id] = 1;
@@ -236,6 +246,9 @@ AliasInfo::AliasInfo(const Module& m, Function& f, bool lazy_args) : lazy_args_(
     for (Inst* i : phis)
         for (Inst* o : i->ops)
             if (i32 oc = cls[o->id]; oc != unknown_class && oc != cls[i->id]) escapes_[oc] = 1;
+#if FTLC_CUDA
+    if (Cuda::device()) [[unlikely]] find_unchanged(m);
+#endif
 }
 
 [[gnu::noinline]] static bool rebases(const Inst* i) {
@@ -774,6 +787,9 @@ void MemoryWrites::add_one(const AliasInfo& ai, const Inst* i) {
 }
 
 bool MemoryWrites::clobbers_load(const AliasInfo& ai, const Inst* load) const {
+#if FTLC_CUDA
+    if (ai.frozen(ai.class_of(load->ops[0]))) [[unlikely]] return false;
+#endif
     if (rest && !many_owners) {
         const Inst* b = load->ops[0];
         while (b->op == Op::Add && b->ty == Ty::I64 && b->ops[1]->is_const()) b = b->ops[0];

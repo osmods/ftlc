@@ -4,7 +4,7 @@
 // The tests of src/plugin/hooks.h, not a plugin to use: says when FTLC calls a hook, and with what. Only for run.sh, which has its options:
 //   --hook=NAME[:TEXT]  print each call of NAME (that prints TEXT), and let 'effects' below change something
 //   --stop=NAME[:TEXT]  the same, and end there: what would follow needs more than a test
-//   --on=SWITCH         a variable of Ftl::Plugin
+//   --on=TOPIC          turns a topic on; also --on=exact_words, --on=classes.overrider and two more members of a topic
 #pragma once
 #include <type_traits>
 #include <utility>
@@ -19,8 +19,8 @@ struct PluginParser : Parser {
     Expr* null_of(Ftl::Type* t) { return cast(int_lit(0, long_type), ptr(t)); }
     void no_body(Func* f) { f->body = block_of({}, {}); }
     Ftl::Type* own_float128() {
-        if (!Plugin::float128) Plugin::float128 = arena().make<Ftl::Type>(*sf_type(S___ftl_f128));
-        return Plugin::float128;
+        if (!Plugin::float128.own) Plugin::float128.own = arena().make<Ftl::Type>(*sf_type(S___ftl_f128));
+        return Plugin::float128.own;
     }
     Expr* builtin(i64 n) { return next(), parse_args(), number(n); }
     Func* hooked(Func* f) {
@@ -73,30 +73,66 @@ template <class T> void show(String& o, const T& v) {
 }
 
 // What a hook does here besides being printed, and only if it is watched.
-constexpr Plugin::Hooks effects = {
-    .options = [](Options&) { hook_test.say("cxx_year " + std::to_string(Plugin::cxx_year)); },
+template <class T> constexpr T effects{};
+Expr* zero(Parser& p, SrcLoc) { return PluginParser::of(p).number(0); }
+template <> constexpr Plugin::Exceptions effects<Plugin::Exceptions> = {
+    .number = [](Parser&, int id) { return id + 1000; },
+    .may_raise = [](Parser&, const Func*) { return true; },
+};
+template <> constexpr Plugin::LibraryExceptions effects<Plugin::LibraryExceptions> = {
+    .thrown = [](Parser& p, Var*, Ftl::Type*, SrcLoc loc) { return zero(p, loc); },
+    .rethrow = zero,
+    .begin_catch = zero,
+    .caught = [](Parser& p, Ftl::Type* base, SrcLoc) { return PluginParser::of(p).null_of(base); },
+    .end_catch = zero,
+    .hold = [](Parser& p, Expr*, SrcLoc loc) { return zero(p, loc); },
+    .release = [](Parser& p, Expr*, SrcLoc loc) { return zero(p, loc); },
+    .held = [](Parser&, Expr* obj, SrcLoc) { return obj; },
+    .rethrow_held = [](Parser& p, Expr*, Ftl::Type*, SrcLoc loc) { return zero(p, loc); },
+};
+template <> constexpr Plugin::Driver effects<Plugin::Driver> = {
+    .options = [](Options&, i64 cxx_year) { hook_test.say("cxx_year " + std::to_string(cxx_year)); },
+};
+template <> constexpr Plugin::Source effects<Plugin::Source> = {
     .attribute = [](const LexResult&, StringView name, usize) -> u32 { return name == "hooked" ? 7 : 0; },
     .attributed = [](Parser&, const Func*, const StructDef*, u32, u32 v) { hook_test.say("value " + std::to_string(v)); },
-    .function_var = [](Parser& p, i64 id) { return PluginParser::of(p).stand_in(id); },
-    .function_of = [](const Ftl::Program&, const Var* v) -> i64 {
-        const auto f = hook_test.functions.find(v);
-        return f == hook_test.functions.end() ? 0 : f->second;
-    },
-    .call = [](Parser& p, Func* f, Vec<Expr*>&, SrcLoc) -> Expr* {
+};
+template <> constexpr Plugin::Whole effects<Plugin::Whole> = {
+    .finish = [](Parser& p) { return PluginParser::of(p).read_again(), false; },
+};
+template <> constexpr Plugin::Calls effects<Plugin::Calls> = {
+    .target = [](Parser& p, Func* f, SrcLoc) { return PluginParser::of(p).hooked(f); },
+    .make = [](Parser& p, Func* f, Vec<Expr*>&, SrcLoc) -> Expr* {
         return interner().name(f->name) == "answer" ? PluginParser::of(p).number(42) : nullptr;
     },
-    .callee = [](Parser& p, Func* f, SrcLoc) { return PluginParser::of(p).hooked(f); },
     .builtin = [](Parser& p, StringView name, SrcLoc) -> Expr* {
         return name == "__builtin_popcount" ? PluginParser::of(p).builtin(70) : nullptr;
     },
     .stdio = [](Parser& p, StringView, Vec<Expr*>&, SrcLoc, Expr*& made) { return made = PluginParser::of(p).number(0), true; },
+};
+template <> constexpr Plugin::FunctionPointers effects<Plugin::FunctionPointers> = {
+    .variable = [](Parser& p, i64 id) { return PluginParser::of(p).stand_in(id); },
+    .number = [](const Ftl::Program&, const Var* v) -> i64 {
+        const auto f = hook_test.functions.find(v);
+        return f == hook_test.functions.end() ? 0 : f->second;
+    },
     .dispatcher = [](Parser& p, Func* d, Ftl::Type*, const String&, bool, const UnorderedMap<Func*, Vec<Ftl::Type*>>&) {
         return !d->body && (PluginParser::of(p).no_body(d), true);
     },
-    .finish_classes = [](Parser& p) { PluginParser::of(p).one_overrider(); },
-    .exc_number = [](Parser&, int id) { return id + 1000; },
-    .may_raise = [](Parser&, const Func*) { return true; },
-    .callable = [](Parser& p, Ftl::Type*, Ftl::Type*, i64 number) { return PluginParser::of(p).number(-number); },
+    .position = [](const IR::Module&, i64) -> i64 { return 0; },
+};
+template <> constexpr Plugin::ObjectLink effects<Plugin::ObjectLink> = {
+    .files = [](Options&, const std::function<int(const char*, const std::function<int()>&)>&, int& status) {
+        return status = 5, true;
+    },
+};
+template <> constexpr Plugin::Classes effects<Plugin::Classes> = {
+    .finish = [](Parser& p) { PluginParser::of(p).one_overrider(); },
+};
+template <> constexpr Plugin::Callables effects<Plugin::Callables> = {
+    .value = [](Parser& p, Ftl::Type*, Ftl::Type*, i64 number) { return PluginParser::of(p).number(-number); },
+};
+template <> constexpr Plugin::Abi effects<Plugin::Abi> = {
     .place_virtual_bases = [](Parser&, Ftl::Type* cls, u32& align, u32, u32) {
         u32 end = cls->sd->nvsize = cls->sd->dsize;
         for (VBase& v : cls->sd->vbases) {
@@ -107,59 +143,35 @@ constexpr Plugin::Hooks effects = {
     },
     .virtual_base = [](Parser& p, Expr* obj, const VBase& v) { return PluginParser::of(p).part_at(obj, v.offset, v.ty); },
     .delete_object = [](Parser&, Ftl::Type*, Var*, Expr* usual, SrcLoc) { return usual; },
-    .float128_type = [](Parser& p) { return PluginParser::of(p).own_float128(); },
+};
+template <> constexpr Plugin::Library effects<Plugin::Library> = {
     .unit = [](bool, bool, Vec<String>*, String& macros) { macros += "#define HOOKED 1\n"; },
-    .of_library = [](const Parser& p, const Entry* e) {
+    .owns = [](const Parser& p, const Entry* e) {
         return e && e->kind == EntryKind::Func && static_cast<const Func*>(e->p)->runtime && !static_cast<const PluginParser&>(p).in_runtime();
     },
-    .beside_library = [](Parser&, Func* f, const Entry&) { return f; },
-    .exc_thrown = [](Parser& p, Var*, Ftl::Type*, SrcLoc) { return PluginParser::of(p).number(0); },
-    .exc_rethrow = [](Parser& p, SrcLoc) { return PluginParser::of(p).number(0); },
-    .exc_count = [](Parser& p, Expr*, bool, SrcLoc) { return PluginParser::of(p).number(0); },
-    .exc_begin_catch = [](Parser& p, SrcLoc) { return PluginParser::of(p).number(0); },
-    .exc_end_catch = [](Parser& p, SrcLoc) { return PluginParser::of(p).number(0); },
-    .exc_caught = [](Parser& p, Ftl::Type* base, SrcLoc) { return PluginParser::of(p).null_of(base); },
-    .exc_held = [](Parser&, Expr* obj, SrcLoc) { return obj; },
-    .finish = [](Parser& p) { return PluginParser::of(p).read_again(), false; },
-    .link_objects = [](Options&, const std::function<int(const char*, const std::function<int()>&)>&, int& status) {
-        return status = 5, true;
-    },
-    .function_at = [](const IR::Module&, i64) -> i64 { return 0; },
+    .beside = [](Parser&, Func* f, const Entry&) { return f; },
+};
+template <> constexpr Plugin::Float128 effects<Plugin::Float128> = {
+    .type = [](Parser& p) { return PluginParser::of(p).own_float128(); },
 };
 
-// A hook that isn't watched does what it does without a plugin; those that have to be there return null.
-template <auto M, class F> struct Watched;
-template <auto M, class R, class... A> struct Watched<M, R (*)(A...)> {
-    static inline const char* name;
+// A hook that isn't watched does what it does without a plugin; those that have to be there have their effect, or return null.
+template <class T, auto M, bool must, class R, class... A> struct WatchedCall {
+    static inline String name;
     static R call(A... a) {
         static bool inside;  // (printing a type may ask the hook again)
         const bool watched = !inside && hook_test.watched(name);
         Override now(inside, true);
         if (String args; watched) (show(args, a), ...), hook_test.called(name, args);
-        constexpr auto effect = effects.*M, usual = Plugin::Hooks{}.*M;
-        if (effect && (watched || !usual)) return effect(a...);
-        if (usual) return usual(a...);
+        if (constexpr auto effect = (effects<T>.*M).f; effect && (watched || must)) return effect(a...);
         if constexpr (!std::is_void_v<R>) return R{};
     }
 };
-#define HOOK(NAME)                                                                             \
-    Watched<&Plugin::Hooks::NAME, decltype(Plugin::Hooks::NAME)>::name = #NAME;                \
-    h.NAME = Watched<&Plugin::Hooks::NAME, decltype(Plugin::Hooks::NAME)>::call;
-#define HOOKS(X)                                                                                                       \
-    X(options) X(flags) X(key) X(tokens) X(attribute) X(attributed) X(declared) X(elsewhere) X(put_function)           \
-    X(function_var) X(function_of) X(call) X(callee) X(builtin) X(stdio) X(complex) X(complex_type) X(complex_make)    \
-    X(to_complex) X(complex_function) X(call_variadic) X(next_argument) X(dispatcher) X(named) X(member) X(instance)   \
-    X(specialized) X(late_value) X(type_info) X(instantiate) X(instantiate_function) X(instantiate_template)           \
-    X(instantiated) X(store_class) X(class_place) X(finish_classes) X(exc_alloc) X(exc_number) X(exc_current)          \
-    X(exc_finish) X(may_raise) X(callable) X(callable_entry) X(place_virtual_bases) X(primary_base) X(new_slot)        \
-    X(virtual_base) X(pass_tables) X(enter_tables) X(part) X(adjusted_this) X(type_id) X(delete_object) X(caught_base) \
-    X(static_guard) X(labelled) X(has_member_pointer) X(member_nulls) X(member_data) X(member_call) X(member_cast)     \
-    X(load_member) X(store_member) X(null_members) X(float128_type) X(retyped) X(exact_decltype) X(exact_size)         \
-    X(exact_value) X(exact_auto) X(exact_constraints) X(unit) X(predefined) X(std_handle) X(ordering_kind)             \
-    X(ordering_in) X(ordering_out) X(builtin_function) X(of_library) X(beside_library) X(exc_thrown) X(exc_rethrow)    \
-    X(exc_count) X(exc_begin_catch) X(exc_end_catch) X(exc_caught) X(exc_held) X(exc_rethrow_held) X(exc_bad_typeid)   \
-    X(finished) X(start_code) X(finish) X(globals) X(functions) X(global_addr) X(function_addr) X(constant_load)       \
-    X(object) X(link_objects) X(link) X(code) X(thread_local_call) X(stays_call) X(live) X(image) X(function_at)
+template <class T, auto M, class F> struct Watched;
+template <class T, auto M, class R, class... A> struct Watched<T, M, Plugin::Hook<R(A...)>> : WatchedCall<T, M, false, R, A...> {};
+template <class T, auto M, class R, class... A> struct Watched<T, M, Plugin::Must<R(A...)>> : WatchedCall<T, M, true, R, A...> {};
+#define TOPIC(NAME, TYPE) using T = Plugin::TYPE; T& t = h.NAME; const String topic = #NAME ".";
+#define HOOK(NAME) Watched<T, &T::NAME, decltype(T::NAME)>::name = topic + #NAME, t.NAME = Watched<T, &T::NAME, decltype(T::NAME)>::call;
 
 bool hook_option(Options&, int, char** argv, int& i) {
     const StringView a = argv[i];
@@ -172,39 +184,224 @@ bool hook_option(Options&, int, char** argv, int& i) {
     }
     if (!a.starts_with("--on=")) return false;
     hook_test.on.push_back(String(a.substr(5)));
-    bool* const flags[] = {&Plugin::fn_addresses, &Plugin::dynamic_image, &Plugin::class_tables, &Plugin::itanium,
-        &Plugin::other_std, &Plugin::objects, &Plugin::other_malloc};
-    const char* const names[] = {"fn_addresses", "dynamic_image", "class_tables", "itanium", "other_std", "objects", "other_malloc"};
-    for (usize k = 0; k < 7; ++k)
-        if (a.substr(5) == names[k]) *flags[k] = true;
-    if (a == "--on=image_headers") Plugin::image_headers = 1;
+    const Pair<const char*, bool*> topics[] = {
+        {"function_pointers", &Plugin::function_pointers.on}, {"shared", &Plugin::shared.on}, {"objects", &Plugin::objects.on},
+        {"names", &Plugin::names.on}, {"instantiation", &Plugin::instantiation.on}, {"classes", &Plugin::classes.on},
+        {"callables", &Plugin::callables.on}, {"exceptions", &Plugin::exceptions.on}, {"abi", &Plugin::abi.on},
+        {"member_pointers", &Plugin::member_pointers.on}, {"library", &Plugin::library.on}, {"library_exceptions", &Plugin::library_exceptions.on},
+        {"float128", &Plugin::float128.on},
+        {"whole.other_malloc", &Plugin::whole.other_malloc},
+    };
+    for (const auto& [name, on] : topics)
+        if (a.substr(5) == name) *on = true;
+    if (a == "--on=whole.image_headers") Plugin::whole.image_headers = 1;
     return true;
 }
 
 Plugin::Hooks watched_hooks() {
     Plugin::Hooks h;
-    h.option = hook_option;
-    HOOKS(HOOK)
+    h.driver.option = hook_option;
+    {
+        TOPIC(driver, Driver)
+        t.on = true;
+        HOOK(options)
+        HOOK(flags)
+        HOOK(key)
+    }
+    {
+        TOPIC(source, Source)
+        t.on = true;
+        HOOK(tokens)
+        HOOK(attribute)
+        HOOK(attributed)
+    }
+    {
+        TOPIC(whole, Whole)
+        t.on = true;
+        HOOK(finish)
+        HOOK(finished)
+        HOOK(start_code)
+        HOOK(globals)
+        HOOK(functions)
+        HOOK(link)
+        HOOK(code)
+        HOOK(image)
+    }
+    {
+        TOPIC(calls, Calls)
+        t.on = true;
+        HOOK(target)
+        HOOK(make)
+        HOOK(builtin)
+        HOOK(stdio)
+    }
+    {
+        TOPIC(function_pointers, FunctionPointers)
+        HOOK(put)
+        HOOK(variable)
+        HOOK(number)
+        HOOK(dispatcher)
+        HOOK(call_variadic)
+        HOOK(next_argument)
+        HOOK(address)
+        HOOK(constant_load)
+        HOOK(position)
+    }
+    {
+        TOPIC(shared, Shared)
+        HOOK(declared)
+        HOOK(elsewhere)
+        HOOK(address)
+        HOOK(live)
+        HOOK(thread_local_call)
+        HOOK(stays_call)
+    }
+    {
+        TOPIC(objects, Objects)
+        HOOK(write)
+    }
+    {
+        TOPIC(object_link, ObjectLink)
+        t.on = true;
+        HOOK(files)
+    }
+    {
+        TOPIC(names, Names)
+        HOOK(type)
+        HOOK(inline_member)
+        HOOK(static_member)
+        HOOK(function_instance)
+        HOOK(variable_instance)
+        HOOK(constant_instance)
+        HOOK(constant_object)
+        HOOK(specialized)
+        HOOK(late_value)
+        HOOK(type_info)
+    }
+    {
+        TOPIC(instantiation, Instantiation)
+        HOOK(declaration)
+        HOOK(function)
+        HOOK(instance)
+        HOOK(specialization)
+        HOOK(asked)
+        HOOK(asked_member)
+    }
+    {
+        TOPIC(classes, Classes)
+        HOOK(store)
+        HOOK(place)
+        HOOK(finish)
+    }
+    {
+        TOPIC(callables, Callables)
+        HOOK(value)
+        HOOK(entry)
+    }
+    {
+        TOPIC(exceptions, Exceptions)
+        HOOK(alloc)
+        HOOK(number)
+        HOOK(may_raise)
+        HOOK(current)
+        HOOK(finish)
+    }
+    {
+        TOPIC(abi, Abi)
+        HOOK(place_virtual_bases)
+        HOOK(primary_base)
+        HOOK(new_slot)
+        HOOK(virtual_base)
+        HOOK(pass_tables)
+        HOOK(enter_tables)
+        HOOK(part)
+        HOOK(adjusted_this)
+        HOOK(caught_base)
+        HOOK(type_id)
+        HOOK(delete_object)
+        HOOK(static_guard)
+        HOOK(labelled)
+    }
+    {
+        TOPIC(member_pointers, MemberPointers)
+        HOOK(inside)
+        HOOK(nulls)
+        HOOK(put)
+        HOOK(call)
+        HOOK(cast)
+        HOOK(load)
+        HOOK(store)
+        HOOK(set_null)
+    }
+    {
+        TOPIC(exact_words, ExactWords)
+        HOOK(lost)
+        HOOK(decltype_)
+        HOOK(array_size)
+        HOOK(argument)
+        HOOK(auto_)
+        HOOK(constraints)
+    }
+    {
+        TOPIC(library, Library)
+        HOOK(opened)
+        HOOK(unit)
+        HOOK(predefined)
+        HOOK(builtin_function)
+        HOOK(owns)
+        HOOK(beside)
+        HOOK(coroutine_handle)
+        HOOK(ordering_kind)
+        HOOK(ordering_in)
+        HOOK(ordering_out)
+    }
+    {
+        TOPIC(library_exceptions, LibraryExceptions)
+        HOOK(thrown)
+        HOOK(rethrow)
+        HOOK(begin_catch)
+        HOOK(caught)
+        HOOK(end_catch)
+        HOOK(hold)
+        HOOK(release)
+        HOOK(held)
+        HOOK(rethrow_held)
+        HOOK(bad_typeid)
+    }
+    {
+        TOPIC(complex_types, ComplexTypes)
+        t.on = true;
+        HOOK(is)
+        HOOK(type)
+        HOOK(make)
+        HOOK(convert)
+        HOOK(function)
+    }
+    {
+        TOPIC(float128, Float128)
+        HOOK(type)
+        HOOK(retyped)
+    }
     return h;
 }
 const Plugin::Hooks test_hooks = watched_hooks();
 
 bool hook_on(StringView name) { return any_of(hook_test.on, [&](const String& s) { return s == name; }); }
 
-// --on=naming: the template 'exact' is read once more.
+// --on=exact_words: the template 'exact' is read once more.
 void PluginParser::read_again() {
-    auto* td = static_cast<TemplateDef*>(hook_on("naming") ? named("exact", EntryKind::Template) : nullptr);
+    auto* td = static_cast<TemplateDef*>(hook_on("exact_words") ? named("exact", EntryKind::Template) : nullptr);
     if (!td || std::exchange(hook_test.done, true)) return;
-    Override naming(Plugin::naming, td);
+    Override naming(Plugin::exact_words.on, td);
     build_pattern(td);
 }
-// --on=overrider: the call in a table of 'whole' that goes to its function.
+// --on=classes.overrider: the call in a table of 'whole' that goes to its function.
 void PluginParser::one_overrider() {
-    auto* c = static_cast<Ftl::Type*>(hook_on("overrider") ? named("whole", EntryKind::Type) : nullptr);
+    auto* c = static_cast<Ftl::Type*>(hook_on("classes.overrider") ? named("whole", EntryKind::Type) : nullptr);
     if (!c || std::exchange(hook_test.done, true)) return;
     Func* f = c->sd->vtable[0];
     const Plugin::Overrider one{c, f, c->sd->vbases[0].offset, 0};
-    Override overrider(Plugin::overrider, &one);
+    Override overrider(Plugin::classes.overrider, &one);
     build_dispatcher(f, dispatcher_of(f));
     hook_test.say("overrider of " + String(interner().name(c->sd->name)));
 }

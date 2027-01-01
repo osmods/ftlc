@@ -6,7 +6,7 @@ void ftlx_unit_mode(Options& o) {
     d.libs.clear();
     ftlx_system_libraries(d);
     if (d.none) Ftl::fatal("-fobject-code: not with -nostdlib for now");
-    d.unit = d.shared = o.link.pie = o.link.fn_addresses = Ftl::Plugin::class_tables = Ftl::Plugin::objects = true;
+    d.unit = d.shared = o.link.pie = o.link.fn_addresses = Ftl::Ftlx::class_tables = Ftl::Plugin::objects.on = true;
     ftlx_switches(d);
 }
 

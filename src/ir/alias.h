@@ -46,6 +46,11 @@ class AliasInfo {
     }
     [[nodiscard]] bool is_local_class(i32 c) const { return c != unknown_class && local_[c] == 1; }
     [[nodiscard]] bool is_result_class(i32 c) const { return c != unknown_class && local_[c] == 2; }
+#if FTLC_CUDA
+    [[nodiscard]] bool frozen(i32 c) const {
+        return static_cast<usize>(c) < frozen_.size() && frozen_[static_cast<usize>(c)];
+    }
+#endif
     [[nodiscard]] static u64 class_bit(i32 c) { return u64{1} << (1 + (c - 1) % 62); }
     static constexpr u64 vec_buffer_bit = u64{1} << 63;
     [[nodiscard]] u64 roots_of(const Inst* addr) const {
@@ -113,6 +118,12 @@ class AliasInfo {
     Vec<i64> class_stride_;
     mutable Vec<u8> arg_based_;
     Vec<u8> local_;
+#if FTLC_CUDA
+    Vec<u8> frozen_;
+    void find_unchanged(const Module& m);
+    void find_frozen();
+    void hide_shared(const Module& m);
+#endif
     void compute_roots() const;
     void compute_arg_based() const;
     mutable Vec<Inst*> combos_;

@@ -1,7 +1,7 @@
-// itanium: classes as g++ and clang have them.
-//: --on=itanium --hook=place_virtual_bases:whole --hook=virtual_base:whole
-//= place_virtual_bases whole
-//= virtual_base (whole)
+// The forms of g++ and clang: abi, member_pointers; and float128.
+//: --on=abi --hook=abi.place_virtual_bases:whole --hook=abi.virtual_base:whole
+//= abi.place_virtual_bases whole
+//= abi.virtual_base (whole)
 //= 24 5
 extern "C" int printf(const char*, ...);
 struct base {
@@ -14,18 +14,18 @@ int main() {
     whole w;
     printf("%d %d\n", int(sizeof(w)), int(w.a));
 }
-//: --on=itanium --stop=primary_base:whole
-//= primary_base whole
-//: --on=itanium --stop=pass_tables
-//= pass_tables whole (whole*)
-//: --on=itanium --stop=enter_tables:last
-//= enter_tables last (last) __tmp
-//: --on=itanium --stop=part
-//= part __tmp (base)
-//: --on=itanium --on=class_tables --on=overrider --stop=adjusted_this
-//= adjusted_this this
-//: --on=itanium --stop=delete_object
-//= delete_object base __tmp (void)
+//: --on=abi --stop=abi.primary_base:whole
+//= abi.primary_base whole
+//: --on=abi --stop=abi.pass_tables
+//= abi.pass_tables whole (whole*)
+//: --on=abi --stop=abi.enter_tables:last
+//= abi.enter_tables last (last) __tmp
+//: --on=abi --stop=abi.part
+//= abi.part __tmp (base)
+//: --on=abi --on=classes --on=classes.overrider --stop=abi.adjusted_this
+//= abi.adjusted_this this
+//: --on=abi --stop=abi.delete_object
+//= abi.delete_object base __tmp (void)
 struct base {
     virtual base* f() { return this; }
     virtual ~base() {}
@@ -47,8 +47,8 @@ int main() {
         return b.a - 1;
     }
 }
-//: --on=itanium --stop=caught_base
-//= caught_base __tmp __tmp
+//: --on=abi --stop=abi.caught_base
+//= abi.caught_base __tmp __tmp
 struct base {};
 int main() {
     try {
@@ -57,8 +57,8 @@ int main() {
         return b == nullptr;
     }
 }
-//: --on=itanium --hook=new_slot:below
-//= new_slot below::f above::f
+//: --on=abi --hook=abi.new_slot:below
+//= abi.new_slot below::f above::f
 struct above {
     virtual int f() { return 1; }
 };
@@ -66,12 +66,12 @@ struct below : above {
     int f() override { return 0; }
 };
 int main() { return below().f(); }
-//: --on=itanium --stop=type_id
-//= type_id int std::type_info
+//: --on=abi --stop=abi.type_id
+//= abi.type_id int std::type_info
 #include <typeinfo>
 int main() { return typeid(int) == typeid(long); }
-//: --on=itanium --stop=static_guard
-//= static_guard once.0 once.0.guard (void) (void)
+//: --on=abi --stop=abi.static_guard
+//= abi.static_guard once.0 once.0.guard (void) (void)
 struct C {
     int n;
     C(int x) : n(x) {}
@@ -80,15 +80,15 @@ int main(int argc, char**) {
     static C once(argc);
     return once.n - 1;
 }
-//: --on=itanium --hook=labelled
-//= labelled f
+//: --on=abi --hook=abi.labelled
+//= abi.labelled f
 int f() asm("other_name");
 int f() { return 0; }
 int main() { return f(); }
-//: --on=itanium --hook=has_member_pointer:Holder --stop=member_nulls:Holder
-//= member_nulls (Holder)
-//: --on=itanium --stop=null_members
-//= null_members struct Holder
+//: --on=member_pointers --hook=member_pointers.inside:Holder --stop=member_pointers.nulls:Holder
+//= member_pointers.nulls (Holder)
+//: --on=member_pointers --stop=member_pointers.set_null
+//= member_pointers.set_null struct Holder
 struct Holder {
     int a;
     int Holder::*p;
@@ -97,12 +97,12 @@ int main() {
     Holder h = {};
     return (new Holder())->a + h.a;
 }
-//: --on=itanium --stop=member_data
-//= member_data data (int (C::*)())
-//: --on=itanium --stop=member_call
-//= member_call (int(C*) C::*) int (C::*)()
-//: --on=itanium --stop=member_cast
-//= member_cast (int (C::*)()) int (Both::*)()
+//: --on=member_pointers --stop=member_pointers.put
+//= member_pointers.put data (int (C::*)())
+//: --on=member_pointers --stop=member_pointers.call
+//= member_pointers.call (int(C*) C::*) int (C::*)()
+//: --on=member_pointers --stop=member_pointers.cast
+//= member_pointers.cast (int (C::*)()) int (Both::*)()
 struct C {
     int a;
     int f() { return a; }
@@ -115,10 +115,10 @@ int (C::*data)() = &C::f;
 int call(C* c, int (C::*m)()) { return (c->*m)(); }
 int (Both::*converted(int (C::*m)()))() { return m; }
 int main() {}
-//: --on=itanium --stop=load_member
-//= load_member int struct C::* false
-//: --on=itanium --stop=store_member
-//= store_member int struct C::* false
+//: --on=member_pointers --stop=member_pointers.load
+//= member_pointers.load int struct C::* false
+//: --on=member_pointers --stop=member_pointers.store
+//= member_pointers.store int struct C::* false
 struct C {
     int a;
 };
@@ -129,8 +129,8 @@ int main() {
     store(&C::a);
     return load() == nullptr;
 }
-//: --on=itanium --hook=float128_type --stop=retyped
-//= float128_type
-//= retyped (__float128) __float128
+//: --on=float128 --hook=float128.type --stop=float128.retyped
+//= float128.type
+//= float128.retyped (__float128) __float128
 __float128 x = 1;
 int main() { return x + _Float128(1) == 2; }

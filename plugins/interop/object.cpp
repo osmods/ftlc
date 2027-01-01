@@ -71,7 +71,7 @@ void ftlx_write_object(IR::Module& m, Image& img, bool cxx, const char* path) {
     erase_if(ext(m).slots, [&](const Ftlx::Slot& s) { return !live[s.global]; });
     img.link.pie = true;
     Ftlx::ObjectOut info;
-    Ftlx::ObjectHead{String(ftlc_public_version) + (cxx && Plugin::itanium ? "-gnu" : ""), ext(m).inside, m.isa, cxx != 0, Ftlx::dyn.system, Ftlx::dyn.unit_level}.write(info);
+    Ftlx::ObjectHead{String(ftlc_public_version) + (cxx && Ftlx::itanium ? "-gnu" : ""), ext(m).inside, m.isa, cxx != 0, Ftlx::dyn.system, Ftlx::dyn.unit_level}.write(info);
     FtlxElfObject{m, img, funcs, live, info.s}.run(path);
 }
 

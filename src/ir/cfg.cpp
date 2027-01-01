@@ -600,6 +600,12 @@ Block* split_edge(Function& f, Block* b, usize k) {
     return mid;
 }
 
+#if FTLC_CUDA
+Block* split_edge(Function& f, Block* from, Block* to) {
+    return split_edge(f, from, static_cast<usize>(find(from->succs, to) - from->succs.begin()));
+}
+
+#endif
 namespace {
 Vec<f64> solve_edge_counts(Function& f, Vec<u32>& at) {
     usize nb = f.blocks.size();

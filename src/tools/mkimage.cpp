@@ -7,10 +7,18 @@
 #include "front/libimage.cpp"
 #include "front/unsupported.cpp"
 #include "runtime_embed.cpp"
+#if FTLC_CUDA
+#include "own_files_embed.cpp"
+#endif
 #if defined(FTLC_PLUGINS)
 #define FTLC_PLUGIN_SUPPORT(name, text) \
     namespace { const Ftl::PluginSupportText ftlc_plugin_support_##name{#name, text}; }
 #include "ftlc_plugin_supports.inc"
+#endif
+#if FTLC_CUDA
+
+const Ftl::Own::File* Ftl::Own::cuda_file(StringView) { return nullptr; }
+const Ftl::Own::File* Ftl::Cuda::embedded_files(usize* n) { return *n = 0, nullptr; }
 #endif
 
 namespace {

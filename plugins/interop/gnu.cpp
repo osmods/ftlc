@@ -11,12 +11,12 @@ void PluginParser::ftlx_other_form(Func* f) {
     if (Ftlx::dyn.libs.empty() || f->body || f->lazy || !f->referenced || f->runtime || !cxx()) return;
     String n = ftlx_own_name(f);
     if (n.empty()) return;
-    n = n.substr(0, n.rfind('@') + 1) + ftlc_public_version + (Plugin::itanium ? "" : "-gnu");
-    const String symbol = Plugin::itanium ? String() : ftlx_gnu_symbol(f);
+    n = n.substr(0, n.rfind('@') + 1) + ftlc_public_version + (Ftlx::itanium ? "" : "-gnu");
+    const String symbol = Ftlx::itanium ? String() : ftlx_gnu_symbol(f);
     for (const Ftlx::Library& l : Ftlx::dyn.libs)
         if (l.defines.contains(n) || (!symbol.empty() && l.defines.contains(symbol)))
             fatal(f->loc, "'{}' is in '{}', which was built with -fabi={}, and this file with -fabi={}: build both with the same", signature(f),
-                l.path, Plugin::itanium ? "ftlc" : "gnu", Plugin::itanium ? "gnu" : "ftlc");
+                l.path, Ftlx::itanium ? "ftlc" : "gnu", Ftlx::itanium ? "gnu" : "ftlc");
 }
 
 // The place of f in the tables of its class: upstream's number, and one more for a destructor before it.
@@ -97,7 +97,7 @@ Var* PluginParser::ftlx_gnu_type_info(Type* t) {
 // leaves out the '*' in front of a name that only this file knows.
 Expr* PluginParser::ftlx_gnu_typeid(Type* t, Type* as, SrcLoc loc) {
     Expr* at = cast(addr_of(var_ref(ftlx_gnu_type_info(t), loc)), ptr(long_type));
-    if (Plugin::other_std) return un(ExprKind::Deref, as, cast(at, ptr(as)));
+    if (Ftlx::other_std) return un(ExprKind::Deref, as, cast(at, ptr(as)));
     if (!exchange(ext().gnu_name_done_, true))
         for (Func* f : as->sd->methods) {
             if (interner().name(f->method) != "name") continue;
@@ -822,11 +822,11 @@ Expr* PluginParser::ftlx_gnu_delete(Type* t, Var* p, Expr* old, SrcLoc loc) {
 // name, which is what upstream's arithmetic goes by, while types are the same if their records are.
 Type* PluginParser::ftlx_float128() {
     Type* f = sf_type(S___ftl_f128);
-    if (Plugin::float128) return Plugin::float128;
-    Plugin::float128 = arena().make<Type>();
-    Plugin::float128->kind = f->kind, Plugin::float128->size = f->size, Plugin::float128->align = f->align;
-    Plugin::float128->sd = arena().make<StructDef>(*f->sd);
-    return Plugin::float128;
+    if (Plugin::float128.own) return Plugin::float128.own;
+    Plugin::float128.own = arena().make<Type>();
+    Plugin::float128.own->kind = f->kind, Plugin::float128.own->size = f->size, Plugin::float128.own->align = f->align;
+    Plugin::float128.own->sd = arena().make<StructDef>(*f->sd);
+    return Plugin::float128.own;
 }
 Expr* PluginParser::ftlx_as(Expr* e, Type* t) {
     if (!is_sf(e->ty) || e->ty->sd->name != t->sd->name) return e;  // (a comparison's result)

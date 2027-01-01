@@ -25,8 +25,10 @@ for f in "${@:-"!(hook-tests).c*"}"; do for f in $f; do
   done < "$f"; all
 done; done
 if [ $# = 0 ]; then  # every hook has a case
-  hooks=$(sed -n 's/^    [A-Za-z].*(\*\([a-z_0-9]*\))(.*/\1/p' ../../src/plugin/hooks.h)
-  for h in $hooks; do [ $h = option ] || grep -qE -- "^//:.*--(hook|stop)=$h( |:|$)" !(hook-tests).c* || bad "no case for $h"; done
+  # (TOPIC.NAME: the line after a topic's struct has its name)
+  hooks=$(awk '{sub(/ *\/\/.*/, "")} /^struct /{n = 0} /^ .*> +[a-z_0-9]+;$|^        [a-z_0-9]+;$/{sub(";", ""); h[n++] = $NF}
+    /^FTLC_TOPIC /{sub(";", "", $3); for (i = 0; i < n; ++i) print $3 "." h[i]}' ../../src/plugin/hooks.h)
+  for h in $hooks; do [ $h = driver.option ] || grep -qE -- "^//:.*--(hook|stop)=$h( |:|$)" !(hook-tests).c* || bad "no case for $h"; done
   echo "$(wc -w <<< "$hooks") hooks"
 fi
 echo "$ran runs, $failed failed"; [ $failed = 0 ]

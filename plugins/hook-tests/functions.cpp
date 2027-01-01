@@ -1,15 +1,15 @@
-// fn_addresses: pointers to functions are addresses.
-//: --on=fn_addresses --stop=put_function
-//= put_function table
+// function_pointers: a pointer to a function is its address.
+//: --on=function_pointers --stop=function_pointers.put
+//= function_pointers.put table
 int one(int x) { return x; }
 int (*table)(int) = one;
 int main() {}
-//: --on=fn_addresses --hook=function_var --stop=function_of:hooked_function
-//= function_var
-//= function_of hooked_function
-//: --on=fn_addresses --hook=function_var --stop=function_at
-//= function_var
-//= function_at
+//: --on=function_pointers --hook=function_pointers.variable --stop=function_pointers.number:hooked_function
+//= function_pointers.variable
+//= function_pointers.number hooked_function
+//: --on=function_pointers --hook=function_pointers.variable --stop=function_pointers.position
+//= function_pointers.variable
+//= function_pointers.position
 int one(int x) { return x; }
 struct Entry {
     int (*f)(int);
@@ -20,28 +20,28 @@ int main(int argc, char**) {
     const Entry* p = &entry;
     return p[argc - 1].n - 1;
 }
-//: --on=fn_addresses --stop=function_addr
-//= function_addr int (*)(int)
+//: --on=function_pointers --stop=function_pointers.address
+//= function_pointers.address int (*)(int)
 int one(int x) { return x; }
 int (*table)(int);
 int main() { table = one; }
-//: --on=fn_addresses --stop=dispatcher:(int)
-//= dispatcher __ftl_fnptr_call<int(int)> int(int) int(int) false
+//: --on=function_pointers --stop=function_pointers.dispatcher:(int)
+//= function_pointers.dispatcher __ftl_fnptr_call<int(int)> int(int) int(int) false
 int (*table)(int);
 int main() { return table(0); }
-//: --on=fn_addresses --stop=constant_load -O2
-//= constant_load
+//: --on=function_pointers --stop=function_pointers.constant_load -O2
+//= function_pointers.constant_load
 int main(int argc, char** argv) {
     int s = 0;
     for (int i = 1; i < argc; ++i) s += argv[0][i];
     return s;
 }
-//: --on=fn_addresses --stop=call_variadic
-//= call_variadic (int (*)(const char*, ...)) int(const char*, ...)
+//: --on=function_pointers --stop=function_pointers.call_variadic
+//= function_pointers.call_variadic (int (*)(const char*, ...)) int(const char*, ...)
 int (*print)(const char*, ...);
 int main() { print("%d", 1); }
-//: --on=fn_addresses --stop=next_argument
-//= next_argument (char*) int
+//: --on=function_pointers --stop=function_pointers.next_argument
+//= function_pointers.next_argument (char*) int
 int sum(int n, ...) {
     __builtin_va_list ap;
     __builtin_va_start(ap, n);

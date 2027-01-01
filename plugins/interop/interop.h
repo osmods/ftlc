@@ -24,6 +24,15 @@ namespace Ftl::Ftlx {
 bool same_type(const Type* a, const Type* b);
 constexpr bool supported = target_is_x64 && target_os_linux;
 
+// How the program is compiled. ftlx_topics (interop.cpp) turns on what FTLC asks the plugin for it.
+inline bool fn_addresses = false;   // a pointer to a function is its address
+inline bool dynamic_image = false;  // what is written is linked with other files when it is loaded
+inline bool class_tables = false;   // an object, an exception and a callable hold the address of a record, not a number of the program
+inline bool itanium = false;        // classes, names and pointers to members are those of g++ and clang
+inline bool other_std = false;      // the C++ library is one of the program's headers, not FTLC's
+inline i64 cxx_year = 0;            // of -std=c++NN; 0: none was asked for
+inline bool inexact = false;        // not every word of the template being read was understood
+
 enum : u8 { ClsNone, ClsInteger, ClsSse, ClsSseUp, ClsX87, ClsMemory };
 
 // The program may assign stdin, stdout or stderr: stdio.cpp.
@@ -214,7 +223,7 @@ namespace Ftl::Ftlx {
 inline bool two_words(const Type* t) { return Plugin::is_member_function(t); }
 // -fabi=gnu: a pointer to a data member. Upstream's value is the place + 1, 0 is null; g++ has the place and -1. Again only memory and calls
 // from outside have g++'s; images of globals get it at the end (ftlx_finish).
-inline bool data_member(const Type* t) { return Plugin::itanium && t && t->mem_of && t->kind != TypeKind::Ptr; }
+inline bool data_member(const Type* t) { return Ftlx::itanium && t && t->mem_of && t->kind != TypeKind::Ptr; }
 inline bool has_data_member(const Type* t) {
     if (t->kind == TypeKind::Array) return t->base && t->count > 0 && has_data_member(t->base);
     if (!t->is_struct()) return data_member(t);

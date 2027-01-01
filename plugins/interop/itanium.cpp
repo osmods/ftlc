@@ -39,7 +39,7 @@ bool PluginParser::ftlx_gnu_nested(StructDef* outer, u32 ns) const { return oute
 
 // The names of std that have an abbreviation (they don't count among those seen).
 static const char* ftlx_gnu_std_template(u32 ns, StringView n) {
-    return ns != Plugin::std_ns ? nullptr : n == "allocator" ? "Sa" : n == "basic_string" ? "Sb" : nullptr;
+    return ns != Plugin::library.std_ns ? nullptr : n == "allocator" ? "Sa" : n == "basic_string" ? "Sb" : nullptr;
 }
 const char* PluginParser::ftlx_gnu_std_class(StructDef* sd) {
     const TemplateDef* td = sd->tmpl ? sd->tmpl : sd->spec_of;
@@ -51,7 +51,7 @@ const char* PluginParser::ftlx_gnu_std_class(StructDef* sd) {
     auto plain_char = [](const Type* t) { return t && t->kind == TypeKind::Char && !t->cv && !t->alt && !t->chr; };
     auto of_char = [&](const Type* t, StringView n) {
         TemplateDef* a = t && t->is_struct() && !t->cv ? t->sd->tmpl ? t->sd->tmpl : t->sd->spec_of : nullptr;
-        return a && t->sd->ns == Plugin::std_ns && interner().name(a->name) == n && args(t->sd) == 1 && plain_char(arg(t->sd, 0));
+        return a && t->sd->ns == Plugin::library.std_ns && interner().name(a->name) == n && args(t->sd) == 1 && plain_char(arg(t->sd, 0));
     };
     if (!plain_char(arg(sd, 0)) || !of_char(arg(sd, 1), "char_traits") || (args(sd) == 3 && !of_char(arg(sd, 2), "allocator"))) return nullptr;
     return (*name)[1];
@@ -66,7 +66,7 @@ bool PluginParser::ftlx_gnu_class_name(StructDef* sd, FtlxSymbol& o) {
     if (!name || sd->is_closure || sd->local_fn || sd->local_class ||
         (td ? td->runtime : !sd->user_class && (sd->complete || interner().name(name).starts_with("__ftl"))))
         return false;
-    if (td && sd->ns == Plugin::std_ns && !sd->outer)
+    if (td && sd->ns == Plugin::library.std_ns && !sd->outer)
         if (const char* s = ftlx_gnu_std_class(sd)) return o.r += s, true;
     String tag;
     if (const u32 own = ftlx_class_tag(sd, td)) {
@@ -275,7 +275,7 @@ bool PluginParser::ftlx_gnu_symbol_type(Type* t, FtlxSymbol& o) {
         }
         String m = mangle_plain(t);  // (__int128, long double, _Float16, ...)
         if (m != "n" && m != "o" && m != "e" && m != "DF128_" && m != "DF16_" && m != "DF16b") return false;
-        return o.r += Plugin::float128 && t->sd == Plugin::float128->sd ? "g" : m, true;
+        return o.r += Plugin::float128.own && t->sd == Plugin::float128.own->sd ? "g" : m, true;
     }
     if (!t->cv && !t->mem_of && t->alt && (t->kind == TypeKind::Float || (t->kind == TypeKind::Double && t->alt != 1)))  // (_Float32, _Float64, _Float32x)
         return o.r += t->kind == TypeKind::Float ? "DF32_" : t->alt == 2 ? "DF64_" : "DF32x", true;
@@ -487,12 +487,12 @@ String PluginParser::ftlx_gnu_symbol(Func* f, char part) {
     return o.r;
 }
 // The other name of a constructor or destructor: one function is both, unless the class has virtual bases.
-String PluginParser::ftlx_gnu_twin(Func* f) { return Plugin::itanium && cxx() && f->cls && (f->is_ctor || f->method == S_dtor) ? ftlx_gnu_symbol(f, '2') : String(); }
+String PluginParser::ftlx_gnu_twin(Func* f) { return Ftlx::itanium && cxx() && f->cls && (f->is_ctor || f->method == S_dtor) ? ftlx_gnu_symbol(f, '2') : String(); }
 // With virtual bases they are two: the one for a part of an object gets the address of its tables (g++'s VTT) as an argument after 'this' and
 // leaves the virtual bases alone. Inside ftlc's code
 // one function is both and gets that in two variables (ftlx_gnu_enter, ftlx_gnu_pass).
 bool PluginParser::ftlx_split(const Func* f) const {
-    return Plugin::itanium && f->cls && f->cls->is_struct() && (f->is_ctor || f->method == S_dtor) && !f->cls->sd->vbases.empty();
+    return Ftlx::itanium && f->cls && f->cls->is_struct() && (f->is_ctor || f->method == S_dtor) && !f->cls->sd->vbases.empty();
 }
 Expr* PluginParser::ftlx_call_with(Func* to, const Vec<Expr*>& args) {
     Expr* c = mk(ExprKind::Call, to->ty->base, SrcLoc{});
@@ -586,9 +586,9 @@ void PluginParser::ftlx_gnu_thunk(const FtlxThunk& x) {
             Func* d = ftlx_gnu_deleter({one.c, 0, nullptr}, 0);
             to = internal_func(interner().intern("__ftlx_thunk<" + name + ">"), void_type, {ptr(void_type)});
             Override in_to(fn_, to);
-            Plugin::overrider = &moved;
+            Plugin::classes.overrider = &moved;
             Expr* self = ftlx_gnu_adjusted(to->params[0], loc);
-            Plugin::overrider = nullptr;
+            Plugin::classes.overrider = nullptr;
             to->body = block_of({expr_stmt(call(d, {cast(self, ptr(void_type))}, loc), loc)}, loc);
             ftlx_gnu_offer(name, to, ftlx_everywhere(impl));
             continue;
@@ -597,7 +597,7 @@ void PluginParser::ftlx_gnu_thunk(const FtlxThunk& x) {
     }
 }
 Expr* PluginParser::ftlx_gnu_adjusted(Var* p, SrcLoc loc) {
-    const auto& one = static_cast<const FtlxOne&>(*Plugin::overrider);  // (ftlx_adjuster sets it)
+    const auto& one = static_cast<const FtlxOne&>(*Plugin::classes.overrider);  // (ftlx_adjuster sets it)
     auto moved = [&] { return bin(ExprKind::Add, long_type, cast(var_node(p, p->ty, loc), long_type), int_lit(one.delta, long_type)); };
     if (!one.vcall) return moved();
     auto load = [&](Expr* a) { return pun(deref(cast(a, ptr(long_type)), loc)); };
@@ -652,7 +652,7 @@ String PluginParser::ftlx_gnu_local(Func* f, u32 name, const Var* v) {
 // Code of any compiler may be the first to make the variable, so g++'s guard decides who does. done: sets ftlc's own guard, which has the
 // variable's place in the order of destruction; this module destroys it only if it made it.
 Expr* PluginParser::ftlx_gnu_static(u32 name, Var* v, Var* guard, Expr* init, Expr* done, SrcLoc loc) {
-    const String symbol = Plugin::itanium && Ftlx::dyn.system && !in_runtime() ? ftlx_gnu_local(fn_, name, v) : String();
+    const String symbol = Ftlx::itanium && Ftlx::dyn.system && !in_runtime() ? ftlx_gnu_local(fn_, name, v) : String();
     if (symbol.empty()) return comma(init, done);
     Var* g = new_global("__ftlx_guard<" + symbol + ">", long_type);
     g->referenced = g->written = true;

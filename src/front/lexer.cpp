@@ -122,6 +122,12 @@ static void finish_tokens(
     Vec<Pair<u8, String>> pack_stack;
     bool pack_unit_ended = false;
     static const u32 sym_tu_end = static_name("__ftl_tu_end");
+#if FTLC_CUDA
+    Vec<usize> unit_ends;
+    if (lex_options.unit_langs)
+        for (usize k = base; k < toks.size(); ++k)
+            if (toks[k].kind == Tok::Ident && toks[k].sym == sym_tu_end) unit_ends.push_back(k);
+#endif
     auto read_rank = [&](usize at) {
         const ProgramFiles* pf = lex_options.files;
         if (!pf || pf->out_at.empty()) return ~u32{0};
@@ -309,9 +315,19 @@ static void finish_tokens(
                     while (word < p.size() && (std::isalnum(u8(p[word])) || p[word] == '_')) ++word;
                     if (is_target_pragma(p.substr(0, word))) target_pragma(p.substr(0, word), p.substr(word));
                 }
+#if FTLC_CUDA
+                if ((p.starts_with("unroll ") || (Cuda::on() && p.starts_with("unroll("))) && r + 4 < toks.size()
+#else
                 if (p.starts_with("unroll ") && r + 4 < toks.size()
+#endif
                     && (toks[r + 4].kind == Tok::KwFor || toks[r + 4].kind == Tok::KwWhile
                         || toks[r + 4].kind == Tok::KwDo)) {
+#if FTLC_CUDA
+                    if (Cuda::on() && p.substr(6).find_first_not_of(" 0123456789") != StringView::npos) {
+                        put(toks[r]);
+                        continue;
+                    }
+#endif
                     u32 n = 0;
                     for (char c : p.substr(7))
                         n = c >= '0' && c <= '9' && n < 255 ? n * 10 + u32(c - '0') : n;
@@ -339,6 +355,10 @@ static void finish_tokens(
             StringView sv(spelling);
             Vec<Token> tk;
             RawLexer rl(sv, out, tk);
+#if FTLC_CUDA
+            if (const Vec<u8>* langs = lex_options.unit_langs)
+                rl.cxx = (*langs)[min(usize(std::ranges::lower_bound(unit_ends, r) - unit_ends.begin()), langs->size() - 1)];
+#endif
             rl.relex_number(at.loc(), sv);
             u32 b = u32(relexed_toks.size());
             if (tk.size() >= 2 && (tk[0].kind == Tok::IntLit || tk[0].kind == Tok::FloatLit) && !tk[0].spelling
@@ -959,6 +979,11 @@ void lex(StringView src, LexResult& out, bool lazy_bodies,
         pp.strings_own = u32(n_strings), pp.strings_from = lexed_strings;
         if (lex_options.files && !lazy_bodies) pp.start_program_files(lex_options.files);
         pp.run();
+#if FTLC_CUDA
+        const auto of_program = [&](const String& h) { return !pp.includes_library(h); };
+        out.includes.erase(std::remove_if(out.includes.begin() + isize(n_includes), out.includes.end(), of_program),
+                           out.includes.end());
+#endif
         if (pp.apart) marks.reset(pp.marks);
         if (pp.marks) marked = {pp.marks, usize(pp.mark_end - pp.marks)}, have_marks = true;
         if (ProgramFiles* pf = pp.program_files) {

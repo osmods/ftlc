@@ -12,7 +12,7 @@ void ftlx_check_object(const String& path, const Ftl::Ftlx::ObjectHead& head) {
     const Ftl::Ftlx::Dynamic& d = Ftl::Ftlx::dyn;
     const bool gnu = head.version == String(ftlc_public_version) + "-gnu";
     if (!gnu && head.version != ftlc_public_version) Ftl::fatal("'%s' was made by ftlc %s: compile it again", path.c_str(), head.version.c_str());
-    if (head.cxx && gnu != Ftl::Plugin::itanium)
+    if (head.cxx && gnu != Ftl::Ftlx::itanium)
         Ftl::fatal("'%s' was compiled with -fabi=%s, and this link is with -fabi=%s: use the same for all files", path.c_str(), gnu ? "gnu" : "ftlc",
             gnu ? "ftlc" : "gnu");
     if (head.system != d.system)
@@ -132,7 +132,7 @@ int ftlx_link_objects(Options& opt, const std::function<int(const char*, const s
     else src += "int main(int c, char** v, char** e) {\n" + start + "return _ftlx_main(c, v, e);\n}\n";
     if (cxx) src += "}\n";
     d.export_all = ftlx_args.export_all;
-    opt.link.pie = opt.link.fn_addresses = Ftl::Plugin::class_tables = true;
+    opt.link.pie = opt.link.fn_addresses = Ftl::Ftlx::class_tables = true;
     ftlx_switches(d);
     if (opt.level_default) opt.opt_level = level;
     opt.inputs = {ftlx_no_source}, opt.input = ftlx_no_source;

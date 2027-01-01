@@ -7,7 +7,7 @@ namespace {
 
 // Whether calls out of ftlc's code, and into it, need frames.
 bool PluginParser::ftlx_frames() {
-    if (!Plugin::other_std || !(prog_.cxx || unit_langs_)) return false;
+    if (!Ftlx::other_std || !(prog_.cxx || unit_langs_)) return false;
     init_exceptions();
     return true;
 }
