@@ -309,13 +309,23 @@ int scanf(const char* f, ...) {
 long long llabs(long long x) { return x < 0 ? -x : x; }
 #if defined(__x86_64__)
 #define __FTL_LDD
+//@cuda
+#define __FTL_LDF(f) __builtin_choose_expr(__builtin_ftl_device(), f, __ftl_x87_##f##l)
+//@else
 #define __FTL_LDF(f) __ftl_x87_##f##l
+//@end-cuda
 struct __ftl_ld __ftl_x87_copysignl(struct __ftl_ld x, struct __ftl_ld y);
 struct __ftl_ld __ftl_x87_nextafterl(struct __ftl_ld x, struct __ftl_ld y);
 struct __ftl_ld __ftl_x87_ldexpl(struct __ftl_ld a, long n);
 struct __ftl_ld __ftl_x87_frexpl(struct __ftl_ld a, int* e);
 struct __ftl_ld __ftl_x87_modfl(struct __ftl_ld a, struct __ftl_ld* ip);
+//@cuda
+long double modfl(long double x, long double* ip) {
+  return __FTL_LDF(modf)(x, __builtin_choose_expr(__builtin_ftl_device(), (double*)ip, (struct __ftl_ld*)ip));
+}
+//@else
 long double modfl(long double x, long double* ip) { return __ftl_x87_modfl(x, ip); }
+//@end-cuda
 #else
 #define __FTL_LDD (double)
 #define __FTL_LDF(f) f

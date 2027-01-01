@@ -130,13 +130,20 @@ template <class T> void __ftl_vec_erase_mv(T* d, long size, long at, long n) {
   for (long k = at; n && k + n < size; k++) d[k] = static_cast<T&&>(d[k + n]);
   __ftl_destroy_nx(d + size - n, n);
 }
+//@cuda
+//@else
 struct __ftl_vraw {
   char* p;
   long n, cap;
 };
+//@end-cuda
 template <class T, class X, class F = void*> T* __ftl_vec_insert_obs(void* vp, long at, X* val, F make = nullptr) {
   constexpr bool rv = !is_const_v<X>;
+//@cuda
+  __ftl_vec* v = (__ftl_vec*)vp;
+//@else
   __ftl_vraw* v = (__ftl_vraw*)vp;
+//@end-cuda
   T* d = (T*)v->p;
   long n = v->n;
   if (n < v->cap) {
@@ -225,7 +232,11 @@ template <class T> void __ftl_vec_reloc_copy(T* d, T* s, long n, T* x) {
 }
 template <class V, class X> void __ftl_vec_put(V& v, X&& x) {
   using E = remove_cvref_t<decltype(v[0])>;
+//@cuda
+  __ftl_vec* r = (__ftl_vec*)(void*)&v;
+//@else
   __ftl_vraw* r = (__ftl_vraw*)(void*)&v;
+//@end-cuda
   ::new ((void*)((E*)r->p + r->n)) E(static_cast<X&&>(x));
   r->n++;
 }
@@ -239,7 +250,11 @@ template <bool End = false, class V, class It> void __ftl_insert_k(V& v, long at
       static_assert(ok || !drops, "invalid conversion of the range's element to the vector's pointer element type (it drops a qualifier)");
       static_assert(ok || drops, "invalid conversion of the range's element to the vector's element type (no direct-initialization of the element from it)");
       auto put = [&](V& o) {
+//@cuda
+        __ftl_vec* r = (__ftl_vec*)(void*)&o;
+//@else
         __ftl_vraw* r = (__ftl_vraw*)(void*)&o;
+//@end-cuda
         E* d = (E*)r->p + r->n;
         for (long i = 0; i < k; i++) d[i] = static_cast<E>(src[i]);
         r->n += k;
@@ -1198,7 +1213,15 @@ template <class T> bool operator==(const vector<T>& a, const vector<T>& b) {
   return true;
 }
 template <class T> bool operator!=(const vector<T>& a, const vector<T>& b) { return !(a == b); }
+//@cuda
+template <class T> concept __ftl_partial_el = requires(const T& x) {
+  requires is_same_v<decltype(x <=> x), partial_ordering>
+    || (is_class_v<T>
+        && (is_same_v<decltype(x <=> x), strong_ordering> || is_same_v<decltype(x <=> x), weak_ordering>));
+};
+//@else
 template <class T> concept __ftl_partial_el = requires(const T& x) { requires is_same_v<decltype(x <=> x), partial_ordering>; };
+//@end-cuda
 template <class T> requires(__ftl_lt_el<T> && !__ftl_partial_el<T>) bool operator<(const vector<T>& a, const vector<T>& b) {
   if constexpr (is_unsigned_v<T> && sizeof(T) == 1) return __ftl_cmp_bytes((const char*)a.data(), long(a.size()), (const char*)b.data(), long(b.size())) < 0;
   long n = a.size() < b.size() ? a.size() : b.size();

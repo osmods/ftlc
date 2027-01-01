@@ -331,7 +331,11 @@ int sprintf(char* buf, const char* f, ...) {
 #define __FTL_STREAMS 1024
 #endif
 struct __ftl_stream {
+//@cuda
+  _Alignas(128) int wmu;
+//@else
   int wmu;
+//@end-cuda
   int orient;
   char *data, *base;
   long len, pos, boff, cap, bufsz;

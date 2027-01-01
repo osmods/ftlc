@@ -2,7 +2,11 @@
 // Copyright (c) 2026 Rysana, Inc.
 
 //@section atomic stdatomic.h thread mutex condition_variable stop_token shared_mutex future semaphore latch barrier
+//@cuda
+#if defined(__aarch64__) || defined(__x86_64__)
+//@else
 #if defined(__aarch64__)
+//@end-cuda
 #define __FTL_ORDER(...) , __VA_ARGS__
 #else
 #define __FTL_ORDER(...)
@@ -14,6 +18,9 @@ inline constexpr memory_order memory_order_acquire = memory_order::acquire;
 inline constexpr memory_order memory_order_release = memory_order::release;
 inline constexpr memory_order memory_order_acq_rel = memory_order::acq_rel;
 inline constexpr memory_order memory_order_seq_cst = memory_order::seq_cst;
+//@cuda
+inline void atomic_thread_fence(memory_order o) { __atomic_thread_fence((int)o); }
+//@else
 inline void atomic_thread_fence(memory_order o) {
 #if defined(__aarch64__)
   __atomic_thread_fence((int)o);
@@ -22,6 +29,7 @@ inline void atomic_thread_fence(memory_order o) {
   else __builtin_ftl_asm(10);
 #endif
 }
+//@end-cuda
 inline void atomic_signal_fence(memory_order) { __builtin_ftl_asm(10); }
 template <class T> concept __ftl_aint = is_integral_v<T> && !is_same_v<T, bool>;
 template <class T> concept __ftl_aarith = __ftl_aint<T> || is_floating_point_v<T> || is_pointer_v<T>;
@@ -1342,7 +1350,9 @@ template <class T> struct __ftl_fstate {
     if (claimed || ready) throw future_error(future_errc::promise_already_satisfied);
     claimed = true;
   }
+  bool is_ready() const { return __ftl_aload(&ready __FTL_ORDER(2)); }
   void wait() {
+    if (is_ready()) return;
     __ftl_thread_body* d;
     {
       lock_guard<mutex> l(m);
@@ -1358,7 +1368,7 @@ template <class T> struct __ftl_fstate {
   }
   void finish() {
     lock_guard<mutex> l(m);
-    ready = true;
+    __ftl_astore(&ready, true, 3);
     cv.notify_all();
   }
 };
@@ -1418,9 +1428,10 @@ template <class T> struct __ftl_fbase {
     __s->wait();
   }
   template <class D> future_status wait_for(const D& d) const { return __wait_ns(__ftl_dur_ns(d)); }
-  template <class P> future_status wait_until(const P& t) const { return __wait_ns(__ftl_until_ns(t)); }
+  template <class P> future_status wait_until(const P& t) const { return __wait_ns(__s && __s->is_ready() ? 0 : __ftl_until_ns(t)); }
   future_status __wait_ns(long ns) const {
     if (!__s) throw future_error(future_errc::no_state);
+    if (__s->is_ready()) return future_status::ready;
     unique_lock<mutex> l(__s->m);
     if (__s->deferred) return future_status::deferred;
     long end = __ftl_now_ns() + ns;

@@ -269,6 +269,12 @@ template <class C, class Tr, class A> class basic_string {
   basic_string(size_type n, C c) : d(n, c) { term(); }
   basic_string(const C* p, size_type n) : d(p, p + n) { term(); }
   basic_string(const C* p) : basic_string(p, Tr::length(p)) {}
+//@cuda
+  explicit basic_string(const A&) noexcept : basic_string() {}
+  basic_string(const C* p, size_type n, const A&) : basic_string(p, n) {}
+  basic_string(const C* p, const A&) : basic_string(p, Tr::length(p)) {}
+  basic_string(const basic_string& o, const A&) : basic_string(o) {}
+//@end-cuda
   basic_string(nullptr_t) = delete;
   basic_string& operator=(nullptr_t) = delete;
   basic_string& operator=(initializer_list<C> l) { return *this = basic_string(l); }
