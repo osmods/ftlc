@@ -1,7 +1,8 @@
-// the runtime on top of the system's libc (--libc=system).
-// __ftl_x_g_NAME is the system's NAME. __ftl_x_s_NAME takes the place of the runtime's own NAME. All other public names used
-// here are the system's too (system.cpp decides which).
-int __ftl_x_g___libc_start_main(void* main, int argc, char** argv, void* init, void* fini, void* rtld_fini, void* stack_end);
+// The runtime on top of the system's libc (--libc=system).
+// __ftl_x_g_NAME is the system's NAME. __ftl_x_s_NAME takes the place of the runtime's own NAME. All other public names
+// used here are the system's too (plugins/interop/calls/system.cpp decides which).
+int __ftl_x_g___libc_start_main(
+    void* main, int argc, char** argv, void* init, void* fini, void* rtld_fini, void* stack_end);
 int* __ftl_x_g___errno_location(void);
 int* __ftl_x_g___h_errno_location(void);
 void* __ftl_x_g___tls_get_addr(void* slot);
@@ -33,12 +34,13 @@ static void __ftl_x_tls_end(void* p) {
 }
 FILE* __ftl_x_cout;  // std::cout's stream: the one stdout named at the start, as with gcc
 void __ftl_x_s_start(void) {
-  if (__ftl_threaded) return;  // (a .o file's library variables are made before the rest: PluginParser::ftlx_std_init)
+  if (__ftl_threaded) return;  // (a .o file's library variables are made before the rest: PluginParser::init_std)
   __ftl_x_cout = stdout;
   __ftl_threaded = 1;  // (another module may start threads at any time)
   pthread_key_create(&__ftl_x_tls_key, __ftl_x_tls_end);
 }
-// Called where a thread makes the module's thread-locals. (A thread may come from another module: __ftl_x_run sets it only for this one's.)
+// Called where a thread makes the module's thread-locals. (A thread may come from another module: __ftl_x_run sets it
+// only for this one's.)
 void __ftl_x_s_thread_tls(void) {
   if (__ftl_gettid() != getpid()) pthread_setspecific(__ftl_x_tls_key, (void*)1);
 }
@@ -193,23 +195,38 @@ static void* __ftl_x_sysv_wide(struct __ftl_x_list* l, const wchar_t* f, char* a
   narrow[n] = 0;
   return __ftl_x_sysv(l, narrow, ap, scan, room);
 }
-int __ftl_x_s_vfprintf(FILE* fp, const char* f, va_list ap) { __FTL_X_ROOM; return __ftl_x_g_vfprintf(fp, f, __ftl_x_sysv(&l, f, ap, 0, room)); }
+int __ftl_x_s_vfprintf(FILE* fp, const char* f, va_list ap) {
+    __FTL_X_ROOM;
+    return __ftl_x_g_vfprintf(fp, f, __ftl_x_sysv(&l, f, ap, 0, room));
+}
 int __ftl_x_s___ftl_vfprintf(FILE* fp, const char* f, va_list ap) { return __ftl_x_s_vfprintf(fp, f, ap); }
 int __ftl_x_s_vprintf(const char* f, va_list ap) { return __ftl_x_s_vfprintf(stdout, f, ap); }
-int __ftl_x_s_vfscanf(FILE* fp, const char* f, va_list ap) { __FTL_X_ROOM; return __ftl_x_g_vfscanf(fp, f, __ftl_x_sysv(&l, f, ap, 1, room)); }
+int __ftl_x_s_vfscanf(FILE* fp, const char* f, va_list ap) {
+    __FTL_X_ROOM;
+    return __ftl_x_g_vfscanf(fp, f, __ftl_x_sysv(&l, f, ap, 1, room));
+}
 int __ftl_x_s_vscanf(const char* f, va_list ap) { return __ftl_x_s_vfscanf(stdin, f, ap); }
-int __ftl_x_s_vfwprintf(FILE* fp, const wchar_t* f, va_list ap) { __FTL_X_ROOM; return __ftl_x_g_vfwprintf(fp, f, __ftl_x_sysv_wide(&l, f, ap, 0, room)); }
+int __ftl_x_s_vfwprintf(FILE* fp, const wchar_t* f, va_list ap) {
+    __FTL_X_ROOM;
+    return __ftl_x_g_vfwprintf(fp, f, __ftl_x_sysv_wide(&l, f, ap, 0, room));
+}
 int __ftl_x_s_vwprintf(const wchar_t* f, va_list ap) { return __ftl_x_s_vfwprintf(stdout, f, ap); }
 int __ftl_x_s_wprintf(const wchar_t* f, ...) {
   va_list ap;
   va_start(ap, f);
   return __ftl_x_s_vfwprintf(stdout, f, ap);
 }
-int __ftl_x_s_vfwscanf(FILE* fp, const wchar_t* f, va_list ap) { __FTL_X_ROOM; return __ftl_x_g_vfwscanf(fp, f, __ftl_x_sysv_wide(&l, f, ap, 1, room)); }
+int __ftl_x_s_vfwscanf(FILE* fp, const wchar_t* f, va_list ap) {
+    __FTL_X_ROOM;
+    return __ftl_x_g_vfwscanf(fp, f, __ftl_x_sysv_wide(&l, f, ap, 1, room));
+}
 int __ftl_x_s_vwscanf(const wchar_t* f, va_list ap) { return __ftl_x_s_vfwscanf(stdin, f, ap); }
 int __ftl_x_s_wscanf(const wchar_t* f, ...) {
   va_list ap;
   va_start(ap, f);
   return __ftl_x_s_vfwscanf(stdin, f, ap);
 }
-void __ftl_x_s_vsyslog(int priority, const char* f, va_list ap) { __FTL_X_ROOM; __ftl_x_g_vsyslog(priority, f, __ftl_x_sysv(&l, f, ap, 0, room)); }
+void __ftl_x_s_vsyslog(int priority, const char* f, va_list ap) {
+    __FTL_X_ROOM;
+    __ftl_x_g_vsyslog(priority, f, __ftl_x_sysv(&l, f, ap, 0, room));
+}

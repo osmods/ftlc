@@ -1,4 +1,4 @@
-// which function-local static each registered exit handler destroys .
+// Which function-local static each registered exit handler destroys.
 long* __ftl_x_static_list;
 static int __ftl_x_statics_n;
 static int __ftl_x_statics_cap;

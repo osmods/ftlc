@@ -1,5 +1,5 @@
-// functions that stay the runtime's own with --libc=system (--own=NAMES). __ftl_x_o_NAME takes the place of NAME.
-// See own.cpp.
+// Functions that stay the runtime's own with --libc=system (--own=NAMES). __ftl_x_o_NAME takes the place of NAME.
+// See plugins/interop/calls/own.cpp.
 int __ftl_x_g___register_atfork(void (*pre)(void), void (*parent)(void), void (*child)(void), void* dso);
 extern void (*__ftl_x_thread_begin)(void);  // system.c
 
