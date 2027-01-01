@@ -28,7 +28,7 @@ struct VersionPaths {
     Str version{};
     Collections::OrderedMap<Str, JSONValue>* paths_json{};
     Collections::OrderedMap<Str, Slice<Str>>* paths{};
-    static bool exists(VersionPaths*);
+    static bool exists(VersionPaths* v) { return v && v->version != "" && v->paths_json; }
     Collections::OrderedMap<Str, Slice<Str>>* get_paths();
 };
 
@@ -37,11 +37,11 @@ struct PackageJson : Fields {
     Slice<DiagnosticAndArgs> version_traces{};
     Sync_::Once once{};
     std::atomic<Str*> peer_dependencies_text{};
-    VersionPaths get_version_paths(Func<void(Diagnostics::Message*, Slice<Any>)> trace);
+    VersionPaths get_version_paths(Func<void(Message*, Slice<Any>)> trace);
 };
 
 struct DiagnosticAndArgs {
-    Diagnostics::Message* message{};
+    Message* message{};
     Slice<Any> args{};
 };
 

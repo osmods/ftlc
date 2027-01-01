@@ -67,7 +67,7 @@ bool VersionRange::has(const Version& version) const {
         int side = compare(version, bound.at);
         return side ? side * bound.side > 0 : bound.or_equal;
     };
-    return !alternatives.n || Core::some(alternatives, [&](Slice<Bound> all) { return Core::every(all, fits); });
+    return !alternatives.n || Core::some(alternatives, [&](Slice<Bound> all) { return every(all, fits); });
 }
 
 static bool add_bounds(Slice<Bound>& to, Str text) {

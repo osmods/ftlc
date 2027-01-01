@@ -56,52 +56,6 @@ void front_end_cache_group(bool on);
 
 void run_on_workers(usize extra, const Function<void()>& job);
 [[nodiscard]] bool in_parallel_job();
-// A hook in one line: a statement (X_NOTE), a part of one (X_FN), one of two expressions without a comma of their own (X_PICK: with the layer, without).
-#ifdef FTLC_EXT_FNPTR  // function pointers that are addresses
-#define FNP_NOTE(...) __VA_ARGS__;
-#define FNP_FN(...) __VA_ARGS__
-#define FNP_PICK(with, without) with
-#else
-#define FNP_NOTE(...)
-#define FNP_FN(...)
-#define FNP_PICK(with, without) without
-#endif
-#ifdef FTLC_EXT_DYNAMIC  // shared libraries
-#define DYN_NOTE(...) __VA_ARGS__;
-#define DYN_FN(...) __VA_ARGS__
-#define DYN_PICK(with, without) with
-#else
-#define DYN_NOTE(...)
-#define DYN_FN(...)
-#define DYN_PICK(with, without) without
-#endif
-#ifdef FTLC_EXT_LIBC  // the system's C library, or none
-#define SYS_NOTE(...) __VA_ARGS__;
-#define SYS_FN(...) __VA_ARGS__
-#define SYS_PICK(with, without) with
-#else
-#define SYS_NOTE(...)
-#define SYS_FN(...)
-#define SYS_PICK(with, without) without
-#endif
-#ifdef FTLC_EXT_CXX  // C++ across files
-#define CXX_NOTE(...) __VA_ARGS__;
-#define CXX_FN(...) __VA_ARGS__
-#define CXX_PICK(with, without) with
-#else
-#define CXX_NOTE(...)
-#define CXX_FN(...)
-#define CXX_PICK(with, without) without
-#endif
-#ifdef FTLC_EXT_GNU  // -fabi=gnu
-#define GNU_NOTE(...) __VA_ARGS__;
-#define GNU_FN(...) __VA_ARGS__
-#define GNU_PICK(with, without) with
-#else
-#define GNU_NOTE(...)
-#define GNU_FN(...)
-#define GNU_PICK(with, without) without
-#endif
 
 struct SrcLoc;
 extern thread_local jmp_buf* worker_fatal_jmp;
@@ -147,6 +101,14 @@ template <class F>
 void parallel_for(const Vec<u32>& order, u64 work, F&& fn) {
     auto call = [](void* c, u32 i) { (*static_cast<std::remove_reference_t<F>*>(c))(i); };
     parallel_for_erased(order, work, call, const_cast<void*>(static_cast<const void*>(&fn)));
+}
+
+void parallel_graph_erased(const Vec<u32>& order, const Vec<Vec<u32>>& before, const Vec<u64>& rank, u64 work,
+                           void (*fn)(void*, u32), void* ctx);
+template <class F>
+void parallel_graph(const Vec<u32>& order, const Vec<Vec<u32>>& before, const Vec<u64>& rank, u64 work, F&& fn) {
+    auto call = [](void* c, u32 i) { (*static_cast<std::remove_reference_t<F>*>(c))(i); };
+    parallel_graph_erased(order, before, rank, work, call, const_cast<void*>(static_cast<const void*>(&fn)));
 }
 
 template <class F>

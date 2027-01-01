@@ -61,7 +61,7 @@ Type* get_recursion_identity_target(Type* t) {
 
 struct TypeDiscriminator : Discriminator {
     P<Checker> c{};
-    Slice<Ast::Symbol*> props{};
+    Slice<Symbol*> props{};
     Func<Ternary(Type*, Type*)> is_related_to{};
     int len_() { return len(props); }
 
@@ -96,9 +96,9 @@ struct SharedVariances {
 struct Relater {
     P<Checker> c{};
     P<Relation> relation{};
-    P<Ast::Node> error_node{};
+    P<Node> error_node{};
     P<ErrorChain> error_chain{};
-    Slice<Ast::Diagnostic*> related_info{};
+    Slice<Diagnostic*> related_info{};
     Slice<CacheHashKey> maybe_keys{};
     Collections::Set<CacheHashKey> maybe_keys_set{};
     static constexpr int few_maybe_keys = 8;
@@ -121,18 +121,16 @@ struct Relater {
     }
 
     Ternary is_related_to_ex(Type* original_source, Type* original_target, RecursionFlags recursion_flags,
-                             bool report_errors, Diagnostics::Message* head_message,
-                             IntersectionState intersection_state) {
+                             bool report_errors, Message* head_message, IntersectionState intersection_state) {
         if (original_source == original_target) return TernaryTrue;
         if ((original_source->flags_ & TypeFlagsObject) && (original_target->flags_ & TypeFlagsPrimitive)) {
             if (relation == c->comparable_relation && !(original_target->flags_ & TypeFlagsNever)
                     && c->is_simple_type_related_to(original_target, original_source, relation, nullptr)
                 || c->is_simple_type_related_to(
                     original_source, original_target, relation,
-                    report_errors
-                        ? Func<void(Diagnostics::Message*, Slice<Any>)>(
-                              [this](Diagnostics::Message* a0, Slice<Any> a1) -> void { return report_error(a0, a1); })
-                        : nullptr)) {
+                    report_errors ? Func<void(Message*, Slice<Any>)>(
+                                        [this](Message* a0, Slice<Any> a1) -> void { return report_error(a0, a1); })
+                                  : nullptr)) {
                 return TernaryTrue;
             }
             if (report_errors)
@@ -174,10 +172,9 @@ struct Relater {
                 && c->is_simple_type_related_to(target, source, relation, nullptr)
             || c->is_simple_type_related_to(
                 source, target, relation,
-                report_errors
-                    ? Func<void(Diagnostics::Message*, Slice<Any>)>(
-                          [this](Diagnostics::Message* a0, Slice<Any> a1) -> void { return report_error(a0, a1); })
-                    : nullptr)) {
+                report_errors ? Func<void(Message*, Slice<Any>)>(
+                                    [this](Message* a0, Slice<Any> a1) -> void { return report_error(a0, a1); })
+                              : nullptr)) {
             return TernaryTrue;
         }
         if ((source->flags_ & TypeFlagsStructuredOrInstantiable)
@@ -216,12 +213,10 @@ struct Relater {
                             && is_related_to(c->get_return_type_of_signature(constructs[0]), target,
                                              RecursionFlagsSource, false)
                                 != TernaryFalse) {
-                        report_error(
-                            Diagnostics::
-                                Value_of_type_0_has_no_properties_in_common_with_type_1_Did_you_mean_to_call_it,
-                            Args(source_string, target_string));
+                        report_error(Value_of_type_0_has_no_properties_in_common_with_type_1_Did_you_mean_to_call_it,
+                                     Args(source_string, target_string));
                     } else {
-                        report_error(Diagnostics::Type_0_has_no_properties_in_common_with_type_1,
+                        report_error(Type_0_has_no_properties_in_common_with_type_1,
                                      Args(source_string, target_string));
                     }
                 }
@@ -265,48 +260,46 @@ struct Relater {
                     if (report_errors) {
                         auto error_target = c->filter_type(reduced_target, is_excess_property_check_target);
                         if (!error_node) panic(Str("No errorNode in hasExcessProperties"));
-                        if (Ast::is_jsx_attributes(error_node) || Ast::is_jsx_opening_like_element(error_node)
-                            || Ast::is_jsx_opening_like_element(error_node->parent)) {
-                            if (prop->value_declaration() && Ast::is_jsx_attribute(prop->value_declaration())
-                                && Ast::get_source_file_of_node(error_node)
-                                    == Ast::get_source_file_of_node(prop->value_declaration()->name())) {
+                        if (is_jsx_attributes(error_node) || is_jsx_opening_like_element(error_node)
+                            || is_jsx_opening_like_element(error_node->parent)) {
+                            if (prop->value_declaration() && is_jsx_attribute(prop->value_declaration())
+                                && get_source_file_of_node(error_node)
+                                    == get_source_file_of_node(prop->value_declaration()->name())) {
                                 error_node = prop->value_declaration()->name();
                             }
                             auto prop_name = c->symbol_to_string(prop);
                             auto suggestion_symbol =
                                 c->get_suggested_symbol_for_nonexistent_jsx_attribute(prop_name, error_target);
                             if (suggestion_symbol) {
-                                report_error(Diagnostics::Property_0_does_not_exist_on_type_1_Did_you_mean_2,
+                                report_error(Property_0_does_not_exist_on_type_1_Did_you_mean_2,
                                              Args{prop_name, c->type_to_string(error_target),
                                                   c->symbol_to_string(suggestion_symbol)});
                             } else {
-                                report_error(Diagnostics::Property_0_does_not_exist_on_type_1,
+                                report_error(Property_0_does_not_exist_on_type_1,
                                              Args(prop_name, c->type_to_string(error_target)));
                             }
                         } else {
-                            Ast::Node* object_literal_declaration{};
+                            Node* object_literal_declaration{};
                             if (source->symbol_)
-                                object_literal_declaration = Core::first_or_nil(source->symbol_->declarations());
+                                object_literal_declaration = first_or_nil(source->symbol_->declarations());
                             Str suggestion{};
-                            if (prop->value_declaration() && Ast::is_object_literal_element(prop->value_declaration())
-                                && Ast::find_ancestor(prop->value_declaration(),
-                                                      [&](Ast::Node* d) { return d == object_literal_declaration; })
-                                && Ast::get_source_file_of_node(object_literal_declaration)
-                                    == Ast::get_source_file_of_node(error_node)) {
+                            if (prop->value_declaration() && is_object_literal_element(prop->value_declaration())
+                                && find_ancestor(prop->value_declaration(),
+                                                 [&](Node* d) { return d == object_literal_declaration; })
+                                && get_source_file_of_node(object_literal_declaration)
+                                    == get_source_file_of_node(error_node)) {
                                 auto name = prop->value_declaration()->name();
                                 error_node = name;
-                                if (Ast::is_identifier(name))
+                                if (is_identifier(name))
                                     suggestion = c->get_suggestion_for_nonexistent_property(name->text(), error_target);
                             }
                             if (suggestion != "") {
                                 report_error(
-                                    Diagnostics::
-                                        Object_literal_may_only_specify_known_properties_but_0_does_not_exist_in_type_1_Did_you_mean_to_write_2,
+                                    Object_literal_may_only_specify_known_properties_but_0_does_not_exist_in_type_1_Did_you_mean_to_write_2,
                                     Args{c->symbol_to_string(prop), c->type_to_string(error_target), suggestion});
                             } else {
                                 report_error(
-                                    Diagnostics::
-                                        Object_literal_may_only_specify_known_properties_and_0_does_not_exist_in_type_1,
+                                    Object_literal_may_only_specify_known_properties_and_0_does_not_exist_in_type_1,
                                     Args{c->symbol_to_string(prop), c->type_to_string(error_target)});
                             }
                         }
@@ -318,8 +311,7 @@ struct Relater {
                 auto target_prop_type = c->get_type_of_property_in_types(check_types, prop->name());
                 if (is_related_to(prop_type, target_prop_type, RecursionFlagsBoth, report_errors) == TernaryFalse) {
                     if (report_errors)
-                        report_error(Diagnostics::Types_of_property_0_are_incompatible,
-                                     Args(c->symbol_to_string(prop)));
+                        report_error(Types_of_property_0_are_incompatible, Args(c->symbol_to_string(prop)));
                     return true;
                 }
             }
@@ -354,10 +346,9 @@ struct Relater {
         if (target->flags_ & TypeFlagsIntersection)
             return type_related_to_each_type(source, target, report_errors, IntersectionStateTarget);
         if (relation == c->comparable_relation && (target->flags_ & TypeFlagsPrimitive)) {
-            auto constraints = Core::same_map(source->types(), [&](Type* t) -> Type* {
-                return t->flags_ & TypeFlagsInstantiable
-                    ? Core::or_else(c->get_base_constraint_of_type(t), c->unknown_type)
-                    : t;
+            auto constraints = same_map(source->types(), [&](Type* t) -> Type* {
+                return t->flags_ & TypeFlagsInstantiable ? or_else(c->get_base_constraint_of_type(t), c->unknown_type)
+                                                         : t;
             });
             if (!Core::same(constraints, source->types())) {
                 source = c->get_intersection_type(constraints);
@@ -503,7 +494,7 @@ struct Relater {
                 c->reliability_flags |=
                     entry & (RelationComparisonResultReportsUnmeasurable | RelationComparisonResultReportsUnreliable);
                 if (report_errors && (entry & RelationComparisonResultOverflow))
-                    report_error(Diagnostics::Excessive_complexity_comparing_types_0_and_1,
+                    report_error(Excessive_complexity_comparing_types_0_and_1,
                                  Args{c->type_to_string(source), c->type_to_string(target)});
                 return entry & RelationComparisonResultSucceeded ? TernaryTrue : TernaryFalse;
             }
@@ -732,7 +723,7 @@ struct Relater {
             auto variances = this->c->get_alias_variances(source->alias->symbol_);
             if (len(variances) == 0) return TernaryUnknown;
             auto params = this->c->type_alias_links.get(source->alias->symbol_)->type_parameters;
-            auto node_is_in_js_file = Ast::is_in_js_file(source->alias->symbol_->value_declaration());
+            auto node_is_in_js_file = is_in_js_file(source->alias->symbol_->value_declaration());
             auto source_types =
                 this->c->fill_missing_type_arguments(source->alias->type_arguments_, params, node_is_in_js_file);
             auto target_types =
@@ -928,7 +919,7 @@ struct Relater {
                             if (result != TernaryFalse) return result;
                         } else {
                             auto indexing_type = type_parameter;
-                            if (keys_remapped) indexing_type = Core::or_else(filtered_by_applicability, target_keys);
+                            if (keys_remapped) indexing_type = or_else(filtered_by_applicability, target_keys);
                             else if (filtered_by_applicability)
                                 indexing_type = this->c->get_intersection_type(
                                     few<Type*>(filtered_by_applicability, type_parameter));
@@ -1223,9 +1214,8 @@ struct Relater {
                 if (!target_property) return false;
                 if (source_property == target_property) continue;
                 auto related = property_related_to(
-                    source, target, source_property, target_property,
-                    [&](Ast::Symbol*) -> Type* { return combination[i]; }, false, IntersectionStateNone,
-                    c->strict_null_checks || relation == c->comparable_relation);
+                    source, target, source_property, target_property, [&](Symbol*) -> Type* { return combination[i]; },
+                    false, IntersectionStateNone, c->strict_null_checks || relation == c->comparable_relation);
                 if (related == TernaryFalse) return false;
             }
             return true;
@@ -1240,7 +1230,7 @@ struct Relater {
             bool has_match = false;
             for (auto t : target->types()) {
                 if (!matches(t)) continue;
-                matching_types = Core::append_if_unique<Type*>(matching_types, t);
+                matching_types = append_if_unique<Type*>(matching_types, t);
                 has_match = true;
             }
             if (!has_match) return TernaryFalse;
@@ -1285,24 +1275,22 @@ struct Relater {
                 auto target_min_length = target->target_tuple_type()->min_length;
                 if (!source_rest && source_arity < target_min_length) {
                     if (report_errors)
-                        report_error(Diagnostics::Source_has_0_element_s_but_target_requires_1,
+                        report_error(Source_has_0_element_s_but_target_requires_1,
                                      Args(source_arity, target_min_length));
                     return TernaryFalse;
                 }
                 if (!target_has_variable_element && target_arity < source_min_length) {
                     if (report_errors)
-                        report_error(Diagnostics::Source_has_0_element_s_but_target_allows_only_1,
+                        report_error(Source_has_0_element_s_but_target_allows_only_1,
                                      Args(source_min_length, target_arity));
                     return TernaryFalse;
                 }
                 if (!target_has_variable_element && (source_rest || target_arity < source_arity)) {
                     if (report_errors) {
                         if (source_min_length < target_min_length)
-                            report_error(Diagnostics::Target_requires_0_element_s_but_source_may_have_fewer,
+                            report_error(Target_requires_0_element_s_but_source_may_have_fewer,
                                          Args(target_min_length));
-                        else
-                            report_error(Diagnostics::Target_allows_only_0_element_s_but_source_may_have_more,
-                                         Args(target_arity));
+                        else report_error(Target_allows_only_0_element_s_but_source_may_have_more, Args(target_arity));
                     }
                     return TernaryFalse;
                 }
@@ -1322,7 +1310,7 @@ struct Relater {
                     } else {
                         if (source_position >= target_arity) {
                             if (report_errors)
-                                report_error(Diagnostics::Target_allows_only_0_element_s_but_source_may_have_more,
+                                report_error(Target_allows_only_0_element_s_but_source_may_have_more,
                                              Args(target_arity));
                             return TernaryFalse;
                         }
@@ -1333,25 +1321,22 @@ struct Relater {
                         : ElementFlagsNone;
                     if ((target_flags & ElementFlagsVariadic) && !(source_flags & ElementFlagsVariadic)) {
                         if (report_errors)
-                            report_error(
-                                Diagnostics::Source_provides_no_match_for_variadic_element_at_position_0_in_target,
-                                Args(target_position));
+                            report_error(Source_provides_no_match_for_variadic_element_at_position_0_in_target,
+                                         Args(target_position));
                         return TernaryFalse;
                     }
                     if ((source_flags & ElementFlagsVariadic) && !(target_flags & ElementFlagsVariable)) {
                         if (report_errors) {
                             report_error(
-                                Diagnostics::
-                                    Variadic_element_at_position_0_in_source_does_not_match_element_at_position_1_in_target,
+                                Variadic_element_at_position_0_in_source_does_not_match_element_at_position_1_in_target,
                                 Args(source_position, target_position));
                         }
                         return TernaryFalse;
                     }
                     if ((target_flags & ElementFlagsRequired) && !(source_flags & ElementFlagsRequired)) {
                         if (report_errors)
-                            report_error(
-                                Diagnostics::Source_provides_no_match_for_required_element_at_position_0_in_target,
-                                Args(target_position));
+                            report_error(Source_provides_no_match_for_required_element_at_position_0_in_target,
+                                         Args(target_position));
                         return TernaryFalse;
                     }
                     if ((source_flags | target_flags) & ElementFlagsVariable) can_exclude_discriminants = false;
@@ -1374,13 +1359,11 @@ struct Relater {
                                 && source_position_from_end >= target_end_count
                                 && target_start_count != source_arity - target_end_count - 1) {
                                 report_error(
-                                    Diagnostics::
-                                        Type_at_positions_0_through_1_in_source_is_not_compatible_with_type_at_position_2_in_target,
+                                    Type_at_positions_0_through_1_in_source_is_not_compatible_with_type_at_position_2_in_target,
                                     Args(target_start_count, source_arity - target_end_count - 1, target_position));
                             } else {
                                 report_error(
-                                    Diagnostics::
-                                        Type_at_position_0_in_source_is_not_compatible_with_type_at_position_1_in_target,
+                                    Type_at_position_0_in_source_is_not_compatible_with_type_at_position_1_in_target,
                                     Args(source_position, target_position));
                             }
                         }
@@ -1406,7 +1389,7 @@ struct Relater {
             for (auto source_prop : exclude_properties(c->get_properties_of_type(source), excluded_properties)) {
                 if (!c->get_property_of_object_type(target, source_prop->name())) {
                     if (report_errors)
-                        report_error(Diagnostics::Property_0_does_not_exist_on_type_1,
+                        report_error(Property_0_does_not_exist_on_type_1,
                                      Args{c->symbol_to_string(source_prop), c->type_to_string(target)});
                     return TernaryFalse;
                 }
@@ -1415,20 +1398,20 @@ struct Relater {
         auto properties = c->get_properties_of_type(target);
         auto numeric_names_only = is_tuple_type(source) && is_tuple_type(target);
         int next = 0;
-        List<Ast::Symbol*, 32> common;
+        List<Symbol*, 32> common;
         c->common_properties(c->property_filter(source), exclude_properties(properties, excluded_properties), common);
         for (auto target_prop : common) {
             auto name = target_prop->name();
             auto source_prop = next < matched.n && matched[next].a == name.p ? matched[next++].b : nullptr;
-            if (!(target_prop->flags() & Ast::SymbolFlagsPrototype) && (!numeric_names_only || rarely([=] {
+            if (!(target_prop->flags() & SymbolFlagsPrototype) && (!numeric_names_only || rarely([=] {
                     return JsNum::is_numeric_literal_name(name) || name == "length";
                 }))
-                && (!optionals_only || (target_prop->flags() & Ast::SymbolFlagsOptional))) {
+                && (!optionals_only || (target_prop->flags() & SymbolFlagsOptional))) {
                 if (!source_prop) source_prop = c->get_property_of_type(source, name);
                 if (source_prop && source_prop != target_prop) {
                     auto related = property_related_to(
                         source, target, source_prop, target_prop,
-                        [&](Ast::Symbol* a0) -> Type* { return c->get_non_missing_type_of_symbol(a0); }, report_errors,
+                        [&](Symbol* a0) -> Type* { return c->get_non_missing_type_of_symbol(a0); }, report_errors,
                         intersection_state, relation == c->comparable_relation);
                     if (related == TernaryFalse) return TernaryFalse;
                     result &= related;
@@ -1438,21 +1421,20 @@ struct Relater {
         return result;
     }
 
-    Ternary property_related_to(Type* source, Type* target, Ast::Symbol* source_prop, Ast::Symbol* target_prop,
-                                Func<Type*(Ast::Symbol*)> get_type_of_source_property, bool report_errors,
+    Ternary property_related_to(Type* source, Type* target, Symbol* source_prop, Symbol* target_prop,
+                                Func<Type*(Symbol*)> get_type_of_source_property, bool report_errors,
                                 IntersectionState intersection_state, bool skip_optional) {
         auto source_prop_flags = get_declaration_modifier_flags_from_symbol(source_prop);
         auto target_prop_flags = get_declaration_modifier_flags_from_symbol(target_prop);
-        if ((source_prop_flags & Ast::ModifierFlagsPrivate) || (target_prop_flags & Ast::ModifierFlagsPrivate)) {
+        if ((source_prop_flags & ModifierFlagsPrivate) || (target_prop_flags & ModifierFlagsPrivate)) {
             if (source_prop->value_declaration() != target_prop->value_declaration()) {
                 if (report_errors) {
-                    if ((source_prop_flags & Ast::ModifierFlagsPrivate)
-                        && (target_prop_flags & Ast::ModifierFlagsPrivate)) {
-                        report_error(Diagnostics::Types_have_separate_declarations_of_a_private_property_0,
+                    if ((source_prop_flags & ModifierFlagsPrivate) && (target_prop_flags & ModifierFlagsPrivate)) {
+                        report_error(Types_have_separate_declarations_of_a_private_property_0,
                                      Args(c->symbol_to_string(target_prop)));
                     } else {
-                        auto source_is_private = bool(source_prop_flags & Ast::ModifierFlagsPrivate);
-                        report_error(Diagnostics::Property_0_is_private_in_type_1_but_not_in_type_2,
+                        auto source_is_private = bool(source_prop_flags & ModifierFlagsPrivate);
+                        report_error(Property_0_is_private_in_type_1_but_not_in_type_2,
                                      Args{c->symbol_to_string(target_prop),
                                           c->type_to_string(source_is_private ? source : target),
                                           c->type_to_string(source_is_private ? target : source)});
@@ -1460,21 +1442,21 @@ struct Relater {
                 }
                 return TernaryFalse;
             }
-        } else if (target_prop_flags & Ast::ModifierFlagsProtected) {
+        } else if (target_prop_flags & ModifierFlagsProtected) {
             if (!c->is_valid_override_of(source_prop, target_prop)) {
                 if (report_errors) {
-                    auto source_type = Core::or_else(c->get_declaring_class(source_prop), source);
-                    auto target_type = Core::or_else(c->get_declaring_class(target_prop), target);
-                    report_error(Diagnostics::Property_0_is_protected_but_type_1_is_not_a_class_derived_from_2,
+                    auto source_type = or_else(c->get_declaring_class(source_prop), source);
+                    auto target_type = or_else(c->get_declaring_class(target_prop), target);
+                    report_error(Property_0_is_protected_but_type_1_is_not_a_class_derived_from_2,
                                  Args{c->symbol_to_string(target_prop), c->type_to_string(source_type),
                                       c->type_to_string(target_type)});
                 }
                 return TernaryFalse;
             }
-        } else if (source_prop_flags & Ast::ModifierFlagsProtected) {
+        } else if (source_prop_flags & ModifierFlagsProtected) {
             if (report_errors) {
                 report_error(
-                    Diagnostics::Property_0_is_protected_in_type_1_but_public_in_type_2,
+                    Property_0_is_protected_in_type_1_but_public_in_type_2,
                     Args{c->symbol_to_string(target_prop), c->type_to_string(source), c->type_to_string(target)});
             }
             return TernaryFalse;
@@ -1486,15 +1468,14 @@ struct Relater {
                                                        report_errors, intersection_state);
         if (related == TernaryFalse) {
             if (report_errors)
-                report_error(Diagnostics::Types_of_property_0_are_incompatible, Args(c->symbol_to_string(target_prop)));
+                report_error(Types_of_property_0_are_incompatible, Args(c->symbol_to_string(target_prop)));
             return TernaryFalse;
         }
-        if (!skip_optional && (source_prop->flags() & Ast::SymbolFlagsOptional)
-            && (target_prop->flags() & Ast::SymbolFlagsClassMember)
-            && !(target_prop->flags() & Ast::SymbolFlagsOptional)) {
+        if (!skip_optional && (source_prop->flags() & SymbolFlagsOptional)
+            && (target_prop->flags() & SymbolFlagsClassMember) && !(target_prop->flags() & SymbolFlagsOptional)) {
             if (report_errors) {
                 report_error(
-                    Diagnostics::Property_0_is_optional_in_type_1_but_required_in_type_2,
+                    Property_0_is_optional_in_type_1_but_required_in_type_2,
                     Args{c->symbol_to_string(target_prop), c->type_to_string(source), c->type_to_string(target)});
             }
             return TernaryFalse;
@@ -1502,10 +1483,10 @@ struct Relater {
         return related;
     }
 
-    Ternary is_property_symbol_type_related(Ast::Symbol* source_prop, Ast::Symbol* target_prop,
-                                            Func<Type*(Ast::Symbol*)> get_type_of_source_property, bool report_errors,
+    Ternary is_property_symbol_type_related(Symbol* source_prop, Symbol* target_prop,
+                                            Func<Type*(Symbol*)> get_type_of_source_property, bool report_errors,
                                             IntersectionState intersection_state) {
-        auto target_is_optional = c->strict_null_checks && (target_prop->check_flags() & Ast::CheckFlagsPartial);
+        auto target_is_optional = c->strict_null_checks && (target_prop->check_flags() & CheckFlagsPartial);
         auto effective_target =
             c->add_optionality_ex(c->get_non_missing_type_of_symbol(target_prop), false, target_is_optional);
         if (effective_target->flags_ & (relation == c->strict_subtype_relation ? TypeFlagsAny : TypeFlagsAnyOrUnknown))
@@ -1515,18 +1496,17 @@ struct Relater {
                                 intersection_state);
     }
 
-    void report_unmatched_property(Type* source, Type* target, Ast::Symbol* unmatched_property,
+    void report_unmatched_property(Type* source, Type* target, Symbol* unmatched_property,
                                    bool require_optional_properties) {
         if (unmatched_property->value_declaration() && unmatched_property->value_declaration()->name()
-            && Ast::is_private_identifier(unmatched_property->value_declaration()->name()) && source->symbol_
-            && (source->symbol_->flags() & Ast::SymbolFlagsClass)) {
+            && is_private_identifier(unmatched_property->value_declaration()->name()) && source->symbol_
+            && (source->symbol_->flags() & SymbolFlagsClass)) {
             auto private_identifier_description = unmatched_property->value_declaration()->name()->text();
             auto symbol_table_key =
                 Binder::get_symbol_name_for_private_identifier(source->symbol_, private_identifier_description);
             if (c->get_property_of_type(source, symbol_table_key)) {
                 report_error(
-                    Diagnostics::
-                        Property_0_in_type_1_refers_to_a_different_member_that_cannot_be_accessed_from_within_type_2,
+                    Property_0_in_type_1_refers_to_a_different_member_that_cannot_be_accessed_from_within_type_2,
                     Args{private_identifier_description, c->symbol_to_string(source->symbol_),
                          c->symbol_to_string(target->symbol_)});
                 return;
@@ -1536,26 +1516,23 @@ struct Relater {
             len(props) == 1) {
             auto [source_type, target_type] = c->get_type_names_for_error_display(source, target);
             auto prop_name = c->symbol_to_string(unmatched_property);
-            report_error(Diagnostics::Property_0_is_missing_in_type_1_but_required_in_type_2,
+            report_error(Property_0_is_missing_in_type_1_but_required_in_type_2,
                          Args(prop_name, source_type, target_type));
             if (len(unmatched_property->declarations()) != 0)
-                related_info.push(new_diagnostic_for_node(unmatched_property->declarations()[0],
-                                                          Diagnostics::X_0_is_declared_here, Args(prop_name)));
+                related_info.push(new_diagnostic_for_node(unmatched_property->declarations()[0], X_0_is_declared_here,
+                                                          Args(prop_name)));
         } else if (try_elaborate_array_like_errors(source, target, false)) {
             auto [source_type, target_type] = c->get_type_names_for_error_display(source, target);
             if (len(props) > 5) {
-                auto prop_names =
-                    Strings::join(Core::map<Ast::Symbol*, Str>(
-                                      props.to(4), [=](Ast::Symbol* a0) -> Str { return c->symbol_to_string(a0); }),
-                                  ", ");
-                report_error(Diagnostics::Type_0_is_missing_the_following_properties_from_type_1_Colon_2_and_3_more,
+                auto prop_names = Strings::join(
+                    Core::map<Symbol*, Str>(props.to(4), [=](Symbol* a0) -> Str { return c->symbol_to_string(a0); }),
+                    ", ");
+                report_error(Type_0_is_missing_the_following_properties_from_type_1_Colon_2_and_3_more,
                              Args(source_type, target_type, prop_names, len(props) - 4));
             } else {
-                auto prop_names =
-                    Strings::join(Core::map<Ast::Symbol*, Str>(
-                                      props, [=](Ast::Symbol* a0) -> Str { return c->symbol_to_string(a0); }),
-                                  ", ");
-                report_error(Diagnostics::Type_0_is_missing_the_following_properties_from_type_1_Colon_2,
+                auto prop_names = Strings::join(
+                    Core::map<Symbol*, Str>(props, [=](Symbol* a0) -> Str { return c->symbol_to_string(a0); }), ", ");
+                report_error(Type_0_is_missing_the_following_properties_from_type_1_Colon_2,
                              Args(source_type, target_type, prop_names));
             }
         }
@@ -1565,7 +1542,7 @@ struct Relater {
         if (is_tuple_type(source)) {
             if (source->target_tuple_type()->readonly && c->is_mutable_array_or_tuple(target)) {
                 if (report_errors) {
-                    report_error(Diagnostics::The_type_0_is_readonly_and_cannot_be_assigned_to_the_mutable_type_1,
+                    report_error(The_type_0_is_readonly_and_cannot_be_assigned_to_the_mutable_type_1,
                                  Args{c->type_to_string(source), c->type_to_string(target)});
                 }
                 return false;
@@ -1574,7 +1551,7 @@ struct Relater {
         }
         if (c->is_readonly_array_type(source) && c->is_mutable_array_or_tuple(target)) {
             if (report_errors) {
-                report_error(Diagnostics::The_type_0_is_readonly_and_cannot_be_assigned_to_the_mutable_type_1,
+                report_error(The_type_0_is_readonly_and_cannot_be_assigned_to_the_mutable_type_1,
                              Args{c->type_to_string(source), c->type_to_string(target)});
             }
             return false;
@@ -1588,7 +1565,7 @@ struct Relater {
             || source == c->global_number_type && target == c->number_type
             || source == c->global_boolean_type && target == c->boolean_type
             || source == c->get_global_es_symbol_type() && target == c->es_symbol_type) {
-            report_error(Diagnostics::X_0_is_a_primitive_but_1_is_a_wrapper_object_Prefer_using_0_when_possible,
+            report_error(X_0_is_a_primitive_but_1_is_a_wrapper_object_Prefer_using_0_when_possible,
                          Args{c->type_to_string(target), c->type_to_string(source)});
         }
     }
@@ -1623,9 +1600,8 @@ struct Relater {
             auto target_is_abstract = (target_signatures[0]->flags & SignatureFlagsAbstract) != SignatureFlags(0);
             if (source_is_abstract && !target_is_abstract) {
                 if (report_errors)
-                    report_error(
-                        Diagnostics::Cannot_assign_an_abstract_constructor_type_to_a_non_abstract_constructor_type,
-                        nullptr);
+                    report_error(Cannot_assign_an_abstract_constructor_type_to_a_non_abstract_constructor_type,
+                                 nullptr);
                 return TernaryFalse;
             }
             if (!constructor_visibilities_are_compatible(source_signatures[0], target_signatures[0], report_errors))
@@ -1661,7 +1637,7 @@ struct Relater {
                         should_elaborate_errors = false;
                     }
                     if (should_elaborate_errors)
-                        report_error(Diagnostics::Type_0_provides_no_match_for_the_signature_1,
+                        report_error(Type_0_provides_no_match_for_the_signature_1,
                                      Args{c->type_to_string(source), c->signature_to_string(t)});
                     return TernaryFalse;
                 }
@@ -1675,16 +1651,14 @@ struct Relater {
                                                  bool report_errors) {
         if (!source_signature->declaration_ || !target_signature->declaration_) return true;
         auto source_accessibility =
-            source_signature->declaration_->modifier_flags() & Ast::ModifierFlagsNonPublicAccessibilityModifier;
+            source_signature->declaration_->modifier_flags() & ModifierFlagsNonPublicAccessibilityModifier;
         auto target_accessibility =
-            target_signature->declaration_->modifier_flags() & Ast::ModifierFlagsNonPublicAccessibilityModifier;
-        if (target_accessibility == Ast::ModifierFlagsPrivate) return true;
-        if (target_accessibility == Ast::ModifierFlagsProtected && source_accessibility != Ast::ModifierFlagsPrivate)
-            return true;
-        if (target_accessibility != Ast::ModifierFlagsProtected && source_accessibility == Ast::ModifierFlags(0))
-            return true;
+            target_signature->declaration_->modifier_flags() & ModifierFlagsNonPublicAccessibilityModifier;
+        if (target_accessibility == ModifierFlagsPrivate) return true;
+        if (target_accessibility == ModifierFlagsProtected && source_accessibility != ModifierFlagsPrivate) return true;
+        if (target_accessibility != ModifierFlagsProtected && source_accessibility == ModifierFlags(0)) return true;
         if (report_errors) {
-            report_error(Diagnostics::Cannot_assign_a_0_constructor_type_to_a_1_constructor_type,
+            report_error(Cannot_assign_a_0_constructor_type_to_a_1_constructor_type,
                          Args(visibility_to_string(source_accessibility), visibility_to_string(target_accessibility)));
         }
         return false;
@@ -1705,8 +1679,8 @@ struct Relater {
         };
         return c->compare_signatures_related(
             source, target, check_mode, report_errors,
-            [this](Diagnostics::Message* a0, Slice<Any> a1) -> void { return report_error(a0, a1); },
-            is_related_to_worker, c->report_unreliable_mapper);
+            [this](Message* a0, Slice<Any> a1) -> void { return report_error(a0, a1); }, is_related_to_worker,
+            c->report_unreliable_mapper);
     }
 
     Ternary signatures_identical_to(Type* source, Type* target, SignatureKind kind) {
@@ -1756,7 +1730,7 @@ struct Relater {
             return members_related_to_index_info(source, target_info, report_errors, intersection_state);
         }
         if (report_errors) {
-            report_error(Diagnostics::Index_signature_for_type_0_is_missing_in_type_1,
+            report_error(Index_signature_for_type_0_is_missing_in_type_1,
                          Args{c->type_to_string(target_info->key_type), c->type_to_string(source)});
         }
         return TernaryFalse;
@@ -1766,7 +1740,7 @@ struct Relater {
                                           IntersectionState intersection_state) {
         Ternary result = TernaryTrue;
         auto key_type = target_info->key_type;
-        Slice<Ast::Symbol*> props = source->flags_ & TypeFlagsIntersection
+        Slice<Symbol*> props = source->flags_ & TypeFlagsIntersection
             ? c->get_properties_of_union_or_intersection_type(source)
             : c->get_properties_of_object_type(source);
         for (auto prop : props) {
@@ -1776,7 +1750,7 @@ struct Relater {
                 auto prop_type = c->get_non_missing_type_of_symbol(prop);
                 Type* t{};
                 if (c->exact_optional_property_types || (prop_type->flags_ & TypeFlagsUndefined)
-                    || key_type == c->number_type || !(prop->flags() & Ast::SymbolFlagsOptional)) {
+                    || key_type == c->number_type || !(prop->flags() & SymbolFlagsOptional)) {
                     t = prop_type;
                 } else {
                     t = c->get_type_with_facts(prop_type, TypeFactsNEUndefined);
@@ -1785,8 +1759,7 @@ struct Relater {
                                                 intersection_state);
                 if (related == TernaryFalse) {
                     if (report_errors)
-                        report_error(Diagnostics::Property_0_is_incompatible_with_index_signature,
-                                     Args(c->symbol_to_string(prop)));
+                        report_error(Property_0_is_incompatible_with_index_signature, Args(c->symbol_to_string(prop)));
                     return TernaryFalse;
                 }
                 result &= related;
@@ -1808,10 +1781,9 @@ struct Relater {
                                         report_errors, nullptr, intersection_state);
         if (related == TernaryFalse && report_errors) {
             if (source_info->key_type == target_info->key_type) {
-                report_error(Diagnostics::X_0_index_signatures_are_incompatible,
-                             Args(c->type_to_string(source_info->key_type)));
+                report_error(X_0_index_signatures_are_incompatible, Args(c->type_to_string(source_info->key_type)));
             } else {
-                report_error(Diagnostics::X_0_and_1_index_signatures_are_incompatible,
+                report_error(X_0_and_1_index_signatures_are_incompatible,
                              Args{c->type_to_string(source_info->key_type), c->type_to_string(target_info->key_type)});
             }
         }
@@ -1835,7 +1807,7 @@ struct Relater {
     }
 
     COLD void report_error_results(Type* original_source, Type* original_target, Type* source, Type* target,
-                                   Diagnostics::Message* head_message) {
+                                   Message* head_message) {
         auto source_has_base = c->get_single_base_for_non_augmenting_subtype(original_source) != nullptr;
         auto target_has_base = c->get_single_base_for_non_augmenting_subtype(original_target) != nullptr;
         if (original_source->alias || source_has_base) source = original_source;
@@ -1845,10 +1817,8 @@ struct Relater {
         if ((source->flags_ & TypeFlagsObject) && (target->flags_ & TypeFlagsPrimitive)) {
             try_elaborate_errors_for_primitives_and_objects(source, target);
         } else if (source->symbol_ && (source->flags_ & TypeFlagsObject) && c->global_object_type == source) {
-            report_error(
-                Diagnostics::
-                    The_Object_type_is_assignable_to_very_few_other_types_Did_you_mean_to_use_the_any_type_instead,
-                nullptr);
+            report_error(The_Object_type_is_assignable_to_very_few_other_types_Did_you_mean_to_use_the_any_type_instead,
+                         nullptr);
         } else if ((source->object_flags_ & ObjectFlagsJsxAttributes) && (target->flags_ & TypeFlagsIntersection)) {
             auto target_types = target->types();
             auto intrinsic_attributes = c->get_jsx_type(jsx_names.intrinsic_attributes, error_node);
@@ -1860,12 +1830,12 @@ struct Relater {
             }
         } else if ((original_target->flags_ & TypeFlagsIntersection)
                    && (original_target->object_flags_ & ObjectFlagsIsNeverIntersection)) {
-            auto message = Diagnostics::
+            auto message =
                 The_intersection_0_was_reduced_to_never_because_property_1_has_conflicting_types_in_some_constituents;
             auto prop = Core::find(c->get_properties_of_union_or_intersection_type(original_target),
-                                   [=](Ast::Symbol* a0) { return c->is_discriminant_with_never_type(a0); });
+                                   [=](Symbol* a0) { return c->is_discriminant_with_never_type(a0); });
             if (!prop) {
-                message = Diagnostics::
+                message =
                     The_intersection_0_was_reduced_to_never_because_property_1_exists_in_multiple_constituents_and_is_private_in_some;
                 prop = Core::find(c->get_properties_of_union_or_intersection_type(original_target),
                                   is_conflicting_private_property);
@@ -1883,15 +1853,14 @@ struct Relater {
                 c->instantiate_type(target, new_simple_type_mapper(source, synthetic_param));
             if (c->has_non_circular_base_constraint(synthetic_param)) {
                 auto target_constraint_string = c->type_to_string(target);
-                related_info.push(
-                    new_diagnostic_for_node(source->symbol_->declarations()[0],
-                                            Diagnostics::This_type_parameter_might_need_an_extends_0_constraint,
-                                            Args(target_constraint_string)));
+                related_info.push(new_diagnostic_for_node(source->symbol_->declarations()[0],
+                                                          This_type_parameter_might_need_an_extends_0_constraint,
+                                                          Args(target_constraint_string)));
             }
         }
     }
 
-    COLD void report_relation_error(Diagnostics::Message* message, Type* source, Type* target) {
+    COLD void report_relation_error(Message* message, Type* source, Type* target) {
         auto [source_type, target_type] = c->get_type_names_for_error_display(source, target);
         auto generalized_source = source;
         auto generalized_source_type = source_type;
@@ -1909,68 +1878,63 @@ struct Relater {
             auto constraint = c->get_base_constraint_of_type(target);
             if (is_distributed_type_parameter(target)
                 && c->is_type_assignable_to(generalized_source, target->as_type_parameter()->constraint)) {
-                report_error(
-                    Diagnostics::X_0_is_only_assignable_to_the_non_distributed_1_but_1_has_been_distributed_here,
-                    Args(generalized_source_type, target_type));
+                report_error(X_0_is_only_assignable_to_the_non_distributed_1_but_1_has_been_distributed_here,
+                             Args(generalized_source_type, target_type));
             } else if (constraint && c->is_type_assignable_to(generalized_source, constraint)) {
                 report_error(
-                    Diagnostics::
-                        X_0_is_assignable_to_the_constraint_of_type_1_but_1_could_be_instantiated_with_a_different_subtype_of_constraint_2,
+                    X_0_is_assignable_to_the_constraint_of_type_1_but_1_could_be_instantiated_with_a_different_subtype_of_constraint_2,
                     Args(generalized_source_type, target_type, c->type_to_string(constraint)));
             } else if (constraint && c->is_type_assignable_to(source, constraint)) {
                 report_error(
-                    Diagnostics::
-                        X_0_is_assignable_to_the_constraint_of_type_1_but_1_could_be_instantiated_with_a_different_subtype_of_constraint_2,
+                    X_0_is_assignable_to_the_constraint_of_type_1_but_1_could_be_instantiated_with_a_different_subtype_of_constraint_2,
                     Args(source_type, target_type, c->type_to_string(constraint)));
             } else {
                 error_chain = nullptr;
-                report_error(
-                    Diagnostics::X_0_could_be_instantiated_with_an_arbitrary_type_which_could_be_unrelated_to_1,
-                    Args(target_type, generalized_source_type));
+                report_error(X_0_could_be_instantiated_with_an_arbitrary_type_which_could_be_unrelated_to_1,
+                             Args(target_type, generalized_source_type));
             }
         }
         if (!message) {
             if (relation == c->comparable_relation) {
-                message = Diagnostics::Type_0_is_not_comparable_to_type_1;
+                message = Type_0_is_not_comparable_to_type_1;
             } else if (source_type == target_type) {
-                message = Diagnostics::
+                message =
                     Type_0_is_not_assignable_to_type_1_Two_different_types_with_this_name_exist_but_they_are_unrelated;
             } else if (c->exact_optional_property_types
                        && len(c->get_exact_optional_unassignable_properties(source, target)) != 0) {
-                message = Diagnostics::
+                message =
                     Type_0_is_not_assignable_to_type_1_with_exactOptionalPropertyTypes_Colon_true_Consider_adding_undefined_to_the_types_of_the_target_s_properties;
             } else {
                 if ((source->flags_ & TypeFlagsStringLiteral) && (target->flags_ & TypeFlagsUnion)) {
                     if (auto suggested_type =
                             c->get_suggested_type_for_nonexistent_string_literal_type(source, target)) {
-                        report_error(Diagnostics::Type_0_is_not_assignable_to_type_1_Did_you_mean_2,
+                        report_error(Type_0_is_not_assignable_to_type_1_Did_you_mean_2,
                                      Args(generalized_source_type, target_type, c->type_to_string(suggested_type)));
                         return;
                     }
                 }
-                message = Diagnostics::Type_0_is_not_assignable_to_type_1;
+                message = Type_0_is_not_assignable_to_type_1;
             }
-        } else if (message == Diagnostics::Argument_of_type_0_is_not_assignable_to_parameter_of_type_1
+        } else if (message == Argument_of_type_0_is_not_assignable_to_parameter_of_type_1
                    && c->exact_optional_property_types
                    && len(c->get_exact_optional_unassignable_properties(source, target)) > 0) {
-            message = Diagnostics::
+            message =
                 Argument_of_type_0_is_not_assignable_to_parameter_of_type_1_with_exactOptionalPropertyTypes_Colon_true_Consider_adding_undefined_to_the_types_of_the_target_s_properties;
         }
         auto inner = get_chain_message(0);
-        if (inner == Diagnostics::Object_literal_may_only_specify_known_properties_and_0_does_not_exist_in_type_1
+        if (inner == Object_literal_may_only_specify_known_properties_and_0_does_not_exist_in_type_1
             || inner
-                == Diagnostics::
-                    Object_literal_may_only_specify_known_properties_but_0_does_not_exist_in_type_1_Did_you_mean_to_write_2) {
+                == Object_literal_may_only_specify_known_properties_but_0_does_not_exist_in_type_1_Did_you_mean_to_write_2) {
             return;
-        } else if (inner == Diagnostics::Excessive_complexity_comparing_types_0_and_1
-                   || inner == Diagnostics::The_type_0_is_readonly_and_cannot_be_assigned_to_the_mutable_type_1) {
+        } else if (inner == Excessive_complexity_comparing_types_0_and_1
+                   || inner == The_type_0_is_readonly_and_cannot_be_assigned_to_the_mutable_type_1) {
             if (chain_args_match(Args(generalized_source_type, target_type))) return;
-        } else if (inner == Diagnostics::Property_0_is_missing_in_type_1_but_required_in_type_2) {
+        } else if (inner == Property_0_is_missing_in_type_1_but_required_in_type_2) {
             if (!is_conversion_or_interface_implementation_message(message)
                 && chain_args_match(Args(nullptr, generalized_source_type, target_type)))
                 return;
-        } else if (inner == Diagnostics::Type_0_is_missing_the_following_properties_from_type_1_Colon_2_and_3_more
-                   || inner == Diagnostics::Type_0_is_missing_the_following_properties_from_type_1_Colon_2) {
+        } else if (inner == Type_0_is_missing_the_following_properties_from_type_1_Colon_2_and_3_more
+                   || inner == Type_0_is_missing_the_following_properties_from_type_1_Colon_2) {
             if (!is_conversion_or_interface_implementation_message(message)
                 && chain_args_match(Args(generalized_source_type, target_type)))
                 return;
@@ -1978,41 +1942,39 @@ struct Relater {
         report_error(message, Args(generalized_source_type, target_type));
     }
 
-    COLD void report_error(Diagnostics::Message* message, Slice<Any> args) {
-        if (message == Diagnostics::Types_of_property_0_are_incompatible) {
+    COLD void report_error(Message* message, Slice<Any> args) {
+        if (message == Types_of_property_0_are_incompatible) {
             auto inner = get_chain_message(0);
-            if (inner == Diagnostics::Object_literal_may_only_specify_known_properties_and_0_does_not_exist_in_type_1
+            if (inner == Object_literal_may_only_specify_known_properties_and_0_does_not_exist_in_type_1
                 || inner
-                    == Diagnostics::
-                        Object_literal_may_only_specify_known_properties_but_0_does_not_exist_in_type_1_Did_you_mean_to_write_2) {
+                    == Object_literal_may_only_specify_known_properties_but_0_does_not_exist_in_type_1_Did_you_mean_to_write_2) {
                 return;
             }
             Str arg{};
             auto return_message = get_chain_message(1);
-            if (return_message == Diagnostics::Call_signatures_with_no_arguments_have_incompatible_return_types_0_and_1)
+            if (return_message == Call_signatures_with_no_arguments_have_incompatible_return_types_0_and_1)
                 arg = get_property_name_arg(args[0]) + "()";
-            else if (return_message
-                     == Diagnostics::Construct_signatures_with_no_arguments_have_incompatible_return_types_0_and_1)
+            else if (return_message == Construct_signatures_with_no_arguments_have_incompatible_return_types_0_and_1)
                 arg = Str("new ") + get_property_name_arg(args[0]) + "()";
-            else if (return_message == Diagnostics::Call_signature_return_types_0_and_1_are_incompatible)
+            else if (return_message == Call_signature_return_types_0_and_1_are_incompatible)
                 arg = get_property_name_arg(args[0]) + "(...)";
-            else if (return_message == Diagnostics::Construct_signature_return_types_0_and_1_are_incompatible)
+            else if (return_message == Construct_signature_return_types_0_and_1_are_incompatible)
                 arg = Str("new ") + get_property_name_arg(args[0]) + "(...)";
             if (arg != "") {
-                message = Diagnostics::The_types_returned_by_0_are_incompatible_between_these_types;
+                message = The_types_returned_by_0_are_incompatible_between_these_types;
                 args[0] = Any(arg);
                 error_chain = error_chain->next->next;
             }
             auto cause = get_chain_message(1);
-            if (cause == Diagnostics::Types_of_property_0_are_incompatible
-                || cause == Diagnostics::The_types_of_0_are_incompatible_between_these_types
-                || cause == Diagnostics::The_types_returned_by_0_are_incompatible_between_these_types) {
+            if (cause == Types_of_property_0_are_incompatible
+                || cause == The_types_of_0_are_incompatible_between_these_types
+                || cause == The_types_returned_by_0_are_incompatible_between_these_types) {
                 auto head = get_property_name_arg(args[0]);
                 auto tail = get_property_name_arg(error_chain->next->args[0]);
                 auto arg = add_to_dotted_name(head, tail);
                 error_chain = error_chain->next->next;
-                if (message == Diagnostics::Types_of_property_0_are_incompatible)
-                    message = Diagnostics::The_types_of_0_are_incompatible_between_these_types;
+                if (message == Types_of_property_0_are_incompatible)
+                    message = The_types_of_0_are_incompatible_between_these_types;
                 report_error(message, Args(arg));
                 return;
             }
@@ -2020,7 +1982,7 @@ struct Relater {
         error_chain = create(ErrorChain{.next = error_chain, .message = message, .args = args});
     }
 
-    Diagnostics::Message* get_chain_message(int index) {
+    Message* get_chain_message(int index) {
         auto e = error_chain;
         while (true) {
             if (!e) return nullptr;

@@ -88,7 +88,7 @@ bool have_different_tags(Type* source, Type* target) {
     if ((source->object_flags_ & target->object_flags_ & ObjectFlagsReference) && source->target() == target->target()
         || source->alias && target->alias && source->alias->symbol_ == target->alias->symbol_)
         return false;
-    auto tag_of = [&](Ast::Symbol* property) -> Type* {
+    auto tag_of = [&](Symbol* property) -> Type* {
         auto links = property ? value_symbol_links.known(property) : nullptr;
         auto t = links ? links->resolved_type.get() : nullptr;
         return t && is_string_literal_outside_enum(t) ? get_regular_type_of_literal_type(t) : nullptr;
@@ -184,55 +184,48 @@ bool is_simple_type_related_to_worker(Type* source, Type* target, Relation* rela
     return false;
 }
 
-COLD bool is_enum_type_related_to(Ast::Symbol* source, Ast::Symbol* target, ErrorReporter error_reporter) {
-    auto source_symbol = source->flags() & Ast::SymbolFlagsEnumMember ? get_parent_of_symbol(source) : source;
-    auto target_symbol = target->flags() & Ast::SymbolFlagsEnumMember ? get_parent_of_symbol(target) : target;
+COLD bool is_enum_type_related_to(Symbol* source, Symbol* target, ErrorReporter error_reporter) {
+    auto source_symbol = source->flags() & SymbolFlagsEnumMember ? get_parent_of_symbol(source) : source;
+    auto target_symbol = target->flags() & SymbolFlagsEnumMember ? get_parent_of_symbol(target) : target;
     if (source_symbol == target_symbol) return true;
-    if (source_symbol->name() != target_symbol->name() || !(source_symbol->flags() & Ast::SymbolFlagsRegularEnum)
-        || !(target_symbol->flags() & Ast::SymbolFlagsRegularEnum)) {
+    if (source_symbol->name() != target_symbol->name() || !(source_symbol->flags() & SymbolFlagsRegularEnum)
+        || !(target_symbol->flags() & SymbolFlagsRegularEnum)) {
         return false;
     }
-    auto key =
-        EnumRelationKey{.source_id = Ast::get_symbol_id(source_symbol), .target_id = Ast::get_symbol_id(target_symbol)};
+    auto key = EnumRelationKey{.source_id = get_symbol_id(source_symbol), .target_id = get_symbol_id(target_symbol)};
     if (auto entry = enum_relation[key]; entry != RelationComparisonResultNone
         && !((entry & RelationComparisonResultFailed) && error_reporter != nullptr)) {
         return (entry & RelationComparisonResultSucceeded) != RelationComparisonResult(0);
     }
-    auto fail = [&](Diagnostics::Message* message, auto args) {
+    auto fail = [&](Message* message, auto args) {
         if (error_reporter != nullptr) error_reporter(message, args());
         enum_relation.set(key, RelationComparisonResultFailed);
         return false;
     };
     auto target_enum_type = get_type_of_symbol(target_symbol);
     for (auto source_property : get_properties_of_type(get_type_of_symbol(source_symbol))) {
-        if (source_property->flags() & Ast::SymbolFlagsEnumMember) {
+        if (source_property->flags() & SymbolFlagsEnumMember) {
             auto target_property = get_property_of_type(target_enum_type, source_property->name());
-            if (!target_property || !(target_property->flags() & Ast::SymbolFlagsEnumMember)) {
-                return fail(Diagnostics::Property_0_is_missing_in_type_1, [&] {
+            if (!target_property || !(target_property->flags() & SymbolFlagsEnumMember)) {
+                return fail(Property_0_is_missing_in_type_1, [&] {
                     return Args{symbol_to_string(source_property),
                                 get_type_name_for_error_display(get_declared_type_of_symbol(target_symbol))};
                 });
             }
-            auto source_value =
-                get_enum_member_value(Ast::get_declaration_of_kind(source_property, Ast::KindEnumMember)).value;
-            auto target_value =
-                get_enum_member_value(Ast::get_declaration_of_kind(target_property, Ast::KindEnumMember)).value;
+            auto source_value = get_enum_member_value(get_declaration_of_kind(source_property, KindEnumMember)).value;
+            auto target_value = get_enum_member_value(get_declaration_of_kind(target_property, KindEnumMember)).value;
             if (source_value != target_value) {
                 if (source_value != nullptr && target_value != nullptr) {
-                    return fail(
-                        Diagnostics::Each_declaration_of_0_1_differs_in_its_value_where_2_was_expected_but_3_was_given,
-                        [&] {
-                            return Args{symbol_to_string(target_symbol), symbol_to_string(target_property),
-                                        value_to_string(target_value), value_to_string(source_value)};
-                        });
+                    return fail(Each_declaration_of_0_1_differs_in_its_value_where_2_was_expected_but_3_was_given, [&] {
+                        return Args{symbol_to_string(target_symbol), symbol_to_string(target_property),
+                                    value_to_string(target_value), value_to_string(source_value)};
+                    });
                 }
                 if (is<Str>(source_value) || is<Str>(target_value)) {
                     return fail(
-                        Diagnostics::
-                            One_value_of_0_1_is_the_string_2_and_the_other_is_assumed_to_be_an_unknown_numeric_value,
-                        [&] {
+                        One_value_of_0_1_is_the_string_2_and_the_other_is_assumed_to_be_an_unknown_numeric_value, [&] {
                             return Args{symbol_to_string(target_symbol), symbol_to_string(target_property),
-                                        value_to_string(Core::or_else(source_value, target_value))};
+                                        value_to_string(or_else(source_value, target_value))};
                         });
                 }
             }
@@ -242,25 +235,25 @@ COLD bool is_enum_type_related_to(Ast::Symbol* source, Ast::Symbol* target, Erro
     return true;
 }
 
-bool check_type_assignable_to(Type* source, Type* target, Ast::Node* error_node, Diagnostics::Message* head_message) {
+bool check_type_assignable_to(Type* source, Type* target, Node* error_node, Message* head_message) {
     return check_type_related_to_ex(source, target, assignable_relation, error_node, head_message, nullptr);
 }
 
-bool check_type_assignable_to_ex(Type* source, Type* target, Ast::Node* error_node, Diagnostics::Message* head_message,
-                                 Slice<Ast::Diagnostic*>* diagnostic_output) {
+bool check_type_assignable_to_ex(Type* source, Type* target, Node* error_node, Message* head_message,
+                                 Slice<Diagnostic*>* diagnostic_output) {
     return check_type_related_to_ex(source, target, assignable_relation, error_node, head_message, diagnostic_output);
 }
 
-bool check_type_comparable_to(Type* source, Type* target, Ast::Node* error_node, Diagnostics::Message* head_message) {
+bool check_type_comparable_to(Type* source, Type* target, Node* error_node, Message* head_message) {
     return check_type_related_to_ex(source, target, comparable_relation, error_node, head_message, nullptr);
 }
 
-bool check_type_related_to(Type* source, Type* target, Relation* relation, Ast::Node* error_node) {
+bool check_type_related_to(Type* source, Type* target, Relation* relation, Node* error_node) {
     return check_type_related_to_ex(source, target, relation, error_node, nullptr, nullptr);
 }
 
-bool check_type_related_to_ex(Type* source, Type* target, Relation* relation, Ast::Node* error_node,
-                              Diagnostics::Message* head_message, Slice<Ast::Diagnostic*>* diagnostic_output) {
+bool check_type_related_to_ex(Type* source, Type* target, Relation* relation, Node* error_node, Message* head_message,
+                              Slice<Diagnostic*>* diagnostic_output) {
     auto r = get_relater();
     r->relation = relation;
     r->error_node = error_node;
@@ -271,21 +264,20 @@ bool check_type_related_to_ex(Type* source, Type* target, Relation* relation, As
         auto [id, _1] = get_relation_key(source, target, IntersectionStateNone, relation == identity_relation, false);
         relation->set(id, RelationComparisonResultFailed | RelationComparisonResultComplexityOverflow);
         if (!error_node) error_node = current_node;
-        report_diagnostic(new_diagnostic_for_node(error_node, Diagnostics::Excessive_complexity_comparing_types_0_and_1,
+        report_diagnostic(new_diagnostic_for_node(error_node, Excessive_complexity_comparing_types_0_and_1,
                                                   Args{type_to_string(source), type_to_string(target)}),
                           diagnostic_output);
     } else if (r->error_chain) {
         if (head_message && error_node && result == TernaryFalse && source->symbol_
             && export_type_links.has(source->symbol_)) {
             auto links = export_type_links.get(source->symbol_);
-            if (links->originating_import && !Ast::is_import_call(links->originating_import)) {
+            if (links->originating_import && !is_import_call(links->originating_import)) {
                 auto helpful_retry =
                     check_type_related_to(get_type_of_symbol(links->target), target, relation, nullptr);
                 if (helpful_retry) {
                     r->related_info.push(new_diagnostic_for_node(
                         links->originating_import,
-                        Diagnostics::
-                            Type_originates_at_this_import_A_namespace_style_import_cannot_be_called_or_constructed_and_will_cause_a_failure_at_runtime_Consider_using_a_default_import_or_import_require_here_instead,
+                        Type_originates_at_this_import_A_namespace_style_import_cannot_be_called_or_constructed_and_will_cause_a_failure_at_runtime_Consider_using_a_default_import_or_import_require_here_instead,
                         nullptr));
                 }
             }
@@ -297,33 +289,31 @@ bool check_type_related_to_ex(Type* source, Type* target, Relation* relation, As
     return result != TernaryFalse;
 }
 
-void report_diagnostic(Ast::Diagnostic* diagnostic, Slice<Ast::Diagnostic*>* diagnostic_output) {
+void report_diagnostic(Diagnostic* diagnostic, Slice<Diagnostic*>* diagnostic_output) {
     if (diagnostic) {
         if (diagnostic_output) (*diagnostic_output).push(diagnostic);
         else add_diagnostic(diagnostic);
     }
 }
 
-bool check_type_assignable_to_and_optionally_elaborate(Type* source, Type* target, Ast::Node* error_node,
-                                                       Ast::Node* expr, Diagnostics::Message* head_message,
-                                                       Slice<Ast::Diagnostic*>* diagnostic_output) {
+bool check_type_assignable_to_and_optionally_elaborate(Type* source, Type* target, Node* error_node, Node* expr,
+                                                       Message* head_message, Slice<Diagnostic*>* diagnostic_output) {
     return check_type_related_to_and_optionally_elaborate(source, target, assignable_relation, error_node, expr,
                                                           head_message, diagnostic_output);
 }
 
-bool check_type_related_to_and_optionally_elaborate(Type* source, Type* target, Relation* relation,
-                                                    Ast::Node* error_node, Ast::Node* expr,
-                                                    Diagnostics::Message* head_message,
-                                                    Slice<Ast::Diagnostic*>* diagnostic_output) {
+bool check_type_related_to_and_optionally_elaborate(Type* source, Type* target, Relation* relation, Node* error_node,
+                                                    Node* expr, Message* head_message,
+                                                    Slice<Diagnostic*>* diagnostic_output) {
     if (is_type_related_to(source, target, relation)) return true;
     if (error_node && !elaborate_error(expr, source, target, relation, head_message, diagnostic_output))
         return check_type_related_to_ex(source, target, relation, error_node, head_message, diagnostic_output);
     return false;
 }
 
-bool elaborate_error(Ast::Node* node, Type* source, Type* target, Relation* relation,
-                     Diagnostics::Message* head_message, Slice<Ast::Diagnostic*>* diagnostic_output) {
-    if (!node || is_or_has_generic_conditional(target) || compiler_options->no_check == Core::TSTrue) return false;
+bool elaborate_error(Node* node, Type* source, Type* target, Relation* relation, Message* head_message,
+                     Slice<Diagnostic*>* diagnostic_output) {
+    if (!node || is_or_has_generic_conditional(target) || compiler_options->no_check == TSTrue) return false;
     if (elaborate_did_you_mean_to_call_or_construct(node, source, target, relation, SignatureKindConstruct,
                                                     head_message, diagnostic_output)
         || elaborate_did_you_mean_to_call_or_construct(node, source, target, relation, SignatureKindCall, head_message,
@@ -331,26 +321,24 @@ bool elaborate_error(Ast::Node* node, Type* source, Type* target, Relation* rela
         return true;
     }
     switch (node->kind) {
-        case Ast::KindAsExpression:
-            if (!Ast::is_const_assertion(node)) break;
+        case KindAsExpression:
+            if (!is_const_assertion(node)) break;
             [[fallthrough]];
-        case Ast::KindJsxExpression:
-        case Ast::KindParenthesizedExpression:
+        case KindJsxExpression: case KindParenthesizedExpression:
             return elaborate_error(node->expression(), source, target, relation, head_message, diagnostic_output);
-        case Ast::KindBinaryExpression:
+        case KindBinaryExpression:
             switch (node->as_binary_expression()->operator_token->kind) {
-                case Ast::KindEqualsToken:
-                case Ast::KindCommaToken:
+                case KindEqualsToken: case KindCommaToken:
                     return elaborate_error(node->as_binary_expression()->right, source, target, relation, head_message,
                                            diagnostic_output);
             }
             break;
-        case Ast::KindObjectLiteralExpression:
+        case KindObjectLiteralExpression:
             return elaborate_object_literal(node, source, target, relation, diagnostic_output);
-        case Ast::KindArrayLiteralExpression:
+        case KindArrayLiteralExpression:
             return elaborate_array_literal(node, source, target, relation, diagnostic_output);
-        case Ast::KindArrowFunction: return elaborate_arrow_function(node, source, target, relation, diagnostic_output);
-        case Ast::KindJsxAttributes: return elaborate_jsx_components(node, source, target, relation, diagnostic_output);
+        case KindArrowFunction: return elaborate_arrow_function(node, source, target, relation, diagnostic_output);
+        case KindJsxAttributes: return elaborate_jsx_components(node, source, target, relation, diagnostic_output);
     }
     return false;
 }
@@ -361,19 +349,19 @@ bool is_or_has_generic_conditional(Type* t) {
         && Core::some(t->types(), [this](Type* a0) { return is_or_has_generic_conditional(a0); });
 }
 
-bool elaborate_did_you_mean_to_call_or_construct(Ast::Node* node, Type* source, Type* target, Relation* relation,
-                                                 SignatureKind kind, Diagnostics::Message* head_message,
-                                                 Slice<Ast::Diagnostic*>* diagnostic_output) {
+bool elaborate_did_you_mean_to_call_or_construct(Node* node, Type* source, Type* target, Relation* relation,
+                                                 SignatureKind kind, Message* head_message,
+                                                 Slice<Diagnostic*>* diagnostic_output) {
     if (Core::some(get_signatures_of_type(source, kind), [&](Signature* s) -> bool {
             auto return_type = get_return_type_of_signature(s);
             return !(return_type->flags_ & (TypeFlagsAny | TypeFlagsNever))
                 && check_type_related_to(return_type, target, relation, nullptr);
         })) {
-        Slice<Ast::Diagnostic*>& diags = *create<Slice<Ast::Diagnostic*>>();
+        Slice<Diagnostic*>& diags = *create<Slice<Diagnostic*>>();
         if (!check_type_related_to_ex(source, target, relation, node, head_message, &diags)) {
             auto diagnostic = diags[0];
-            auto message = kind == SignatureKindConstruct ? Diagnostics::Did_you_mean_to_use_new_with_this_expression
-                                                          : Diagnostics::Did_you_mean_to_call_this_expression;
+            auto message = kind == SignatureKindConstruct ? Did_you_mean_to_use_new_with_this_expression
+                                                          : Did_you_mean_to_call_this_expression;
             report_diagnostic(diagnostic->add_related_info(new_diagnostic_for_node(node, message, nullptr)),
                               diagnostic_output);
             return true;
@@ -382,27 +370,25 @@ bool elaborate_did_you_mean_to_call_or_construct(Ast::Node* node, Type* source, 
     return false;
 }
 
-bool elaborate_object_literal(Ast::Node* node, Type* source, Type* target, Relation* relation,
-                              Slice<Ast::Diagnostic*>* diagnostic_output) {
+bool elaborate_object_literal(Node* node, Type* source, Type* target, Relation* relation,
+                              Slice<Diagnostic*>* diagnostic_output) {
     if (target->flags_ & (TypeFlagsPrimitive | TypeFlagsNever)) return false;
     bool reported_error = false;
     for (auto prop : node->properties()) {
-        if (Ast::is_spread_assignment(prop)) continue;
+        if (is_spread_assignment(prop)) continue;
         auto name_type = get_literal_type_from_property(get_symbol_of_declaration(prop),
                                                         TypeFlagsStringOrNumberLiteralOrUnique, false);
         if (!name_type || (name_type->flags_ & TypeFlagsNever)) continue;
         switch (prop->kind) {
-            case Ast::KindSetAccessor:
-            case Ast::KindGetAccessor:
-            case Ast::KindMethodDeclaration:
-            case Ast::KindShorthandPropertyAssignment:
+            case KindSetAccessor: case KindGetAccessor: case KindMethodDeclaration:
+            case KindShorthandPropertyAssignment:
                 reported_error = elaborate_element(source, target, relation, prop->name(), nullptr, name_type, nullptr,
                                                    nullptr, diagnostic_output)
                     || reported_error;
                 break;
-            case Ast::KindPropertyAssignment: {
-                auto message = Ast::is_computed_non_literal_name(prop->name())
-                    ? Diagnostics::Type_of_computed_property_s_value_is_0_which_is_not_assignable_to_type_1
+            case KindPropertyAssignment: {
+                auto message = is_computed_non_literal_name(prop->name())
+                    ? Type_of_computed_property_s_value_is_0_which_is_not_assignable_to_type_1
                     : nullptr;
                 reported_error = elaborate_element(source, target, relation, prop->name(), prop->initializer(),
                                                    name_type, message, nullptr, diagnostic_output)
@@ -414,8 +400,8 @@ bool elaborate_object_literal(Ast::Node* node, Type* source, Type* target, Relat
     return reported_error;
 }
 
-bool elaborate_array_literal(Ast::Node* node, Type* source, Type* target, Relation* relation,
-                             Slice<Ast::Diagnostic*>* diagnostic_output) {
+bool elaborate_array_literal(Node* node, Type* source, Type* target, Relation* relation,
+                             Slice<Diagnostic*>* diagnostic_output) {
     if (target->flags_ & (TypeFlagsPrimitive | TypeFlagsNever)) return false;
     if (!is_tuple_like_type(source)) {
         push_contextual_type(node, target, false);
@@ -425,7 +411,7 @@ bool elaborate_array_literal(Ast::Node* node, Type* source, Type* target, Relati
     }
     bool reported_error = false;
     for (auto [i, element] : enumerate(node->elements())) {
-        if (Ast::is_omitted_expression(element)
+        if (is_omitted_expression(element)
             || is_tuple_like_type(target) && !get_property_of_type(target, JsNum::number_string(JsNum::Number(i))))
             continue;
         auto name_type = get_number_literal_type(JsNum::Number(i));
@@ -437,17 +423,16 @@ bool elaborate_array_literal(Ast::Node* node, Type* source, Type* target, Relati
     return reported_error;
 }
 
-bool elaborate_element(Type* source, Type* target, Relation* relation, Ast::Node* prop, Ast::Node* next,
-                       Type* name_type, Diagnostics::Message* error_message,
-                       Func<Ast::Diagnostic*(Ast::Node*)> diagnostic_factory,
-                       Slice<Ast::Diagnostic*>* diagnostic_output) {
+bool elaborate_element(Type* source, Type* target, Relation* relation, Node* prop, Node* next, Type* name_type,
+                       Message* error_message, Func<Diagnostic*(Node*)> diagnostic_factory,
+                       Slice<Diagnostic*>* diagnostic_output) {
     auto target_prop_type = get_best_match_indexed_access_type_or_undefined(source, target, name_type);
     if (!target_prop_type || (target_prop_type->flags_ & TypeFlagsIndexedAccess)) return false;
     auto source_prop_type = get_indexed_access_type_or_undefined(source, name_type, AccessFlagsNone, nullptr, nullptr);
     if (!source_prop_type || check_type_related_to(source_prop_type, target_prop_type, relation, nullptr)) return false;
     if (next && elaborate_error(next, source_prop_type, target_prop_type, relation, nullptr, diagnostic_output))
         return true;
-    Slice<Ast::Diagnostic*>& diags = *create<Slice<Ast::Diagnostic*>>();
+    Slice<Diagnostic*>& diags = *create<Slice<Diagnostic*>>();
     auto specific_source = source_prop_type;
     if (next) specific_source = check_expression_for_mutable_location_with_contextual_type(next, source_prop_type);
     if (diagnostic_factory != nullptr) {
@@ -456,14 +441,13 @@ bool elaborate_element(Type* source, Type* target, Relation* relation, Ast::Node
                && is_exact_optional_property_mismatch(specific_source, target_prop_type)) {
         diags.push(new_diagnostic_for_node(
             prop,
-            Diagnostics::
-                Type_0_is_not_assignable_to_type_1_with_exactOptionalPropertyTypes_Colon_true_Consider_adding_undefined_to_the_type_of_the_target,
+            Type_0_is_not_assignable_to_type_1_with_exactOptionalPropertyTypes_Colon_true_Consider_adding_undefined_to_the_type_of_the_target,
             Args{type_to_string(specific_source), type_to_string(target_prop_type)}));
     } else {
         auto prop_name = get_property_name_from_index(name_type, nullptr);
         auto is_optional = [&](Type* t) {
             auto property = get_property_of_type(t, prop_name);
-            return property && (property->flags() & Ast::SymbolFlagsOptional);
+            return property && (property->flags() & SymbolFlagsOptional);
         };
         auto target_is_optional = is_optional(target), source_is_optional = is_optional(source);
         target_prop_type = remove_missing_type(target_prop_type, target_is_optional);
@@ -476,7 +460,7 @@ bool elaborate_element(Type* source, Type* target, Relation* relation, Ast::Node
     if (len(diags) == 0) return false;
     auto diagnostic = diags[0];
     Str property_name{};
-    Ast::Symbol* target_prop{};
+    Symbol* target_prop{};
     if (is_type_usable_as_property_name(name_type)) {
         property_name = get_property_name_from_type(name_type);
         target_prop = get_property_of_type(target, property_name);
@@ -485,21 +469,20 @@ bool elaborate_element(Type* source, Type* target, Relation* relation, Ast::Node
     if (!target_prop) {
         auto index_info = get_applicable_index_info(target, name_type);
         if (index_info && index_info->declaration
-            && !program->is_source_file_default_library(
-                Ast::get_source_file_of_node(index_info->declaration)->path_key())) {
+            && !program->is_source_file_default_library(get_source_file_of_node(index_info->declaration)->path_key())) {
             issued_elaboration = true;
             diagnostic->add_related_info(new_diagnostic_for_node(
-                index_info->declaration, Diagnostics::The_expected_type_comes_from_this_index_signature, nullptr));
+                index_info->declaration, The_expected_type_comes_from_this_index_signature, nullptr));
         }
     }
-    auto target_node = target_prop ? Core::first_or_nil(target_prop->declarations()) : nullptr;
-    if (!target_node && target->symbol_) target_node = Core::first_or_nil(target->symbol_->declarations());
+    auto target_node = target_prop ? first_or_nil(target_prop->declarations()) : nullptr;
+    if (!target_node && target->symbol_) target_node = first_or_nil(target->symbol_->declarations());
     if (!issued_elaboration && target_node) {
         if (property_name == "" || (name_type->flags_ & TypeFlagsUniqueESSymbol))
             property_name = type_to_string(name_type);
-        if (!program->is_source_file_default_library(Ast::get_source_file_of_node(target_node)->path_key())) {
+        if (!program->is_source_file_default_library(get_source_file_of_node(target_node)->path_key())) {
             diagnostic->add_related_info(new_diagnostic_for_node(
-                target_node, Diagnostics::The_expected_type_comes_from_property_0_which_is_declared_here_on_type_1,
+                target_node, The_expected_type_comes_from_property_0_which_is_declared_here_on_type_1,
                 Args(property_name, type_to_string(target))));
         }
     }
@@ -519,16 +502,16 @@ Type* get_best_match_indexed_access_type_or_undefined(Type* source, Type* target
     return nullptr;
 }
 
-Type* check_expression_for_mutable_location_with_contextual_type(Ast::Node* next, Type* source_prop_type) {
+Type* check_expression_for_mutable_location_with_contextual_type(Node* next, Type* source_prop_type) {
     push_contextual_type(next, source_prop_type, false);
     auto result = check_expression_for_mutable_location(next, CheckModeContextual);
     pop_contextual_type();
     return result;
 }
 
-bool elaborate_arrow_function(Ast::Node* node, Type* source, Type* target, Relation* relation,
-                              Slice<Ast::Diagnostic*>* diagnostic_output) {
-    if (Ast::is_block(node->body()) || Core::some(node->parameters(), has_type)) return false;
+bool elaborate_arrow_function(Node* node, Type* source, Type* target, Relation* relation,
+                              Slice<Diagnostic*>* diagnostic_output) {
+    if (is_block(node->body()) || Core::some(node->parameters(), has_type)) return false;
     auto source_sig = get_single_call_signature(source);
     if (!source_sig) return false;
     auto target_signatures = get_signatures_of_type(target, SignatureKindCall);
@@ -541,20 +524,19 @@ bool elaborate_arrow_function(Ast::Node* node, Type* source, Type* target, Relat
     if (return_expression
         && elaborate_error(return_expression, source_return, target_return, relation, nullptr, diagnostic_output))
         return true;
-    Slice<Ast::Diagnostic*>& diags = *create<Slice<Ast::Diagnostic*>>();
+    Slice<Diagnostic*>& diags = *create<Slice<Diagnostic*>>();
     check_type_related_to_ex(source_return, target_return, relation, return_expression, nullptr, &diags);
     if (len(diags) != 0) {
         auto diagnostic = diags[0];
         if (target->symbol_ && len(target->symbol_->declarations()) != 0) {
-            diagnostic->add_related_info(new_diagnostic_for_node(
-                target->symbol_->declarations()[0],
-                Diagnostics::The_expected_type_comes_from_the_return_type_of_this_signature, nullptr));
+            diagnostic->add_related_info(
+                new_diagnostic_for_node(target->symbol_->declarations()[0],
+                                        The_expected_type_comes_from_the_return_type_of_this_signature, nullptr));
         }
-        if (!(Ast::get_function_flags(node) & Ast::FunctionFlagsAsync)
-            && !get_type_of_property_of_type(source_return, "then")
+        if (!(get_function_flags(node) & FunctionFlagsAsync) && !get_type_of_property_of_type(source_return, "then")
             && check_type_related_to(create_promise_type(source_return), target_return, relation, nullptr)) {
             diagnostic->add_related_info(
-                new_diagnostic_for_node(node, Diagnostics::Did_you_mean_to_mark_this_function_as_async, nullptr));
+                new_diagnostic_for_node(node, Did_you_mean_to_mark_this_function_as_async, nullptr));
         }
         report_diagnostic(diagnostic, diagnostic_output);
         return true;
@@ -569,14 +551,14 @@ Type* get_type_with_same_members(Type* t) {
     auto is_fixed = [](Type* base) {
         return base->object_flags_ & (ObjectFlagsClassOrInterface | ObjectFlagsReference);
     };
-    return Core::every(get_base_types(target), is_fixed) ? target : nullptr;
+    return every(get_base_types(target), is_fixed) ? target : nullptr;
 }
 
-Slice<Ast::Symbol*> without_optional(Slice<Ast::Symbol*> properties) {
+Slice<Symbol*> without_optional(Slice<Symbol*> properties) {
     if (len(properties) < 12) return properties;
     auto& known = required_properties[int(reinterpret_cast<uptr>(properties.p) >> 5 & 127)];
     if (known.of.p != properties.p || known.of.n != properties.n) {
-        auto is_required = [](Ast::Symbol* p) { return !(p->flags() & Ast::SymbolFlagsOptional); };
+        auto is_required = [](Symbol* p) { return !(p->flags() & SymbolFlagsOptional); };
         known = {properties, Core::filter(properties, is_required)};
     }
     return known.required;
@@ -588,13 +570,11 @@ COLD bool is_weak_type(Type* t) {
         auto resolved = resolve_structured_type_members(t);
         return len(resolved->get_signatures()) == 0 && len(resolved->get_index_infos()) == 0
             && get_property_count_of_type(t) != 0
-            && Core::every(without_optional(get_layout_properties_of_type(t)), [&](Ast::Symbol* p) {
-                   return (p->flags() & Ast::SymbolFlagsOptional) != Ast::SymbolFlags(0);
-               });
+            && every(without_optional(get_layout_properties_of_type(t)),
+                     [&](Symbol* p) { return (p->flags() & SymbolFlagsOptional) != SymbolFlags(0); });
     }
     if (t->flags_ & TypeFlagsSubstitution) return is_weak_type(t->as_substitution_type()->base_type);
-    if (t->flags_ & TypeFlagsIntersection)
-        return Core::every(t->types(), [this](Type* a0) { return is_weak_type(a0); });
+    if (t->flags_ & TypeFlagsIntersection) return every(t->types(), [this](Type* a0) { return is_weak_type(a0); });
     return false;
 }
 
@@ -693,7 +673,7 @@ Type* find_most_overlappy_type(Type* source, Type* union_target) {
                     return target;
                 } else if (is_unit_type(overlap) || (overlap->flags_ & TypeFlagsUnion)) {
                     int length = 1;
-                    if (overlap->flags_ & TypeFlagsUnion) length = Core::count_where(overlap->types(), is_unit_type);
+                    if (overlap->flags_ & TypeFlagsUnion) length = count_where(overlap->types(), is_unit_type);
                     if (length >= matching_count) {
                         best_match = target;
                         matching_count = length;
@@ -737,42 +717,41 @@ PropertyFilter property_filter(Type* t) {
 }
 
 INLINE bool lacks(const PropertyFilter& f, Str name) {
-    return f.usable && (!f.members || !(f.members->filter & Ast::SymbolMap::bit(name.hash32())))
+    return f.usable && (!f.members || !(f.members->filter & SymbolMap::bit(name.hash32())))
         && !maybe_builtin_name(name);
 }
 
-SLOW void common_properties(const PropertyFilter& f, Slice<Ast::Symbol*> properties, List<Ast::Symbol*, 32>& common) {
+SLOW void common_properties(const PropertyFilter& f, Slice<Symbol*> properties, List<Symbol*, 32>& common) {
     if (!f.usable || !builtin_names_ready && find_builtin_names()) return common.push_all(properties);
     auto own = f.members ? f.members->filter : 0;
     auto builtin = builtin_names;
     for (auto prop : properties)
-        if (auto h = prop->name_hash(); (own >> Ast::SymbolMap::place(h) | builtin[h >> 6 & 3] >> (h & 63)) & 1)
+        if (auto h = prop->name_hash(); (own >> SymbolMap::place(h) | builtin[h >> 6 & 3] >> (h & 63)) & 1)
             common.push(prop);
 }
 
-INLINE Ast::Symbol* get_unmatched_property(Type* source, Type* target, bool require_optional_properties,
-                                           bool match_discriminant_properties) {
+INLINE Symbol* get_unmatched_property(Type* source, Type* target, bool require_optional_properties,
+                                      bool match_discriminant_properties) {
     return get_unmatched_properties_worker(source, target, require_optional_properties, match_discriminant_properties,
                                            nullptr, nullptr);
 }
 
-Slice<Ast::Symbol*> get_unmatched_properties(Type* source, Type* target, bool require_optional_properties,
-                                             bool match_discriminant_properties) {
-    Slice<Ast::Symbol*>& props = *create<Slice<Ast::Symbol*>>();
+Slice<Symbol*> get_unmatched_properties(Type* source, Type* target, bool require_optional_properties,
+                                        bool match_discriminant_properties) {
+    Slice<Symbol*>& props = *create<Slice<Symbol*>>();
     get_unmatched_properties_worker(source, target, require_optional_properties, match_discriminant_properties, &props,
                                     nullptr);
     return props;
 }
 
-Ast::Symbol* get_unmatched_properties_worker(Type* source, Type* target, bool require_optional_properties,
-                                             bool match_discriminant_properties, Slice<Ast::Symbol*>* props_out,
-                                             MatchedProperties* matched) {
+Symbol* get_unmatched_properties_worker(Type* source, Type* target, bool require_optional_properties,
+                                        bool match_discriminant_properties, Slice<Symbol*>* props_out,
+                                        MatchedProperties* matched) {
     auto filter = property_filter(source);
     auto properties = get_layout_properties_of_type(target);
     for (auto target_prop : require_optional_properties ? properties : without_optional(properties)) {
         if ((require_optional_properties
-             || !(target_prop->flags() & Ast::SymbolFlagsOptional)
-                 && !(target_prop->check_flags() & Ast::CheckFlagsPartial))
+             || !(target_prop->flags() & SymbolFlagsOptional) && !(target_prop->check_flags() & CheckFlagsPartial))
             && !is_static_private_identifier_property(target_prop)) {
             auto source_prop =
                 lacks(filter, target_prop->name()) ? nullptr : get_property_of_type(source, target_prop->name());
@@ -817,8 +796,8 @@ Type* find_matching_discriminant_type(Type* source, Type* target, Func<Ternary(T
     return nullptr;
 }
 
-Slice<Ast::Symbol*> find_discriminant_properties(Slice<Ast::Symbol*> source_properties, Type* target) {
-    Slice<Ast::Symbol*> result{};
+Slice<Symbol*> find_discriminant_properties(Slice<Symbol*> source_properties, Type* target) {
+    Slice<Symbol*> result{};
     for (auto source_property : source_properties)
         if (is_discriminant_property(target, source_property->name())) result.push(source_property);
     return result;
@@ -827,16 +806,16 @@ Slice<Ast::Symbol*> find_discriminant_properties(Slice<Ast::Symbol*> source_prop
 bool is_discriminant_property(Type* t, Str name) {
     if (t && (t->flags_ & TypeFlagsUnion)) {
         auto prop = get_union_or_intersection_property(t, name, false);
-        if (prop && (prop->check_flags() & Ast::CheckFlagsSyntheticProperty)) {
-            if (!(prop->check_flags() & Ast::CheckFlagsIsDiscriminantComputed)) {
+        if (prop && (prop->check_flags() & CheckFlagsSyntheticProperty)) {
+            if (!(prop->check_flags() & CheckFlagsIsDiscriminantComputed)) {
                 Unfinished mark(this);
-                prop->set_check_flags(prop->check_flags() | Ast::CheckFlagsIsDiscriminantComputed);
-                if ((prop->check_flags() & Ast::CheckFlagsNonUniformAndLiteral) == Ast::CheckFlagsNonUniformAndLiteral
+                prop->set_check_flags(prop->check_flags() | CheckFlagsIsDiscriminantComputed);
+                if ((prop->check_flags() & CheckFlagsNonUniformAndLiteral) == CheckFlagsNonUniformAndLiteral
                     && !is_generic_type(get_type_of_symbol(prop))) {
-                    prop->set_check_flags(prop->check_flags() | Ast::CheckFlagsIsDiscriminant);
+                    prop->set_check_flags(prop->check_flags() | CheckFlagsIsDiscriminant);
                 }
             }
-            return (prop->check_flags() & Ast::CheckFlagsIsDiscriminant) != Ast::CheckFlags(0);
+            return (prop->check_flags() & CheckFlagsIsDiscriminant) != CheckFlags(0);
         }
     }
     return false;
@@ -854,7 +833,7 @@ Str get_key_property_name(Type* t) {
     auto u = t->as_union_type();
     if (u->key_property_name == "")
         tie(u->key_property_name, u->constituent_map) = compute_key_property_name_and_map(t);
-    if (u->key_property_name == Ast::internal_symbol_name_missing) return "";
+    if (u->key_property_name == internal_symbol_name_missing) return "";
     return u->key_property_name;
 }
 
@@ -867,13 +846,13 @@ Type* get_constituent_type_for_key_type(Type* t, Type* key_type) {
 Tup2<Str, HashMap<Type*, Type*>> compute_key_property_name_and_map(Type* t) {
     auto types = t->types();
     if (len(types) < 10 || (t->object_flags_ & ObjectFlagsPrimitiveUnion)
-        || Core::count_where(types, is_object_or_instantiable_non_primitive) < 10) {
-        return {Ast::internal_symbol_name_missing, nullptr};
+        || count_where(types, is_object_or_instantiable_non_primitive) < 10) {
+        return {internal_symbol_name_missing, nullptr};
     }
     auto key_property_name = get_key_property_candidate_name(types);
-    if (key_property_name == "") return {Ast::internal_symbol_name_missing, nullptr};
+    if (key_property_name == "") return {internal_symbol_name_missing, nullptr};
     auto map_by_key_property = map_types_by_key_property(types, key_property_name);
-    if (map_by_key_property == nullptr) return {Ast::internal_symbol_name_missing, nullptr};
+    if (map_by_key_property == nullptr) return {internal_symbol_name_missing, nullptr};
     return {key_property_name, map_by_key_property};
 }
 
@@ -965,7 +944,7 @@ Str get_type_name_for_error_display(Type* t) {
     return type_to_string_ex(t, nullptr, Nodebuilder::FlagsUseFullyQualifiedType);
 }
 
-bool symbol_value_declaration_is_context_sensitive(Ast::Symbol* symbol) {
+bool symbol_value_declaration_is_context_sensitive(Symbol* symbol) {
     return symbol && symbol->value_declaration() && Ast::is_expression(symbol->value_declaration())
         && !is_context_sensitive(symbol->value_declaration());
 }
@@ -987,11 +966,11 @@ Slice<VarianceFlags> get_variances(Type* t) {
     return get_variances_worker(t->symbol_, t->as_interface_type()->type_parameters());
 }
 
-Slice<VarianceFlags> get_alias_variances(Ast::Symbol* symbol) {
+Slice<VarianceFlags> get_alias_variances(Symbol* symbol) {
     return get_variances_worker(symbol, type_alias_links.get(symbol)->type_parameters);
 }
 
-Slice<VarianceFlags> get_variances_worker(Ast::Symbol* symbol, Slice<Type*> type_parameters) {
+Slice<VarianceFlags> get_variances_worker(Symbol* symbol, Slice<Type*> type_parameters) {
     auto links = variance_links.get(symbol);
     if (links->variances == nullptr) {
         Unfinished mark(this);
@@ -1007,9 +986,9 @@ Slice<VarianceFlags> get_variances_worker(Ast::Symbol* symbol, Slice<Type*> type
             for (auto [i, tp] : enumerate(type_parameters)) {
                 auto modifiers = get_type_parameter_modifiers(tp);
                 VarianceFlags variance{};
-                if (modifiers & Ast::ModifierFlagsOut) {
-                    variance = modifiers & Ast::ModifierFlagsIn ? VarianceFlagsInvariant : VarianceFlagsCovariant;
-                } else if (modifiers & Ast::ModifierFlagsIn) {
+                if (modifiers & ModifierFlagsOut) {
+                    variance = modifiers & ModifierFlagsIn ? VarianceFlagsInvariant : VarianceFlagsCovariant;
+                } else if (modifiers & ModifierFlagsIn) {
                     variance = VarianceFlagsContravariant;
                 } else {
                     auto save_reliability_flags = reliability_flags;
@@ -1054,25 +1033,25 @@ Slice<VarianceFlags> get_variances_worker(Ast::Symbol* symbol, Slice<Type*> type
     return links->variances;
 }
 
-SharedVariances* get_shared_variances(Ast::Symbol* symbol) {
+SharedVariances* get_shared_variances(Symbol* symbol) {
     if (is_alone) return create<SharedVariances>();
     auto declaration = symbol->declarations()[0];
     if (auto [shared, ok] = program->variances.load(declaration); ok) return shared;
     return program->variances.load_or_store(declaration, create<SharedVariances>()).a;
 }
 
-int get_variance_stack_index(Ast::Symbol* symbol) {
+int get_variance_stack_index(Symbol* symbol) {
     for (auto [i, entry] : enumerate(variance_stack))
         if (entry.symbol == symbol) return i;
     return -1;
 }
 
-Type* create_marker_type(Ast::Symbol* symbol, Type* source, Type* target) {
+Type* create_marker_type(Symbol* symbol, Type* source, Type* target) {
     auto mapper = new_simple_type_mapper(source, target);
     auto t = get_declared_type_of_symbol(symbol);
     if (is_error_type(t)) return t;
     Type* result{};
-    if (symbol->flags() & Ast::SymbolFlagsTypeAlias)
+    if (symbol->flags() & SymbolFlagsTypeAlias)
         result = get_type_alias_instantiation(
             symbol, instantiate_types(type_alias_links.get(symbol)->type_parameters, mapper), nullptr);
     else result = create_type_reference(t, instantiate_types(t->as_interface_type()->type_parameters(), mapper));
@@ -1082,11 +1061,11 @@ Type* create_marker_type(Ast::Symbol* symbol, Type* source, Type* target) {
 
 bool is_marker_type(Type* t) { return marker_types.has(t); }
 
-Ast::ModifierFlags get_type_parameter_modifiers(Type* tp) {
-    Ast::ModifierFlags flags{};
+ModifierFlags get_type_parameter_modifiers(Type* tp) {
+    ModifierFlags flags{};
     if (tp->symbol_)
         for (auto d : tp->symbol_->declarations()) flags |= d->modifier_flags();
-    return flags & ((Ast::ModifierFlagsIn | Ast::ModifierFlagsOut) | Ast::ModifierFlagsConst);
+    return flags & ((ModifierFlagsIn | ModifierFlagsOut) | ModifierFlagsConst);
 }
 
 bool has_covariant_void_argument(Slice<Type*> type_arguments, Slice<VarianceFlags> variances) {
@@ -1129,7 +1108,7 @@ Ternary compare_signatures_related(Signature* source, Signature* target, Signatu
     }
     if (source_has_more_parameters) {
         if (report_errors && !(check_mode & SignatureCheckModeStrictArity)) {
-            error_reporter(Diagnostics::Target_signature_provides_too_few_arguments_Expected_0_or_more_but_got_1,
+            error_reporter(Target_signature_provides_too_few_arguments_Expected_0_or_more_but_got_1,
                            Args(get_min_argument_count(source), target_count));
         }
         return TernaryFalse;
@@ -1141,9 +1120,9 @@ Ternary compare_signatures_related(Signature* source, Signature* target, Signatu
     auto target_rest_type = get_non_array_rest_type(target);
     if (source_rest_type || target_rest_type)
         instantiate_type(source_rest_type != nullptr ? source_rest_type : target_rest_type, report_unreliable_markers);
-    Ast::Kind kind = target->declaration_ ? target->declaration_->kind : Ast::KindUnknown;
+    Ast::Kind kind = target->declaration_ ? target->declaration_->kind : KindUnknown;
     auto strict_variance = !(check_mode & SignatureCheckModeCallback) && strict_function_types
-        && kind != Ast::KindMethodDeclaration && kind != Ast::KindMethodSignature && kind != Ast::KindConstructor;
+        && kind != KindMethodDeclaration && kind != KindMethodSignature && kind != KindConstructor;
     Ternary result = TernaryTrue;
     if (auto source_this_type = get_this_type_of_signature(source); source_this_type && source_this_type != void_type) {
         if (auto target_this_type = get_this_type_of_signature(target)) {
@@ -1151,8 +1130,7 @@ Ternary compare_signatures_related(Signature* source, Signature* target, Signatu
             if (!strict_variance) related = compare_types(source_this_type, target_this_type, false);
             if (related == TernaryFalse) related = compare_types(target_this_type, source_this_type, report_errors);
             if (related == TernaryFalse) {
-                if (report_errors)
-                    error_reporter(Diagnostics::The_this_types_of_each_signature_are_incompatible, nullptr);
+                if (report_errors) error_reporter(The_this_types_of_each_signature_are_incompatible, nullptr);
                 return TernaryFalse;
             }
             result &= related;
@@ -1199,7 +1177,7 @@ Ternary compare_signatures_related(Signature* source, Signature* target, Signatu
             if (related == TernaryFalse) {
                 if (report_errors) {
                     error_reporter(
-                        Diagnostics::Types_of_parameters_0_and_1_are_incompatible,
+                        Types_of_parameters_0_and_1_are_incompatible,
                         Args{get_parameter_name_at_position(source, i), get_parameter_name_at_position(target, i)});
                 }
                 return TernaryFalse;
@@ -1218,8 +1196,7 @@ Ternary compare_signatures_related(Signature* source, Signature* target, Signatu
             } else if (target_type_predicate->kind == TypePredicateKindIdentifier
                        || target_type_predicate->kind == TypePredicateKindThis) {
                 if (report_errors)
-                    error_reporter(Diagnostics::Signature_0_must_be_a_type_predicate,
-                                   Args(signature_to_string(source)));
+                    error_reporter(Signature_0_must_be_a_type_predicate, Args(signature_to_string(source)));
                 return TernaryFalse;
             }
         } else {
@@ -1229,15 +1206,15 @@ Ternary compare_signatures_related(Signature* source, Signature* target, Signatu
             if (related == TernaryFalse) related = compare_types(source_return_type, target_return_type, report_errors);
             result &= related;
             if (result == TernaryFalse && report_errors) {
-                Diagnostics::Message* message{};
+                Message* message{};
                 if (len(source->parameters) == 0 && len(target->parameters) == 0) {
                     message = (source->flags & SignatureFlagsConstruct) != SignatureFlags(0)
-                        ? Diagnostics::Construct_signatures_with_no_arguments_have_incompatible_return_types_0_and_1
-                        : Diagnostics::Call_signatures_with_no_arguments_have_incompatible_return_types_0_and_1;
+                        ? Construct_signatures_with_no_arguments_have_incompatible_return_types_0_and_1
+                        : Call_signatures_with_no_arguments_have_incompatible_return_types_0_and_1;
                 } else {
                     message = (source->flags & SignatureFlagsConstruct) != SignatureFlags(0)
-                        ? Diagnostics::Construct_signature_return_types_0_and_1_are_incompatible
-                        : Diagnostics::Call_signature_return_types_0_and_1_are_incompatible;
+                        ? Construct_signature_return_types_0_and_1_are_incompatible
+                        : Call_signature_return_types_0_and_1_are_incompatible;
                 }
                 error_reporter(message, Args{type_to_string(source_return_type), type_to_string(target_return_type)});
             }
@@ -1251,12 +1228,11 @@ Ternary compare_type_predicate_related_to(TypePredicate* source, TypePredicate* 
     auto related = TernaryFalse;
     if (source->kind != target->kind) {
         if (report_errors)
-            error_reporter(Diagnostics::A_this_based_type_guard_is_not_compatible_with_a_parameter_based_type_guard,
-                           nullptr);
+            error_reporter(A_this_based_type_guard_is_not_compatible_with_a_parameter_based_type_guard, nullptr);
     } else if ((source->kind == TypePredicateKindIdentifier || source->kind == TypePredicateKindAssertsIdentifier)
                && source->parameter_index != target->parameter_index) {
         if (report_errors)
-            error_reporter(Diagnostics::Parameter_0_is_not_in_the_same_position_as_parameter_1,
+            error_reporter(Parameter_0_is_not_in_the_same_position_as_parameter_1,
                            Args(source->parameter_name, target->parameter_name));
     } else if (source->t == target->t) {
         related = TernaryTrue;
@@ -1264,7 +1240,7 @@ Ternary compare_type_predicate_related_to(TypePredicate* source, TypePredicate* 
         related = compare_types(source->t, target->t, report_errors);
     }
     if (related == TernaryFalse && report_errors)
-        error_reporter(Diagnostics::Type_predicate_0_is_not_assignable_to_1,
+        error_reporter(Type_predicate_0_is_not_assignable_to_1,
                        Args{type_predicate_to_string(source), type_predicate_to_string(target)});
     return related;
 }
@@ -1304,7 +1280,7 @@ int get_min_argument_count_ex(Signature* signature, MinArgumentCountFlags flags)
         if (signature_has_rest_parameter(signature)) {
             auto rest_type = get_type_of_symbol(signature->parameters[len(signature->parameters) - 1]);
             if (is_tuple_type(rest_type)) {
-                auto first_optional_index = Core::find_index<TupleElementInfo>(
+                auto first_optional_index = find_index<TupleElementInfo>(
                     rest_type->target_tuple_type()->element_infos,
                     [&](TupleElementInfo info) { return (info.flags & ElementFlagsRequired) == ElementFlags(0); });
                 auto required_count = first_optional_index;
@@ -1338,7 +1314,7 @@ INLINE bool has_effective_rest_parameter(Signature* signature) {
 }
 
 Type* get_type_at_position(Signature* signature, int pos) {
-    return Core::or_else(try_get_type_at_position(signature, pos), any_type);
+    return or_else(try_get_type_at_position(signature, pos), any_type);
 }
 
 Type* try_get_type_at_position(Signature* signature, int pos) {
@@ -1391,7 +1367,7 @@ Type* get_rest_type_at_position(Signature* source, int pos, bool readonly) {
     return create_tuple_type_ex(types, infos, readonly);
 }
 
-Ast::Node* get_nameable_declaration_at_position(Signature* signature, int pos) {
+Node* get_nameable_declaration_at_position(Signature* signature, int pos) {
     auto param_count = len(signature->parameters) - (signature_has_rest_parameter(signature) ? 1 : 0);
     if (pos < param_count) {
         auto decl = signature->parameters[pos]->value_declaration();
@@ -1411,9 +1387,8 @@ Ast::Node* get_nameable_declaration_at_position(Signature* signature, int pos) {
     return nullptr;
 }
 
-bool is_valid_declaration_for_tuple_label(Ast::Node* d) {
-    return Ast::is_named_tuple_member(d)
-        || Ast::is_parameter_declaration(d) && d->name() && Ast::is_identifier(d->name());
+bool is_valid_declaration_for_tuple_label(Node* d) {
+    return is_named_tuple_member(d) || is_parameter_declaration(d) && d->name() && is_identifier(d->name());
 }
 
 Type* get_non_array_rest_type(Signature* signature) {
@@ -1478,20 +1453,19 @@ Str get_parameter_name_at_position(Signature* signature, int pos) {
     return rest_parameter->name();
 }
 
-Str get_tuple_element_label(TupleElementInfo element_info, Ast::Symbol* rest_symbol, int index) {
+Str get_tuple_element_label(TupleElementInfo element_info, Symbol* rest_symbol, int index) {
     if (element_info.labeled_declaration) return element_info.labeled_declaration->name()->text();
-    if (rest_symbol && rest_symbol->value_declaration()
-        && Ast::is_parameter_declaration(rest_symbol->value_declaration()))
+    if (rest_symbol && rest_symbol->value_declaration() && is_parameter_declaration(rest_symbol->value_declaration()))
         return get_tuple_element_label_from_binding_element(rest_symbol->value_declaration(), index,
                                                             element_info.flags);
     Str root_name = rest_symbol ? rest_symbol->name() : "arg";
     return root_name + "_" + Strconv::itoa(index);
 }
 
-Str get_tuple_element_label_from_binding_element(Ast::Node* node, int index, ElementFlags element_flags) {
+Str get_tuple_element_label_from_binding_element(Node* node, int index, ElementFlags element_flags) {
     if (node->name()) {
         switch (node->name()->kind) {
-            case Ast::KindIdentifier: {
+            case KindIdentifier: {
                 auto name = node->name()->text();
                 if (has_dot_dot_dot_token(node)) {
                     if (element_flags & ElementFlagsVariable) return name;
@@ -1500,16 +1474,16 @@ Str get_tuple_element_label_from_binding_element(Ast::Node* node, int index, Ele
                 if (element_flags & ElementFlagsFixed) return name;
                 return name + "_n";
             }
-            case Ast::KindArrayBindingPattern: {
+            case KindArrayBindingPattern: {
                 if (has_dot_dot_dot_token(node)) {
                     auto elements = node->name()->elements();
-                    auto last_element = Core::last_or_nil(elements);
+                    auto last_element = last_or_nil(elements);
                     auto last_element_is_binding_element_rest =
-                        last_element && Ast::is_binding_element(last_element) && has_dot_dot_dot_token(last_element);
+                        last_element && is_binding_element(last_element) && has_dot_dot_dot_token(last_element);
                     auto element_count = len(elements) - (last_element_is_binding_element_rest ? 1 : 0);
                     if (index < element_count) {
                         auto element = elements[index];
-                        if (Ast::is_binding_element(element))
+                        if (is_binding_element(element))
                             return get_tuple_element_label_from_binding_element(element, index, element_flags);
                     } else if (last_element_is_binding_element_rest) {
                         return get_tuple_element_label_from_binding_element(last_element, index - element_count,
@@ -1535,10 +1509,10 @@ TypePredicate* get_type_predicate_of_signature(Signature* sig) {
                                                                                       sig->get_composite()->is_union));
         } else if (sig->declaration_) {
             if (auto type_node = sig->declaration_->type()) {
-                if (Ast::is_type_predicate_node(type_node))
+                if (is_type_predicate_node(type_node))
                     sig->set_resolved_type_predicate(this,
                                                      create_type_predicate_from_type_predicate_node(type_node, sig));
-            } else if (Ast::is_function_like_declaration(sig->declaration_)
+            } else if (is_function_like_declaration(sig->declaration_)
                        && (!sig->resolved_return_type || (sig->resolved_return_type->flags_ & TypeFlagsBoolean))
                        && get_parameter_count(sig) > 0) {
                 Unfinished mark(this);
@@ -1577,18 +1551,17 @@ bool type_predicate_kinds_match(TypePredicate* a, TypePredicate* b) {
     return a->kind == b->kind && a->parameter_index == b->parameter_index;
 }
 
-TypePredicate* create_type_predicate_from_type_predicate_node(Ast::Node* node, Signature* signature) {
+TypePredicate* create_type_predicate_from_type_predicate_node(Node* node, Signature* signature) {
     auto predicate_node = node->as_type_predicate_node();
     Type* t = predicate_node->type ? get_type_from_type_node(predicate_node->type) : nullptr;
-    if (Ast::is_this_type_node(predicate_node->parameter_name)) {
+    if (is_this_type_node(predicate_node->parameter_name)) {
         auto kind = predicate_node->asserts_modifier != nullptr ? TypePredicateKindAssertsThis : TypePredicateKindThis;
         return new_type_predicate(kind, "", 0, t);
     }
     auto kind =
         predicate_node->asserts_modifier != nullptr ? TypePredicateKindAssertsIdentifier : TypePredicateKindIdentifier;
     auto name = predicate_node->parameter_name->text();
-    auto index = Core::find_index<Ast::Symbol*>(signature->parameters,
-                                                [&](Ast::Symbol* p) -> bool { return p->name() == name; });
+    auto index = find_index<Symbol*>(signature->parameters, [&](Symbol* p) -> bool { return p->name() == name; });
     return new_type_predicate(kind, name, i32(index), t);
 }
 
@@ -1631,7 +1604,7 @@ Slice<Signature*> find_matching_signatures(Slice<Slice<Signature*>> signature_li
             if (!match) match = find_matching_signature(signature_lists[i], signature, true, false, true);
         }
         if (!match) return nullptr;
-        result = Core::append_if_unique(result, match);
+        result = append_if_unique(result, match);
     }
     return result;
 }
@@ -1795,7 +1768,7 @@ COLD bool is_definitely_not_related_to_template_literal(Type* source, TemplateLi
         auto source_end = s->texts[len(s->texts) - 1];
         if (Strings::has_prefix(source_start, target_start) && Strings::has_suffix(source_end, target_end))
             return false;
-        return Core::every<Type*>(s->types_, [&](Type* t) {
+        return every<Type*>(s->types_, [&](Type* t) {
             return (t->flags_ & TypeFlagsPrimitive) && !(t->flags_ & TypeFlagsInstantiable);
         });
     }
@@ -1822,13 +1795,12 @@ Slice<Type*> infer_types_from_template_literal_type(Type* source, TemplateLitera
         return infer_from_literal_parts_to_template_literal({&text, 1, 1}, nullptr, target);
     } else if (source->flags_ & TypeFlagsTemplateLiteral) {
         if (Slices::equal(source->as_template_literal_type()->texts, target->texts)) {
-            return Core::map_index<Type*, Type*>(
-                source->as_template_literal_type()->types_, [&](Type* s, int i) -> Type* {
-                    auto constraint = get_base_constraint_or_type(s);
-                    auto is_related = compare_types(constraint, get_base_constraint_or_type(target->types_[i]), false)
-                        != TernaryFalse;
-                    return is_related ? s : get_string_like_type_for_type(s);
-                });
+            return map_index<Type*, Type*>(source->as_template_literal_type()->types_, [&](Type* s, int i) -> Type* {
+                auto constraint = get_base_constraint_or_type(s);
+                auto is_related =
+                    compare_types(constraint, get_base_constraint_or_type(target->types_[i]), false) != TernaryFalse;
+                return is_related ? s : get_string_like_type_for_type(s);
+            });
         }
         return infer_from_literal_parts_to_template_literal(source->as_template_literal_type()->texts,
                                                             source->as_template_literal_type()->types_, target);
@@ -1909,7 +1881,7 @@ Type* get_string_like_type_for_type(Type* t) {
 
 bool is_valid_type_for_template_literal_placeholder(Type* source, Type* target, TypeComparer compare_types) {
     if (target->flags_ & TypeFlagsIntersection) {
-        return Core::every(target->types(), [&](Type* t) {
+        return every(target->types(), [&](Type* t) {
             return t == empty_type_literal_type
                 || is_valid_type_for_template_literal_placeholder(source, t, compare_types);
         });
@@ -1960,12 +1932,9 @@ Relater* get_relater() {
 
 void put_relater(Relater* r) {
     clear(r->maybe_keys_set.m);
-    *r = Relater{.c = this,
-                 .maybe_keys = r->maybe_keys.to(0),
-                 .maybe_keys_set = r->maybe_keys_set,
-                 .source_stack = r->source_stack.to(0),
-                 .target_stack = r->target_stack.to(0),
-                 .next = free_relater};
+    *r = Relater{
+        .c = this, .maybe_keys = r->maybe_keys.to(0), .maybe_keys_set = r->maybe_keys_set,
+        .source_stack = r->source_stack.to(0), .target_stack = r->target_stack.to(0), .next = free_relater};
     free_relater = r;
 }
 
@@ -2016,14 +1985,14 @@ bool is_type_subset_of_union(Type* source, Type* target) {
 bool surely_fits_in_union(Type* source, Slice<Type*> types, int& before) {
     auto fits = [&](Type* t) { return surely_fits_in_union(t, types, before); };
     if (source->flags_ & TypeFlagsIntersection) return Core::some(source->types(), fits);
-    if (source->flags_ & TypeFlagsUnion) return Core::every(source->types(), fits);
+    if (source->flags_ & TypeFlagsUnion) return every(source->types(), fits);
     if (source->flags_ & TypeFlagsTypeParameter) {
         auto constraint = get_constraint_of_type(source);
         return constraint && fits(constraint);
     }
     if (source->flags_ & TypeFlagsConditional) {
         auto root = source->as_conditional_type()->root;
-        auto is_checked_or_never = [&](Ast::Node* branch) -> bool {
+        auto is_checked_or_never = [&](Node* branch) -> bool {
             auto t = get_type_from_type_node(branch);
             if (t->flags_ & TypeFlagsSubstitution) t = t->as_substitution_type()->base_type;
             return t == root->check_type || t == never_type;
@@ -2039,12 +2008,11 @@ bool surely_fits_in_union(Type* source, Slice<Type*> types, int& before) {
 
 bool is_object_type_with_inferable_index(Type* t) {
     if (t->flags_ & TypeFlagsIntersection)
-        return Core::every(t->types(), [this](Type* a0) { return is_object_type_with_inferable_index(a0); });
+        return every(t->types(), [this](Type* a0) { return is_object_type_with_inferable_index(a0); });
     return t->symbol_
         && (t->symbol_->flags()
-            & ((Ast::SymbolFlagsObjectLiteral | Ast::SymbolFlagsTypeLiteral) | Ast::SymbolFlagsEnum
-               | Ast::SymbolFlagsValueModule))
-        && !(t->symbol_->flags() & Ast::SymbolFlagsClass) && !type_has_call_or_construct_signatures(t)
+            & ((SymbolFlagsObjectLiteral | SymbolFlagsTypeLiteral) | SymbolFlagsEnum | SymbolFlagsValueModule))
+        && !(t->symbol_->flags() & SymbolFlagsClass) && !type_has_call_or_construct_signatures(t)
         || (t->object_flags_ & (ObjectFlagsJSLiteral | ObjectFlagsObjectRestType))
         || (t->object_flags_ & ObjectFlagsReverseMapped)
         && is_object_type_with_inferable_index(t->as_reverse_mapped_type()->source);
@@ -2052,8 +2020,7 @@ bool is_object_type_with_inferable_index(Type* t) {
 
 bool is_type_derived_from(Type* source, Type* target) {
     if (source->flags_ & TypeFlagsUnion) {
-        return Core::every<Type*>(source->as_union_type()->types_,
-                                  [&](Type* t) { return is_type_derived_from(t, target); });
+        return every<Type*>(source->as_union_type()->types_, [&](Type* t) { return is_type_derived_from(t, target); });
     } else if (target->flags_ & TypeFlagsUnion) {
         return Core::some<Type*>(target->as_union_type()->types_,
                                  [&](Type* t) { return is_type_derived_from(source, t); });

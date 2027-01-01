@@ -17,7 +17,7 @@ void ParseTask::load(FileLoader* loader) {
         return;
     }
     auto compiler_options = TsOptions::ParsedCommandLine::compiler_options(loader->opts.config);
-    if (normalized_file_path.has_extension() && compiler_options->allow_non_ts_extensions != Core::TSTrue)
+    if (normalized_file_path.has_extension() && compiler_options->allow_non_ts_extensions != TSTrue)
         if (auto wrong = loader->unsupported_extension(normalized_file_path, normalized_file_path)) {
             wrong->diagnostic_reason = include_reason;
             parse_task_result->processing_diagnostics.push(wrong);
@@ -26,7 +26,7 @@ void ParseTask::load(FileLoader* loader) {
     loader->total_file_count.add(1);
     if (lib_file) {
         loader->lib_file_count.add(1);
-        parse_task_result->metadata = Ast::SourceFileMetaData{.implied_node_format = Core::ResolutionModeCommonJS};
+        parse_task_result->metadata = SourceFileMetaData{.implied_node_format = ResolutionModeCommonJS};
     } else {
         parse_task_result->metadata = loader->load_source_file_meta_data(normalized_file_path);
     }
@@ -34,7 +34,7 @@ void ParseTask::load(FileLoader* loader) {
     if (!file) return;
     sub_tasks =
         make_slice<ParseTask*>(0, len(file->referenced_files) + len(file->imports()) + len(file->module_augmentations));
-    if (compiler_options->no_resolve != Core::TSTrue) {
+    if (compiler_options->no_resolve != TSTrue) {
         for (auto [index, ref] : enumerate(file->referenced_files)) {
             auto [resolved_ref_, processing_diagnostic_] =
                 loader->resolve_tripleslash_path_reference(ref->file_name, file->file_name(), index);
@@ -43,7 +43,7 @@ void ParseTask::load(FileLoader* loader) {
         }
         loader->resolve_type_reference_directives(this);
     }
-    if (compiler_options->no_lib != Core::TSTrue) {
+    if (compiler_options->no_lib != TSTrue) {
         for (auto [index, lib] : enumerate(file->lib_reference_directives)) {
             auto include_reason = new_referenced_file_include_reason(file_include_kind_lib_reference_directive, path,
                                                                      index, SyntheticImportNone);
@@ -88,14 +88,17 @@ void FilesParser::start(FileLoader* loader, Slice<ParseTask*> tasks, int depth) 
         if (task->path == "") panic(Str("parse task must have a path key: ") + task->normalized_file_path.as_string());
         auto [data, known] = task_data_by_path.load(task->path);
         if (!known) {
-            auto lower_case = TsPath::to_path_key(task->path.case_insensitive_key());
+            auto lower_case = to_path_key(task->path.case_insensitive_key());
             tie(data, known) = task_data_by_path.load_or_store(
                 task->path,
                 create(ParseTaskData{.task = task, .path_lower_case = lower_case, .lowest_depth = Math::max_int}));
         }
         task->data = data;
         if (known) visit(loader, task, depth);
-        else wg->queue(own([=, this] { visit(loader, task, depth); }));
+        else {
+            if (!task->is_for_automatic_type_directive) loader->host->fs()->expect(task->normalized_file_path);
+            wg->queue(own([=, this] { visit(loader, task, depth); }));
+        }
     }
 }
 
@@ -143,14 +146,14 @@ ProcessedFiles FilesParser::get_processed_files(FileLoader* loader) {
     auto options = TsOptions::ParsedCommandLine::compiler_options(loader->opts.config);
     auto total_file_count = int(loader->total_file_count.load());
     auto lib_file_count = int(loader->lib_file_count.load());
-    auto lib_files = make_slice<Ast::SourceFile*>(0, lib_file_count);
-    auto files = make_slice<Ast::SourceFile*>(0, total_file_count - lib_file_count);
+    auto lib_files = make_slice<SourceFile*>(0, lib_file_count);
+    auto files = make_slice<SourceFile*>(0, total_file_count - lib_file_count);
     ProcessedFiles all{};
     all.files_parser = this;
     all.project_reference_file_mapper = loader->project_references;
-    all.tasks_by_path = make_map<TsPath::PathKey, ParseTask*>(total_file_count);
+    all.tasks_by_path = make_map<PathKey, ParseTask*>(total_file_count);
     all.results = make_slice<ParseTaskResult*>(0, total_file_count + 1);
-    auto seen_by_lower_case = make_map<TsPath::PathKey, ParseTaskData*>();
+    auto seen_by_lower_case = make_map<PathKey, ParseTaskData*>();
     auto seen_in_other_case = [&](ParseTaskData* data) -> ParseTaskData* {
         if (len(seen_by_lower_case))
             if (auto [seen, ok] = seen_by_lower_case.find(data->path_lower_case); ok) return seen;
@@ -159,7 +162,7 @@ ProcessedFiles FilesParser::get_processed_files(FileLoader* loader) {
         seen_by_lower_case.set(data->path_lower_case, data);
         return nullptr;
     };
-    HashMap<Module::PackageId, Ast::SourceFile*> package_id_to_source_file{};
+    HashMap<Module::PackageId, SourceFile*> package_id_to_source_file{};
     auto differs_in_case = [&](ParseTaskData* existing, Str current, FileIncludeReason* reason) {
         bool explained = !FileIncludeReason::is_referenced_file(reason)
             && Slices::contains_func(existing->include_reasons, FileIncludeReason::is_referenced_file);
@@ -167,8 +170,8 @@ ProcessedFiles FilesParser::get_processed_files(FileLoader* loader) {
         all.processing_diagnostics.push(create(ProcessingDiagnostic{
             .file = existing->task->path,
             .diagnostic_reason = reason,
-            .message = explained ? Diagnostics::Already_included_file_name_0_differs_from_file_name_1_only_in_casing
-                                 : Diagnostics::File_name_0_differs_from_already_included_file_name_1_only_in_casing,
+            .message = explained ? Already_included_file_name_0_differs_from_file_name_1_only_in_casing
+                                 : File_name_0_differs_from_already_included_file_name_1_only_in_casing,
             .args = explained ? slice_of<Str>(name, current) : slice_of<Str>(current, name)}));
     };
     auto collect_files = [&](this auto& collect_files, Slice<ParseTask*> tasks) -> void {
@@ -190,7 +193,7 @@ ProcessedFiles FilesParser::get_processed_files(FileLoader* loader) {
             for (auto trace : result->resolutions_trace) loader->host->trace(trace.message, trace.args);
             auto file = task->file;
             auto path = task->path;
-            if (options->deduplicate_packages != Core::TSFalse && data->package_id.name != "") {
+            if (options->deduplicate_packages != TSFalse && data->package_id.name != "") {
                 if (auto [package_id_file, exists] = package_id_to_source_file.find(data->package_id); exists) {
                     all.redirect_targets_map.ref(package_id_file->path_key()).push(task->normalized_file_path);
                     auto redirect = build<RedirectsFile>([&](RedirectsFile& o_) {
@@ -229,23 +232,23 @@ ProcessedFiles FilesParser::get_processed_files(FileLoader* loader) {
     for (auto [_, redirect_file] : all.redirect_files_by_path) redirect_file->index += len(lib_files);
     for (auto key : Slices::sorted(loader->path_for_lib_file_resolutions.keys())) {
         auto value = loader->path_for_lib_file_resolutions.load(key).a;
-        all.results.push(create(ParseTaskResult{
-            .resolutions_in_file = map_of<Module::ModeAwareCacheKey, Module::ResolvedModule*>(
-                {{Module::ModeAwareCacheKey{.name = value->library_name, .mode = Core::ModuleKindCommonJS},
-                  value->resolution}}),
-            .has_diagnostics = true}));
+        all.results.push(create(
+            ParseTaskResult{.resolutions_in_file = map_of<Module::ModeAwareCacheKey, Module::ResolvedModule*>(
+                                {{Module::ModeAwareCacheKey{.name = value->library_name, .mode = ModuleKindCommonJS},
+                                  value->resolution}}),
+                            .has_diagnostics = true}));
         for (auto trace : value->trace) loader->host->trace(trace.message, trace.args);
     }
     return all;
 }
 
-ParseTaskResult& ProcessedFiles::result_of(TsPath::PathKey path) {
+ParseTaskResult& ProcessedFiles::result_of(PathKey path) {
     static ParseTaskResult none{};
     auto task = tasks_by_path[path];
     return task ? *task->parse_task_result : none;
 }
 
-Slice<FileIncludeReason*> ProcessedFiles::include_reasons(TsPath::PathKey path) {
+Slice<FileIncludeReason*> ProcessedFiles::include_reasons(PathKey path) {
     auto data = files_parser->task_data_by_path.load(path).a;
     return data ? data->include_reasons : nullptr;
 }

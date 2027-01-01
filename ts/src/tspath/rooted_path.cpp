@@ -67,13 +67,6 @@ RootedDirectoryPath rooted_directory_path_from_normalized(Str directory) {
     return RootedDirectoryPath(rooted_path_from_normalized(directory));
 }
 
-Str RootedFilePath::as_string() { return Str(*this); }
-int RootedFilePath::compare(RootedFilePath other) { return Strings::compare(Str(*this), Str(other)); }
-RootedPath RootedFilePath::as_path() { return RootedPath(*this); }
-ModuleSpecifier RootedFilePath::as_module_specifier() { return ModuleSpecifier(*this); }
-Str RootedPath::as_string() { return Str(*this); }
-RootedDirectoryPath RootedFilePath::directory() { return as_path().directory(); }
-
 RootedDirectoryPath RootedPath::directory() {
     auto path = Str(*this);
     auto root_length = get_root_length(path);
@@ -94,8 +87,6 @@ void validate_file_name_suffix(Str prefix, Str suffix) {
     if (Strings::contains_any(suffix, "/\\")) panic(Str("file name suffix must not contain a directory separator"));
 }
 
-FileNameStem RootedFilePath::as_stem() { return FileNameStem(*this); }
-
 FileNameStem RootedFilePath::remove_file_extension() {
     return FileNameStem(TsPath::remove_file_extension(as_string()));
 }
@@ -105,8 +96,6 @@ FileNameStem RootedFilePath::remove_extension(Str extension) {
     if (!Strings::has_suffix(as_string(), extension)) panic(Str("file name does not have extension: ") + extension);
     return FileNameStem(TsPath::remove_extension(as_string(), extension));
 }
-
-Str FileNameStem::as_string() { return Str(*this); }
 
 RootedFilePath FileNameStem::append_suffix(Str suffix) {
     validate_file_name_suffix(as_string(), suffix);
@@ -130,7 +119,6 @@ RootedFilePath rooted_file_path_from_extension_mutation(Str path) {
     return rooted_file_path_from_resolved(path);
 }
 
-Str RootedFilePath::base_name() { return as_path().base_name(); }
 Str RootedPath::base_name() { return get_base_file_name_from_normalized(Str(*this)); }
 bool RootedFilePath::extension_is(Str extension) { return file_extension_is(Str(*this), extension); }
 
@@ -193,8 +181,6 @@ Tup3<RootedDirectoryPath, RootedDirectoryPath, bool> RootedFilePath::split_at_la
     }
     return {"", "", false};
 }
-
-int RootedFilePath::directory_separator_count() { return Strings::count(Str(*this), "/"); }
 
 int compare_paths(Str a, Str b) {
     if (a == b) return 0;
@@ -275,10 +261,6 @@ RootedDirectoryPath common_directory_of_files(Slice<RootedFilePath> file_names) 
     if (len(common_path_components) == 0) return "";
     return RootedDirectoryPath(get_path_from_path_components(common_path_components));
 }
-
-Str RootedDirectoryPath::as_string() { return Str(*this); }
-RootedPath RootedDirectoryPath::as_path() { return RootedPath(*this); }
-Str RootedDirectoryPath::base_name() { return as_path().base_name(); }
 
 bool RootedDirectoryPath::contains_lowercase_directory_sequence(Str sequence) {
     return Strings::contains(Str(*this), sequence);

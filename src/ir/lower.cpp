@@ -362,11 +362,9 @@ static void place_sections(LowerShared& sh, const Vec<Pair<Var*, u32>>& bounds) 
                     r.global_index = moved[r.global_index].first;
 }
 
-#ifdef FTLC_EXT_FNPTR
-#include "ftlx/lower_ext.inc"
-#endif
-
 class Lowerer {
+    friend struct PluginLowerer;
+
    public:
     Lowerer(LowerShared& sh, LoweredRefs& refs) : sh_(sh), prog_(sh.prog), opts_(sh.opts), refs_(refs) {}
 
@@ -390,14 +388,6 @@ class Lowerer {
             if (weak_undef(f)) std::fill(g->data().begin(), g->data().end(), 0);
         for (auto& [g, off, f] : prog.weak_inits)
             if (weak_undef(f)) std::fill_n(g->data().begin() + off, target_ptr_size, 0);
-#ifdef FTLC_EXT_FNPTR
-        if (Ftlx::marks_fn()) {
-            for (auto& [f, g] : prog.weak_addrs)
-                if (weak_undef(f)) g->relocs().clear();
-            for (auto& [g, off, f] : prog.weak_inits)
-                if (weak_undef(f)) std::erase_if(g->relocs(), [&](const Var::Reloc& r) { return r.offset == off; });
-        }
-#endif
         Vec<Pair<Var*, u32>> bounds = prog.section_vars.empty() ? Vec<Pair<Var*, u32>>{} : section_bounds(prog);
         mod.globals.reserve(prog.globals.size());
         for (Var* g : prog.globals) {
@@ -415,10 +405,10 @@ class Lowerer {
             gl.readonly = g->ro_image && !g->tls && !g->lazy_guard && !has_mutable(g->ty);
             mod.lazy_guards |= g->lazy_guard;
             for (auto& r : g->crelocs()) {
-#ifdef FTLC_EXT_FNPTR
-                if (auto f = Ftlx::marks_fn() && r.target ? prog.ext.fn_vars.find(r.target) : prog.ext.fn_vars.end(); f != prog.ext.fn_vars.end()) {
+#ifdef FTLC_PLUGINS
+                if (i64 id = Plugin::fn_addresses ? Plugin::hooks->function_of(prog, r.target) : 0) {
                     if (r.addend) fatal(SrcLoc{}, "internal: an address inside a function in '{}'", gl.name);
-                    gl.relocs.push_back({r.offset, -1, -1, i64(f->second)});
+                    gl.relocs.push_back({r.offset, -1, -1, id});  // (the ELF writer asks Hooks::function_at)
                     continue;
                 }
 #endif
@@ -434,10 +424,7 @@ class Lowerer {
             }
         }
         if (!prog.section_vars.empty()) place_sections(sh, bounds);
-#ifdef FTLC_EXT_FNPTR
-        Vec<Func*> ext_roots;
-        ftlx_data(mod, prog, ext_roots);
-#endif
+        FTLC_HOOK(if (Plugin::hooks) Plugin::hooks->globals(mod, prog);)
         LoweredRefs top;
         u64 bodies = 0;
         for (Func* f : prog.funcs) bodies += f->body ? (16 + 8 * f->locals.size()) * work_ns : 0;
@@ -446,7 +433,6 @@ class Lowerer {
             Lowerer l(sh, top);
             if (prog.main) l.func_of(prog.main);
             for (Func* r : prog.roots) l.func_of(r);
-            FNP_NOTE(for (Func* r : ext_roots) l.func_of(r))
         }
         for (usize done = 0; done < sh.created.size();) {
             Vec<Func*> wave(sh.created.begin() + done, sh.created.end());
@@ -548,11 +534,12 @@ class Lowerer {
                     }
                 }
         mod.main = prog.main ? LowerShared::node_of(prog.main).irf : nullptr;
-#ifdef FTLC_EXT_FNPTR
-        ftlx_entries(mod, prog, [&](const Func* f) -> Function* {
-            while (f->link) f = f->link;
-            return f->lower_node && seen[LowerShared::node_of(f).index] ? LowerShared::node_of(f).irf : nullptr;
-        });
+#ifdef FTLC_PLUGINS
+        if (Plugin::hooks)
+            Plugin::hooks->functions(mod, prog, [&](const Func* f) -> Function* {
+                while (f->link) f = f->link;
+                return f->lower_node && seen[LowerShared::node_of(f).index] ? LowerShared::node_of(f).irf : nullptr;
+            });
 #endif
         if (prog.exc_active) mod.exc_flag = prog.exc_active->id;
         mod.fn_ids = prog.fn_ids;
@@ -795,7 +782,7 @@ class Lowerer {
             irf->ret_align = u8(std::min<u32>(f->ty->base->align, 16));
             irf->sret_size = f->ty->base->size;
         }
-        if (f->body && !f->va && !f->dispatcher && !f->runtime)
+        if (f->body && !f->va && !f->dispatcher && (!f->runtime || (target_has_neon && f->tmpl_inst)))
             for (usize i = f->hidden; i < f->ty->params.size(); ++i) {
                 Type* p = f->ty->params[i];
                 SmallVec<Function::RetPiece, 2> ps;
@@ -900,18 +887,15 @@ class Lowerer {
         return i;
     }
     Inst* global_addr(i64 id) {
-#ifdef FTLC_EXT_DYNAMIC
-        if (Ftlx::dyn.active())
-            if (Inst* p = ftlx_outside_addr(id)) return p;
+#ifdef FTLC_PLUGINS
+        if (Plugin::dynamic_image)
+            if (Inst* p = Plugin::hooks->global_addr(*this, id)) return p;
 #endif
         names_addr_ = true;
         Inst* g = emit(Op::GlobalAddr, ptr_ty);
         g->imm = id;
         return g;
     }
-#ifdef FTLC_EXT_FNPTR
-#include "ftlx/lower_members.inc"
-#endif
     Inst* var_addr(const Var* v) {
         return sh_.section_at.empty() ? global_addr(v->id) : section_addr(v);
     }
@@ -1124,7 +1108,7 @@ class Lowerer {
             || (strings && (sd->std_string || (prog_.str_layout && sd->name == prog_.str_layout)));
     }
     Inst* load(const Type* t, Inst* addr, u8 tb = TbaaAny, bool vol = false) {
-        GNU_NOTE(if (Ftlx::gnu && t->mem_of) [[unlikely]] return ftlx_load_gnu(t, addr, tb, vol))
+        FTLC_HOOK(if (Plugin::itanium && t->mem_of) [[unlikely]] return Plugin::hooks->load_member(*this, t, addr, tb, vol);)
         if (barrier_access(t, vol)) {
             Ty ft = t->kind == TypeKind::Double ? Ty::F64 : t->kind == TypeKind::Float ? Ty::F32 : Ty::I64;
             Inst* r = asm_op(AsmOp::AtomicLoad, access_width(t), {iconst(0, Ty::I64), addr}, ft);
@@ -1145,7 +1129,7 @@ class Lowerer {
         store(t, offset(base, off), c);
     }
     void store(const Type* t, Inst* addr, Inst* v, u8 tb = TbaaAny, bool vol = false) {
-        GNU_NOTE(if (Ftlx::gnu && t->mem_of) [[unlikely]] return ftlx_store_gnu(t, addr, v, tb, vol))
+        FTLC_HOOK(if (Plugin::itanium && t->mem_of) [[unlikely]] return Plugin::hooks->store_member(*this, t, addr, v, tb, vol);)
         if (barrier_access(t, vol)) {
             if (t->kind == TypeKind::Float) v = to_f32(v);
             if (t->atomic && (v->ty == Ty::F32 || v->ty == Ty::F64)) v = emit(Op::Bitcast, v->ty == Ty::F32 ? Ty::I32 : Ty::I64, {v});
@@ -1903,7 +1887,7 @@ class Lowerer {
         if (e->kind == ExprKind::InitList) {
             if (!whole_elements(v->ty, e) && (v->ty->needs_zero_init() || !zero_padding(slot, v->ty, e)))
                 zero_fill(slot, v->ty->size);
-            GNU_NOTE(ftlx_null_members(slot, v->ty))
+            FTLC_HOOK(if (Plugin::itanium) Plugin::hooks->null_members(*this, slot, v->ty);)
             init_list(slot, v->ty, e);
             return;
         }
@@ -1939,7 +1923,9 @@ class Lowerer {
         if (!e) return false;
         if (e->kind == ExprKind::Call) {
             if (e->fn->may_throw || e->fn->exc_checks) return true;
-            CXX_NOTE(if (Ftlx::tables && !e->fn->c_runtime) return true)  // (another module's code may look at the flag, whatever this one's copy does)
+            // (another module's code may look at the flag, whatever this one's copy does)
+            FTLC_HOOK(if (Plugin::class_tables && !e->fn->c_runtime)
+                return true;)
         } else if (cleanup_tests_pending_exception(e->third()) || cleanup_tests_pending_exception(e->b)) {
             return true;
         }
@@ -2076,7 +2062,7 @@ class Lowerer {
     }
 
     void zero_owning(Inst* addr, const Type* t) {
-        GNU_NOTE(if (!t->zero_parts() && Ftlx::gnu) return zero_fill(addr, t->size), ftlx_null_members(addr, t))
+        FTLC_HOOK(if (Plugin::itanium && !t->zero_parts()) return zero_fill(addr, t->size), Plugin::hooks->null_members(*this, addr, t);)
         if (!t->zero_parts()) return zero_fill(addr, t->size);
         for (const BaseSpec& b : t->sd->bases)
             if (b.ty->needs_zero_init()) zero_owning(offset(addr, b.offset), b.ty);
@@ -2300,7 +2286,7 @@ class Lowerer {
         if constexpr (!target_has_x86_vector_ops) {
             if ((n == "__builtin_ftl_vop" && !target_has_neon) || n == "__builtin_ftl_vop3" || n == "__builtin_ftl_vopk"
                 || n == "__builtin_ftl_vmload" || n == "__builtin_ftl_vmstore" || n == "__builtin_ftl_vmaskload"
-                || n == "__builtin_ftl_vmaskstore" || n == "__builtin_ftl_vtoint" || n == "__builtin_ftl_vgop"
+                || n == "__builtin_ftl_vmaskstore" || (n == "__builtin_ftl_vtoint" && !target_has_neon) || n == "__builtin_ftl_vgop"
                 || n == "__builtin_ftl_vtest"
                 || n == "__builtin_ftl_vstr")
                 fatal(e->loc, "'{}': x86 vector intrinsics are not available on {}", n,
@@ -3067,20 +3053,7 @@ class Lowerer {
         switch (e->kind) {
             case ExprKind::Int: {
                 Ty t = value_ty(e->ty);
-#ifdef FTLC_EXT_FNPTR
-                if (Ftlx::names_fn(e)) {
-                    usize k = usize(e->ival - Ftlx::first_fn);
-#ifdef FTLC_EXT_GNU
-                    if (Ftlx::two_words(e->ty))
-                        if (auto it = prog_.ext.member_slots.find(k); it != prog_.ext.member_slots.end()) return iconst(it->second, Ty::I64);
-#endif
-                    if (k >= prog_.ext.fns.size()) fatal(e->loc, "internal: the address of an unknown function");
-                    if (!prog_.ext.imports.contains(prog_.ext.fns[k])) func_of(prog_.ext.fns[k]);
-                    Inst* p = emit(Op::Load, Ty::I64, {global_addr(sh_.mod.ext.slot0 + i64(k))});
-                    p->mem = Ty::I64;
-                    return p;
-                }
-#endif
+                FTLC_HOOK(if (Plugin::names_function(e)) return Plugin::hooks->function_addr(*this, e->ival, e->ty);)
                 if constexpr (target_ptr_size == 4)
                     if (e->ty->kind == TypeKind::Ptr) return iconst(i64(u32(e->ival)), Ty::I64);
                 return iconst(e->ival, t == Ty::None ? Ty::I32 : t);
@@ -3164,7 +3137,7 @@ class Lowerer {
                 if (e->b->kind == ExprKind::InitList) {
                     Inst* dst = addr(e->a);
                     if (!e->a->ty->empty_class() && !zero_padding(dst, e->a->ty, e->b)) zero_fill(dst, e->a->ty->size);
-                    GNU_NOTE(ftlx_null_members(dst, e->a->ty))
+                    FTLC_HOOK(if (Plugin::itanium) Plugin::hooks->null_members(*this, dst, e->a->ty);)
                     init_list(dst, e->a->ty, e->b);
                     return dst;
                 }
@@ -3290,6 +3263,7 @@ class Lowerer {
                 f_->calls_vec_alloc |= callee->vec_alloc;
                 Inst* c = mark_narrow(f_->new_inst(Op::Call, callee->ret_ty), e->fn->ty->base);
                 if (e->bit_offset == Expr::musttail_call) [[unlikely]] mark_musttail(*f_, c, e->loc);
+                FTLC_HOOK(c->spare = e->bit_offset == Plugin::call_stays;)
                 bool raw_call = callee->is_runtime && callee->name.starts_with("__ftl_fnptr_raw");
                 if (raw_call)
                     c->ty = e->ty->kind == TypeKind::Void ? Ty::None : abi_ty(e->ty);
@@ -3535,10 +3509,7 @@ class Lowerer {
             return emit(Op::Select, ty, {value(e->a), value(e->b), value(e->c)});
         if (e->kind == ExprKind::Cond && (ty == Ty::I32 || ty == Ty::I64) && e->b->kind == ExprKind::Int
             && e->c->kind == ExprKind::Int && e->a->kind == ExprKind::Var && !e->a->ty->is_float() && in_loop_cond_
-#ifdef FTLC_EXT_FNPTR
-            && !Ftlx::names_fn(e->b) && !Ftlx::names_fn(e->c)
-#endif
-        ) {
+            FTLC_HOOK(&& !Plugin::names_function(e->b) && !Plugin::names_function(e->c))) {
             return emit(Op::Select, ty, {zero_test(value(e->a)),iconst(e->b->ival, ty), iconst(e->c->ival, ty)});
         }
         Inst* slot = ty == Ty::None ? nullptr : new_alloca(8, 8);
@@ -3579,9 +3550,6 @@ class Lowerer {
 }
 
 Module lower(Program& prog, const LowerOptions& opts) { return Lowerer::run(prog, opts); }
-#ifdef FTLC_EXT_FNPTR
-#include "ftlx/lower_tail.inc"
-#endif
 
 void report_undefined(Program& prog, const Vec<UndefinedUse>& undefined, const Vec<String>* units) {
     for (const UndefinedUse& u : undefined) Lowerer::report_one_undefined(prog, u.fn, u.user, units);
