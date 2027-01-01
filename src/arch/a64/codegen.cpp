@@ -5605,6 +5605,7 @@ static u32 split_loops(const Vec<u32>& code, u64 addr) {
 }
 
 void Executable::write(const char* path) {
+    if (Plugin::whole.on) Plugin::whole.link(*this);
     IR::Module& m = *m_;
     LinkImage link;
     link.tcb = s_->tcb;
@@ -5648,6 +5649,7 @@ void Executable::write(const char* path) {
         link.relocs.push_back({u32(text.size() * 4), RelocKind::A64Call26, false, -1, 0, f});
         text.push_back(b(0));
     }
+    if (Plugin::whole.on) Plugin::whole.code(*this);
     if (!target_os_macos && opts_.pie) {
         StartFixups need = start_fixups(link, m);
         u32 align = need.image_align(4096);
