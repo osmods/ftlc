@@ -65,6 +65,7 @@ struct Image {
     const Vec<u8>& live;
     u64 tls_start, tls_size, tls_init;
     u32 tls_align;
+    u64 thread_pointer;  // the address in the image that stands for it: a thread-local's distance is from here
     u64 data_addr, end, align;
 };
 
@@ -126,6 +127,7 @@ FTLC_TOPIC Source source;
 struct Whole {
     bool on = false;
     bool other_malloc = false;  // malloc isn't FTLC's, as if the program defined it
+    bool system_threads = false;  // arm64: threads are glibc's, which has thread-locals above the thread pointer, not below
     u16 image_headers = 0;      // program headers that 'image' adds
     Hook<bool(Parser&)> finish;       // it is parsed; called until nothing changes any more (true: something did)
     Hook<void(Parser&)> finished;     // all code is there
@@ -395,9 +397,9 @@ inline void take(const Hooks& h, const char* plugin) {
 }
 // Ends the compiler if a topic is on whose places this target's part of FTLC doesn't have.
 inline void check_target() {
-    const bool x64 = target_is_x64, linux = target_os_linux;
-    if (shared.on && !(x64 && linux)) fatal("the plugin's topic shared needs x86-64 Linux");
-    if (objects.on && !x64) fatal("the plugin's topic objects needs x86-64");
+    const bool linux = target_os_linux;
+    if (shared.on && !linux) fatal("the plugin's topic shared needs Linux");
+    if (objects.on && !linux) fatal("the plugin's topic objects needs Linux");
     if (function_pointers.on && !linux) fatal("the plugin's topic function_pointers needs Linux");
 }
 
