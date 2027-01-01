@@ -258,7 +258,6 @@ struct DeriveIn {
 inline String collect_table(StringView plugin, StringView attr) {
     return "__ftl_collect_" + String(plugin) + "_" + String(attr);
 }
-inline bool whole_program = true;
 inline bool link_warnings = false;
 
 struct Diag;
@@ -315,7 +314,7 @@ struct Registrar {
     static void add(const Plugin& p) noexcept {
         if (registry_count == registry_max) __builtin_trap();
 #ifdef FTLC_PLUGINS
-        if (p.hooks) take(*p.hooks);
+        if (p.hooks) take(*p.hooks, p.name);
 #endif
         usize i = registry_count++;
         auto before = [](const char* a, const char* b) {

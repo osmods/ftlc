@@ -75,10 +75,13 @@ int main() { return typeid(int) == typeid(long); }
 //= whole.finished
 //= whole.start_code
 int main() {}
-//: --on=classes --stop=classes.store
-//= classes.store base (base)
-//: --on=classes --on=classes.overrider --stop=classes.place
-//= classes.place whole this
+//: --on=classes --without=classes.store
+//! 1
+//= case.cpp:9:5: error: FTLC needs hook 1 of the topic classes, which the plugin leaves out (src/plugin/hooks.h)
+//=   9 │     whole w;
+//=     │     ^^^^^
+//=
+//= 1 error
 struct base {
     virtual int f() { return 1; }
     int a = 1;
@@ -91,34 +94,82 @@ int main() {
     base* b = &w;
     return b->f() - 1;
 }
-//: --on=exceptions --hook=exceptions.alloc --hook=exceptions.number --hook=exceptions.may_raise:thrower --stop=exceptions.finish
+//: --on=classes --hook=classes.store:whole --hook=classes.place --hook=classes.finish
+//= classes.store whole (whole)
+//= classes.finish
+//= classes.place base this
+//= 0 1
+//= 1 2 3 1
+// (the table of each part begins with the place of its word in the object)
+extern "C" int printf(const char*, ...);
+struct base {
+    virtual int f() { return 1; }
+    virtual int g() { return 1; }
+};
+struct whole : virtual base {
+    int a = 2;
+    virtual int h() { return 3; }
+    int f() override { return a; }
+};
+int main(int argc, char**) {
+    base first;
+    whole w;
+    base* b = argc ? &w : &first;
+    printf("%ld %d\n", **(long**)&w, **(long**)b == (char*)b - (char*)&w);
+    b = &first;
+    printf("%d ", b->f());
+    b = &w;
+    printf("%d %d %d\n", b->f(), w.h(), b->g());
+}
+//: --on=exceptions --hook=exceptions.alloc --hook=exceptions.number --hook=exceptions.may_raise:quiet --hook=exceptions.finish
 //= exceptions.alloc __tmp int
 //= exceptions.number
 //= exceptions.finish
-int thrower(int x) { throw x; }
-int main() {
-    try {
-        thrower(1);
-    } catch (int e) {
-        return e - 1;
-    }
-}
-//: --on=exceptions --hook=exceptions.may_raise:quiet
 //= exceptions.may_raise quiet
-int quiet(int x) { return x; }
+//= after quiet
+//= int 1 in room
+//= freed
+// (the plugin says that 'quiet' raises nothing, so nobody looks after its call; it has the memory, the numbers and the matching)
+extern "C" int printf(const char*, ...);
+alignas(16) long room[8];
+void freed() { printf("freed\n"); }
+void thrower(int x) { throw x; }
+void quiet(int x) { thrower(x); }
 int main() {
     try {
-        return quiet(0);
-    } catch (int e) {
+        quiet(1);
+        printf("after quiet\n");
+        thrower(1);
+    } catch (long) {
+        printf("long\n");
+    } catch (int& e) {
+        printf("int %d%s\n", e, &e == (int*)&room[2] ? " in room" : "");
     }
 }
-//: --on=callables --stop=callables.value
-//= callables.value (lambda) int(int)
-//: --on=callables --hook=callables.value --stop=callables.entry
+//: --on=exceptions --hook=exceptions.current
+//= exceptions.current
+//= long
+// (the plugin says long for every type)
+#include <cstdio>
+#include <cxxabi.h>
+#include <typeinfo>
+int main() {
+    try {
+        throw 1;
+    } catch (...) {
+        std::puts(*abi::__cxa_current_exception_type() == typeid(long) ? "long" : "int");
+    }
+}
+//: --on=callables --hook=callables.value --hook=callables.entry
 //= callables.value (lambda) int(int)
 //= callables.entry __ftl_callable_manage
+//= callables.entry __ftl_function_call<int(int)>
+//= 6 6
+// (calls and copies find the callable only if value's number comes back to FTLC's in entry)
+#include <cstdio>
 #include <functional>
 int main(int argc, char**) {
-    std::function<int(int)> add = [argc](int x) { return x - argc; };
-    return add(1);
+    std::function<int(int)> add = [argc](int x) { return x + argc; };
+    std::function<int(int)> copy = add;
+    std::printf("%d %d\n", add(5), copy(5));
 }

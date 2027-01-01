@@ -1234,7 +1234,7 @@ void Parser::define_forward_template(TemplateDef* old, ThinVec<TParamDef> params
             waits |= e->kind == EntryKind::Template && static_cast<TemplateDef*>(e->p)->class_fwd;
     bool quiet = old->runtime && !waits;
     waits |= quiet;
-    waits |= Plugin::library.on && !old->runtime;  // (an explicit specialization can follow)
+    waits |= Plugin::library.on && !old->runtime;  // (another library declares some templates first and specializes them later)
     for (Type* st : pending) {
         for (usize i = 0; i < st->sd->bindings.size() && i < old->params.size(); ++i)
             st->sd->bindings[i].first = old->params[i].sym;
@@ -8627,10 +8627,10 @@ void Parser::build_pattern(TemplateDef* td) {
             ds.ty = dep_type();
         }
         u32 name;
-        if (Plugin::exact_words.on == td && ds.is_auto) ds.ty = Plugin::exact_words.auto_(*this, ds.ty, ds.cv, ds.decltype_auto);
+        if (Plugin::exact_words.of == td && ds.is_auto) ds.ty = Plugin::exact_words.auto_(*this, ds.ty, ds.cv, ds.decltype_auto);
         td->pattern = declarator(ds, &name, &params);
     }
-    if (Plugin::exact_words.on == td) Plugin::exact_words.constraints(*this, td);
+    if (Plugin::exact_words.of == td) Plugin::exact_words.constraints(*this, td);
     in_pattern_ = sv_pat;
     sfinae_fail_ = sv_fail;
     for (Var* p : params) td->pattern_defaults.push_back(p->dflt_pos != 0);
