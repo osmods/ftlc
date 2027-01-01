@@ -317,8 +317,7 @@ static constexpr HeaderInt arch_header_ints[] = {{"FE_INVALID", 1}, {"FE_DIVBYZE
     {"SYS_set_mempolicy", 238}, {"__NR_set_mempolicy", 238}, {"SYS_mbind", 237}, {"__NR_mbind", 237},
     {"SYS_io_setup", 206}, {"__NR_io_setup", 206}, {"SYS_io_destroy", 207}, {"__NR_io_destroy", 207},
     {"SYS_io_getevents", 208}, {"__NR_io_getevents", 208}, {"SYS_io_submit", 209}, {"__NR_io_submit", 209},
-    {"SYS_io_cancel", 210}, {"__NR_io_cancel", 210},
-    {"SYS_rt_sigqueueinfo", 129}, {"__NR_rt_sigqueueinfo", 129}, {"SYS_rt_tgsigqueueinfo", 297}, {"__NR_rt_tgsigqueueinfo", 297}};
+    {"SYS_io_cancel", 210}, {"__NR_io_cancel", 210}};
 #elif defined(FTL_ARCH_A64)
 static constexpr HeaderInt arch_header_ints[] = {{"FE_INVALID", 1}, {"FE_DIVBYZERO", 2}, {"FE_OVERFLOW", 4},
     {"FE_UNDERFLOW", 8}, {"FE_INEXACT", 16}, {"FE_ALL_EXCEPT", 31}, {"FE_TONEAREST", 0}, {"FE_DOWNWARD", 0x800000},
@@ -357,7 +356,6 @@ static constexpr HeaderInt arch_header_ints[] = {{"FE_INVALID", 1}, {"FE_DIVBYZE
     {"SYS_mbind", 235}, {"__NR_mbind", 235}, {"SYS_io_setup", 0}, {"__NR_io_setup", 0}, {"SYS_io_destroy", 1},
     {"__NR_io_destroy", 1}, {"SYS_io_getevents", 4}, {"__NR_io_getevents", 4}, {"SYS_io_submit", 2},
     {"__NR_io_submit", 2}, {"SYS_io_cancel", 3}, {"__NR_io_cancel", 3},
-    {"SYS_rt_sigqueueinfo", 138}, {"__NR_rt_sigqueueinfo", 138}, {"SYS_rt_tgsigqueueinfo", 240}, {"__NR_rt_tgsigqueueinfo", 240},
 #if defined(FTL_OS_MACOS)
     {"MINSIGSTKSZ", 32768}, {"SIGSTKSZ", 131072}};
 #else
