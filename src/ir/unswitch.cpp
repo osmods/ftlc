@@ -13,6 +13,9 @@ constexpr usize max_loop_insts = 100;
 constexpr usize max_growth = 160;
 constexpr usize max_function_growth = 400;
 constexpr int max_unswitches = 12;
+#if FTLC_CUDA
+constexpr usize max_guard_growth = 80;
+#endif
 constexpr int max_cond_depth = 4;
 
 bool pure_op(Op op) { return is_compare(op) || op == Op::Const || is_int_alu(op); }
@@ -40,6 +43,9 @@ void find_candidates(Function& f, Vec<Pair<i32, i32>>& loops, Vec<i32>& cands) {
     }
 }
 
+#if FTLC_CUDA
+#include "cuda/ir/rounds.h"
+#endif
 struct Unswitcher {
     Function& f;
     Vec<u8> in;
@@ -48,9 +54,16 @@ struct Unswitcher {
     Vec<u8> seen;
     Vec<Pair<i32, i32>> loops;
     Vec<i32> cands;
+#if FTLC_CUDA
+    usize scale;
+#endif
     usize growth = 0;
 
+#if FTLC_CUDA
+    explicit Unswitcher(Function& fn, usize n = 1) : f(fn), scale(n) {}
+#else
     explicit Unswitcher(Function& fn) : f(fn) {}
+#endif
 
     [[nodiscard]] bool inside(const Block* b) const { return usize(b->id) < in.size() && in[b->id]; }
 
@@ -89,9 +102,28 @@ struct Unswitcher {
         return arm(s0, join) && arm(s1, join) && (s0 != join || s1->succs.size() == 1);
     }
 
+#if FTLC_CUDA
+    static Pair<const Inst*, bool> tested(const Inst* c) {
+        bool zero = false;
+        for (; (c->op == Op::Eq || c->op == Op::Ne) && c->ops[1]->is_const(0); c = c->ops[0]) zero ^= c->op == Op::Eq;
+        return {c, zero};
+    }
+
+#endif
     i64 decided(const Inst* t, const Inst* term, const Inst* cond, u32 j) const {
+#if FTLC_CUDA
+        if (t->op != term->op) return -1;
+        if (t->op == Op::CondBr) {
+            const auto [a, zero] = tested(t->ops[0]);
+            const auto [b, term_zero] = tested(cond);
+            return a == b ? i64{j ^ u32{zero != term_zero}} : -1;
+        }
+        if (t->ops[0] != cond) return -1;
+        if (t->imm == term->imm) return j;
+#else
         if (t->op != term->op || t->ops[0] != cond) return -1;
         if (t->op != Op::Switch || t->imm == term->imm) return j;
+#endif
         Vec<u64> at{0};
         u64 wmask = cond->ty == Ty::I64 ? ~0ull : 0xffffffffull;
         for (const Inst* x : {term, t})
@@ -168,11 +200,16 @@ struct Unswitcher {
             in[b->id] = 1;
             body.push_back(b);
             size += b->insts.size();
+#if FTLC_CUDA
+            if (size > max_loop_insts * scale) return false;
+            if (std::ranges::any_of(b->insts, blocks_copies)) return false;
+#else
             if (size > max_loop_insts) return false;
             for (const Inst* i : b->insts)
                 if (i->op == Op::Alloca || i->op == Op::Syscall
                     || (i->op == Op::Call && !(i->callee->attrs & FnAttr::Cold)))
                     return false;
+#endif
             return true;
         };
         body.clear();
@@ -187,6 +224,9 @@ struct Unswitcher {
         return ok;
     }
 
+#if FTLC_CUDA
+#include "cuda/ir/unswitch_members.h"
+#endif
     bool once() {
         if (cands.empty()) return false;
         compute_dominators(f);
@@ -200,13 +240,20 @@ struct Unswitcher {
             Block* h = f.blocks[hi];
             loop_entries(h, latches, outside);
             if (latches.empty() || outside.size() != 1) continue;
+#if FTLC_CUDA
+            usize size = 0, g = 0, all = 0;
+#else
             usize size = 0, g = 0;
+#endif
             Inst* cond = nullptr;
             Inst* term = nullptr;
             if (collect_small_body(h, size)) {
                 order.assign(body.begin(), body.end());
                 sort(order, [](const Block* x, const Block* y) { return x->id < y->id; });
                 i32 deepest = -1;
+#if FTLC_CUDA
+                const bool once = waits_before_loop(h);
+#endif
                 for (Block* b : order) {
                     Inst* t = b->terminator();
                     bool sw = t->op == Op::Switch;
@@ -218,16 +265,38 @@ struct Unswitcher {
                         compute_loop_depth(f);
                         for (const Block* x : body) deepest = max<i32>(deepest, x->loop_depth);
                     }
+#if FTLC_CUDA
+                    const bool deep = b->loop_depth == deepest;
+                    if (once ? deep || !of_arguments(t->ops[0]) : !deep) continue;
+#else
                     if (b->loop_depth != deepest) continue;
+#endif
                     usize copies = 0;
                     for (u32 k = 0; k < b->succs.size(); ++k) copies += copy_size(h, t, k);
+#if FTLC_CUDA
+                    const usize more = copies > size ? copies - size : 0;
+                    all += more;
+                    const bool too_large = more > (once ? max_guard_growth : max_growth * scale);
+                    if (too_large || growth + (once ? all : more) > max_function_growth * scale) {
+                        if (!once) continue;
+                        cond = nullptr;
+                        break;
+                    }
+                    if (!cond) cond = t->ops[0], term = t, g = more;
+                    if (!once) break;
+#else
                     g = copies > size ? copies - size : 0;
                     if (g > max_growth || growth + g > max_function_growth) continue;
                     cond = t->ops[0], term = t;
                     break;
+#endif
                 }
             }
+#if FTLC_CUDA
+            if (cond && ((machine.threads_in_step && !leaves_to_one_place()) || !live_outs(uses))) cond = nullptr;
+#else
             if (cond && !live_outs(uses)) cond = nullptr;
+#endif
             if (cond) {
                 growth += g;
                 unswitch(h, outside[0], term, uses);
@@ -295,12 +364,22 @@ struct Unswitcher {
             Inst* k = IRBuilder(f).entry_const(cond->ty, term->op == Op::Switch ? switch_value(f, term, j) : j == 0);
             for (Block* b : body) {
                 Inst* t = b->terminator();
+#if FTLC_CUDA
+                const i64 d = decided(t, term, cond, j);
+                if (d < 0) continue;
+                Inst* v = term->op == Op::Switch || d == j ? k : IRBuilder(f).entry_const(t->ops[0]->ty, d == 0);
+                set_operand(j ? bmaps[j][b->id]->terminator() : t, 0, v);
+#else
                 if (decided(t, term, cond, j) >= 0) set_operand(j ? bmaps[j][b->id]->terminator() : t, 0, k);
+#endif
             }
         }
         for (Block* c : BlockList(pre->succs)) dedicated_preheader(f, c, pre);
         f.cfg_changed();
     }
+#if FTLC_CUDA
+
+#endif
 };
 
 bool defined_before(const Inst* v, int d, i32 at) {
@@ -311,8 +390,14 @@ bool defined_before(const Inst* v, int d, i32 at) {
 
 }
 
+#if FTLC_CUDA
+#include "cuda/ir/peel.h"
+bool unswitch_loops(Function& f, usize scale) {
+    Unswitcher u(f, scale);
+#else
 bool unswitch_loops(Function& f) {
     Unswitcher u(f);
+#endif
     find_candidates(f, u.loops, u.cands);
     bool changed = false;
     for (int n = 0; n < max_unswitches && u.once(); ++n) {

@@ -1,16 +1,15 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-// What a plugin can change in the compiler itself. A plugin sets Plugin::hooks to a table of these functions; those it leaves out do
-// nothing. Only a build with plugins has any of this: the places that call them are inside FTLC_HOOK(...).
+// What a plugin can change in the compiler itself, by topic. A topic is an object with a switch and the functions of the plugin that
+// FTLC calls when it is on; the places that do are all written like
+//     if (Plugin::exceptions.on) return Plugin::exceptions.current(*this);
+// Without plugins the switch is a constant, false, and such a line is no code.
 #pragma once
-#ifndef FTLC_PLUGINS
-#define FTLC_HOOK(...)
-#else
-#define FTLC_HOOK(...) __VA_ARGS__
 #include "support/common.h"
 #include <functional>
 #include <memory>
+#include <utility>
 
 namespace {
 struct Options;
@@ -75,214 +74,334 @@ struct Overrider {
     u32 at, to;
 };
 
-struct Hooks {
-    // The command line: an option of the plugin's (argv[i]; it may take what follows), all options read, the code's
-    // flags, what the build cache goes by.
-    bool (*option)(Options&, int argc, char** argv, int& i) = [](Options&, int, char**, int&) { return false; };
-    void (*options)(Options&) = [](Options&) {};
-    void (*flags)(const LinkFlags&) = [](const LinkFlags&) {};
-    void (*key)(Hasher&) = [](Hasher&) {};
-
-    // The program's text, before attributes are taken out; an attribute FTLC doesn't know, at a token: what the plugin
-    // makes of it, or 0; and what has it.
-    void (*tokens)(LexResult&, usize from, bool cxx) = [](LexResult&, usize, bool) {};
-    u32 (*attribute)(const LexResult&, StringView name, usize at) =
-        [](const LexResult&, StringView, usize) -> u32 { return 0; };
-    void (*attributed)(Parser&, const Func*, const StructDef*, u32 ns, u32 value) = nullptr;
-    // dynamic_image: a global variable was declared, in namespace ns; local: by an extern in a function.
-    void (*declared)(Parser&, Var*, u32 ns, bool is_inline, bool local) = [](Parser&, Var*, u32, bool, bool) {};
-    // dynamic_image: a function the program only declares isn't the C library's of that name.
-    bool (*elsewhere)(Parser&, const Func*, StringView name) = [](Parser&, const Func*, StringView) { return false; };
-    // fn_addresses: static data holds the address of function number id; the variable that stands for it in
-    // relocations; and its number, or 0.
-    void (*put_function)(Parser&, Var* in, u32 offset, i64 id) = nullptr;
-    Var* (*function_var)(Parser&, i64 id) = nullptr;
-    i64 (*function_of)(const Ftl::Program&, const Var*) = nullptr;
-    // A call of f to make in another way, or null.
-    Expr* (*call)(Parser&, Func* f, Vec<Expr*>& args, SrcLoc) =
-        [](Parser&, Func*, Vec<Expr*>&, SrcLoc) -> Expr* { return nullptr; };
-    // The function to call when f is; a name the plugin builds in; printf, scanf and fprintf: true if the plugin
-    // decides (null: an ordinary call).
-    Func* (*callee)(Parser&, Func* f, SrcLoc) = [](Parser&, Func* f, SrcLoc) { return f; };
-    Expr* (*builtin)(Parser&, StringView name, SrcLoc) = [](Parser&, StringView, SrcLoc) -> Expr* { return nullptr; };
-    bool (*stdio)(Parser&, StringView name, Vec<Expr*>& args, SrcLoc, Expr*& made) =
-        [](Parser&, StringView, Vec<Expr*>&, SrcLoc, Expr*&) { return false; };
-    // More complex types: whether t is one, the one of two parts, a value of two parts, a conversion to or from one,
-    // the runtime's function for them.
-    bool (*complex)(const Ftl::Type* t) = [](const Ftl::Type*) { return false; };
-    Ftl::Type* (*complex_type)(Parser&, Ftl::Type* part) = [](Parser&, Ftl::Type*) -> Ftl::Type* { return nullptr; };
-    Expr* (*complex_make)(Parser&, Ftl::Type* t, Expr* re, Expr* im, SrcLoc) =
-        [](Parser&, Ftl::Type*, Expr*, Expr*, SrcLoc) -> Expr* { return nullptr; };
-    Expr* (*to_complex)(Parser&, Expr*, Ftl::Type* t) = [](Parser&, Expr*, Ftl::Type*) -> Expr* { return nullptr; };
-    StringView (*complex_function)(Parser&, StringView name, const Vec<Expr*>& args) =
-        [](Parser&, StringView name, const Vec<Expr*>&) { return name; };
-    // fn_addresses: a variadic call through a pointer; where va_arg finds the next argument; the function that calls
-    // through pointers of a type.
-    Expr* (*call_variadic)(Parser&, Expr* fp, Ftl::Type* fty, Vec<Expr*>& args, SrcLoc) = nullptr;
-    Expr* (*next_argument)(Parser&, Expr* ap, Ftl::Type* t, i64 step, SrcLoc) = nullptr;
-    bool (*dispatcher)(Parser&, Func* d, Ftl::Type* fty, const String& key, bool open, const UnorderedMap<Func*, Vec<Ftl::Type*>>& via_base) = nullptr;
-    // class_tables: what a name in another file has to say. An enum or its typedef; a member (a function: it is
-    // inline); an instance of a template (neither f nor v: of the constant that is asked for next, a v without td: that
-    // is v); an explicit specialization, declared from a token on or inline or not (true: only a declaration); a
-    // variable with its value outside its class or first declaration; the type_info g is of.
-    void (*named)(Parser&, const Ftl::Type*, StructDef* owner, u32 name, bool alias) = nullptr;
-    void (*member)(Parser&, const Func* f, const Var* v, StructDef* of, u32 name) = nullptr;
-    void (*instance)(Parser&, const Func* f, const Var* v, TemplateDef* td, const Vec<TArg>& args) = nullptr;
-    bool (*specialized)(Parser&, Ftl::Type* cls, Func* f, Var* v, usize from, bool is_inline) = nullptr;
-    void (*late_value)(Parser&, const Var*) = nullptr;
-    void (*type_info)(Parser&, Var* g, Ftl::Type* t) = nullptr;
-    // class_tables: explicit instantiation. What follows 'template' at a token, for what FTLC doesn't do itself;
-    // whether that is being read; then the function it names (in cls, or null), and the instance of a template (made
-    // only if 'explicitly', else for a specialization with a body); an instance was asked for (member: as part of its
-    // class; false: not to be made).
-    bool (*instantiate)(Parser&, usize at) = nullptr;
-    bool (*instantiate_function)(Parser&, Ftl::Type* cls, u32 name, Ftl::Type* fty) = nullptr;
-    bool (*instantiate_template)(Parser&, TemplateDef*, const Vec<TArg>& args, bool explicitly) = nullptr;
-    bool (*instantiated)(Parser&, Func*, bool member) = nullptr;
-    // class_tables: writes the table's address into an object; where the whole object begins, seen from the word in p;
-    // the tables themselves.
-    Expr* (*store_class)(Parser&, Ftl::Type* cls, Expr* obj) = nullptr;
-    Expr* (*class_place)(Parser&, Ftl::Type* from, Var* p, SrcLoc) = nullptr;
-    void (*finish_classes)(Parser&) = nullptr;
-    // class_tables: exceptions. The memory for one of type t (null: as usual), its type's number,
-    // std::current_exception's and the like, what is thrown from outside, whether f may set the flag; std::function:
-    // what stands for a callable, and the code that calls or copies one by it.
-    Expr* (*exc_alloc)(Parser&, Var* p, Ftl::Type* t, SrcLoc) = nullptr;
-    int (*exc_number)(Parser&, int id) = nullptr;
-    void (*exc_current)(Parser&) = nullptr;
-    void (*exc_finish)(Parser&) = nullptr;
-    bool (*may_raise)(Parser&, const Func*) = nullptr;
-    Expr* (*callable)(Parser&, Ftl::Type* cls, Ftl::Type* fty, i64 number) = nullptr;
-    void (*callable_entry)(Parser&, Func* d, Stmt* body, usize entry) = nullptr;
-    // itanium: the layout of a class. Its virtual bases (the size so far, and the alignment, may change); the base
-    // whose table it shares; whether m gets another slot than v, which it overrides; where a virtual base is; the parts
-    // of an object that is being made or destroyed find their tables (pass: before the call for a part, enter: at the
-    // start of a constructor or destructor; part: the object a pointer was made from).
-    u32 (*place_virtual_bases)(Parser&, Ftl::Type* cls, u32& align, u32 align_as, u32 empties) = nullptr;
-    Ftl::Type* (*primary_base)(Parser&, Ftl::Type* cls) = nullptr;
-    bool (*new_slot)(Parser&, Func* m, Func* v) = nullptr;
-    Expr* (*virtual_base)(Parser&, Expr* obj, const VBase&) = nullptr;
-    Expr* (*pass_tables)(Parser&, Ftl::Type* base, Expr* arg) = nullptr;
-    Expr* (*enter_tables)(Parser&, Ftl::Type* cls, Expr* self, Var* sub) = nullptr;
-    void (*part)(Parser&, const Var*, Expr* obj) = nullptr;
-    // itanium: 'this' as an overrider wants it, typeid, delete, a caught class's base, the guard of a static variable,
-    // a function with asm("name").
-    Expr* (*adjusted_this)(Parser&, Var* p, SrcLoc) = nullptr;
-    Expr* (*type_id)(Parser&, Ftl::Type* t, Ftl::Type* as, SrcLoc) = nullptr;
-    Expr* (*delete_object)(Parser&, Ftl::Type* t, Var* p, Expr* usual, SrcLoc) = nullptr;
-    Expr* (*caught_base)(Parser&, Var* p, Var* code, SrcLoc) = nullptr;
-    Expr* (*static_guard)(Parser&, u32 name, Var*, Var* guard, Expr* init, Expr* done, SrcLoc) = nullptr;
-    void (*labelled)(Parser&, const Func*, u32 label) = nullptr;
-    // itanium: pointers to members have g++'s form in memory: whether t has one of data (null isn't 0), code that sets
-    // those in obj to null, one of a function in static data, a call through one, a conversion to another class; and
-    // loads and stores of them.
-    bool (*has_member_pointer)(Parser&, Ftl::Type* t) = nullptr;
-    Expr* (*member_nulls)(Parser&, Expr* obj) = nullptr;
-    void (*member_data)(Parser&, Var* in, u32 offset, const Expr*) = nullptr;
-    void (*member_call)(Parser&, Expr* bound, Ftl::Type* t) = nullptr;
-    Expr* (*member_cast)(Parser&, Expr*, Ftl::Type* to, i64 delta) = nullptr;
-    IR::Inst* (*load_member)(IR::Lowerer&, const Ftl::Type*, IR::Inst* addr, u8 tb, bool vol) = nullptr;
-    void (*store_member)(IR::Lowerer&, const Ftl::Type*, IR::Inst* addr, IR::Inst* v, u8 tb, bool vol) = nullptr;
-    void (*null_members)(IR::Lowerer&, IR::Inst* addr, const Ftl::Type*) = nullptr;
-    // itanium: __float128 as a type of its own, and e as the same value of type t.
-    Ftl::Type* (*float128_type)(Parser&) = nullptr;
-    Expr* (*retyped)(Parser&, Expr* e, Ftl::Type* t) = nullptr;
-    // naming: a template's declaration is read once more, for its exact words: decltype, the size of an array, an
-    // argument, auto, the constraints.
-    Ftl::Type* (*exact_decltype)(Parser&) = nullptr;
-    bool (*exact_size)(Parser&, i64& n) = nullptr;
-    bool (*exact_value)(Parser&, Vec<TArg>& args, bool type_param) = nullptr;
-    Ftl::Type* (*exact_auto)(Parser&, const Ftl::Type* t, u8 cv, bool decltype_auto) = nullptr;
-    void (*exact_constraints)(Parser&, TemplateDef*) = nullptr;
-    // other_std: std is a namespace of the program's own headers. Its macros and directories (strict: -std=c++NN; dirs
-    // may be null); the predefined macros; what FTLC's own library calls coroutine_handle<P> there; <=> (FTLC's three
-    // types inside, the classes of <compare> outside: which one t is, or -1; into and out of them); a builtin's
-    // function by its name; a function of the program with the name of one of the library's.
-    void (*unit)(bool cxx, bool strict, Vec<String>* dirs, String& macros) = nullptr;
-    void (*predefined)(Preprocessor&) = nullptr;
-    Expr* (*std_handle)(Parser&, SrcLoc) = nullptr;
-    int (*ordering_kind)(const Parser&, const Ftl::Type* t) = nullptr;
-    Expr* (*ordering_in)(Parser&, Expr*) = nullptr;
-    Expr* (*ordering_out)(Parser&, Expr*, Ftl::Type* as) = nullptr;
-    Func* (*builtin_function)(Parser&, StringView name, SrcLoc) = nullptr;
-    bool (*of_library)(const Parser&, const Entry*) = nullptr;
-    Func* (*beside_library)(Parser&, Func*, const Entry& was) = nullptr;
-    // other_std: exceptions are those of that library: thrown (p has its value), thrown again, counted (more: one more
-    // holds it), what a handler gets at its begin and end, the object as a base, an exception_ptr's object and throwing
-    // that, typeid of a null pointer.
-    Expr* (*exc_thrown)(Parser&, Var* p, Ftl::Type* t, SrcLoc) = nullptr;
-    Expr* (*exc_rethrow)(Parser&, SrcLoc) = nullptr;
-    Expr* (*exc_count)(Parser&, Expr* obj, bool more, SrcLoc) = nullptr;
-    Expr* (*exc_begin_catch)(Parser&, SrcLoc) = nullptr;
-    Expr* (*exc_end_catch)(Parser&, SrcLoc) = nullptr;
-    Expr* (*exc_caught)(Parser&, Ftl::Type* base, SrcLoc) = nullptr;
-    Expr* (*exc_held)(Parser&, Expr* obj, SrcLoc) = nullptr;
-    Expr* (*exc_rethrow_held)(Parser&, Expr* held, Ftl::Type* pointer, SrcLoc) = nullptr;
-    Expr* (*exc_bad_typeid)(Parser&, SrcLoc) = nullptr;
-    // class_tables: all code is there; the start code is in its order.
-    void (*finished)(Parser&) = nullptr;
-    void (*start_code)(Parser&) = nullptr;
-    // The program is parsed. Called until nothing changes any more.
-    bool (*finish)(Parser&) = [](Parser&) { return false; };
-
-    // The module has its global variables; it has its functions (lowered: a function's, or null).
-    void (*globals)(IR::Module&, Ftl::Program&) = [](IR::Module&, Ftl::Program&) {};
-    void (*functions)(IR::Module&, const Ftl::Program&, const std::function<IR::Function*(const Func*)>& lowered) =
-        [](IR::Module&, const Ftl::Program&, const std::function<IR::Function*(const Func*)>&) {};
-    // dynamic_image: the address of global id, or null for the usual one. fn_addresses: that of function number id; a
-    // load that always gives the same.
-    IR::Inst* (*global_addr)(IR::Lowerer&, i64 id) = [](IR::Lowerer&, i64) -> IR::Inst* { return nullptr; };
-    IR::Inst* (*function_addr)(IR::Lowerer&, i64 id, const Ftl::Type* t) = nullptr;
-    bool (*constant_load)(const IR::Module&, const IR::Inst*) =
-        [](const IR::Module&, const IR::Inst*) { return false; };
-
-    // objects: writes the module, whose machine code is made, as a .o file. The link of such files: true if there are
-    // any (forked runs a function in a process of its own). Before an executable is laid out; its code stands.
-    // dynamic_image: a call for a thread-local's address, made otherwise; a call at a function's end that may not
-    // become a jump.
-    void (*object)(Backend::Executable&, const char* path, int opt_level) = nullptr;
-    bool (*link_objects)(Options&, const std::function<int(const char* what, const std::function<int()>&)>& forked, int& status) =
-        [](Options&, const std::function<int(const char*, const std::function<int()>&)>&, int&) { return false; };
-    void (*link)(Backend::Executable&) = [](Backend::Executable&) {};
-    void (*code)(Backend::Executable&) = [](Backend::Executable&) {};
-    bool (*thread_local_call)(Backend::FuncGen&, const IR::Inst* call) =
-        [](Backend::FuncGen&, const IR::Inst*) { return false; };
-    bool (*stays_call)(const Backend::FuncGen&, const IR::Inst* call) =
-        [](const Backend::FuncGen&, const IR::Inst*) { return false; };
-    // dynamic_image: more globals that are used. The image is laid out. fn_addresses: where function k is in the code,
-    // or -1.
-    void (*live)(const IR::Module&, Vec<u8>& live, Vec<i32>& work) = [](const IR::Module&, Vec<u8>&, Vec<i32>&) {};
-    void (*image)(const Backend::LinkImage&, const IR::Module&, const Image&, const std::function<u8*(u64)>& at) =
-        [](const Backend::LinkImage&, const IR::Module&, const Image&, const std::function<u8*(u64)>&) {};
-    i64 (*function_at)(const IR::Module&, i64 k) = nullptr;
+// A function of the plugin. One it leaves out answers null, 0, false or "": FTLC does what it does without plugins.
+template <class F> struct Hook;
+template <class R, class... A> struct Hook<R(A...)> {
+    R (*f)(A...) = nullptr;
+    constexpr Hook() = default;
+    template <class L> constexpr Hook(L l) : f(l) {}
+    R operator()(A... a) const {
+        if (f) return f(static_cast<A&&>(a)...);
+        if constexpr (!__is_void(R)) return R{};
+    }
+};
+// One that has to be there when its topic is on.
+template <class F> struct Must : Hook<F> {
+    using Hook<F>::Hook;
+    template <class... A> decltype(auto) operator()(A&&... a) const {
+        if (!this->f) __builtin_trap();
+        return this->f(static_cast<A&&>(a)...);
+    }
 };
 
-inline const Hooks* hooks = nullptr;
-inline bool fn_addresses = false;   // a pointer to a function is its address
-inline bool dynamic_image = false;  // what is written is linked with other files when it is loaded
-inline bool class_tables = false;   // an object, an exception and a callable hold the address of a record, not a number of the program
-inline bool itanium = false;        // classes, names and pointers to members are those of g++ and clang (the Itanium C++ ABI)
-inline TemplateDef* naming = nullptr;  // the template whose exact words are read; inexact: they weren't all understood
-inline bool inexact = false;
-inline Ftl::Type* float128 = nullptr;  // __float128, if it isn't _Float128
-inline bool other_std = false;      // the C++ library is one of the program's headers, not FTLC's
-inline u32 std_symbol = 0;          // the program's word std, and its namespace, once there
-inline u32 std_ns = ~0u;
-inline i64 cxx_year = 0;            // of -std=c++NN; 0: none was asked for
+#ifdef FTLC_PLUGINS
+#define FTLC_TOPIC inline
+#else
+#define FTLC_TOPIC inline constexpr
+#endif
+
+// ---- The command and the program as a whole ----
+
+// The command line.
+struct Driver {
+    bool on = false;
+    Hook<bool(Options&, int argc, char** argv, int& i)> option;  // argv[i]: true if it is the plugin's; it may take what follows
+    Hook<void(Options&, i64 cxx_year)> options;                  // all are read; the NN of -std=c++NN, or 0
+    Hook<void(const LinkFlags&)> flags;                          // the code's flags are set
+    Hook<void(Hasher&)> key;                                     // what the build cache goes by
+};
+FTLC_TOPIC Driver driver;
+
+// The program's text, before it is parsed.
+struct Source {
+    bool on = false;
+    Hook<void(LexResult&, usize from, bool cxx)> tokens;                           // before attributes are taken out
+    Hook<u32(const LexResult&, StringView name, usize at)> attribute;              // one FTLC doesn't know: its value, or 0
+    Hook<void(Parser&, const Func*, const StructDef*, u32 ns, u32 value)> attributed;  // what has it: one of the three
+};
+FTLC_TOPIC Source source;
+
+// A program or a module as a whole, from the end of its parse to the file.
+struct Whole {
+    bool on = false;
+    bool other_malloc = false;  // malloc isn't FTLC's, as if the program defined it
+    u16 image_headers = 0;      // program headers that 'image' adds
+    Hook<bool(Parser&)> finish;       // it is parsed; called until nothing changes any more (true: something did)
+    Hook<void(Parser&)> finished;     // all code is there
+    Hook<void(Parser&)> start_code;   // the start code is in its order
+    Hook<void(IR::Module&, Ftl::Program&)> globals;  // the module has its global variables
+    Hook<void(IR::Module&, const Ftl::Program&, const std::function<IR::Function*(const Func*)>& lowered)> functions;  // and its functions
+    Hook<void(Backend::Executable&)> link;  // before an executable is laid out
+    Hook<void(Backend::Executable&)> code;  // its code stands
+    Hook<void(const Backend::LinkImage&, const IR::Module&, const Image&, const std::function<u8*(u64)>& at)> image;  // it is laid out
+};
+FTLC_TOPIC Whole whole;
+
+// ---- Functions ----
+
+// Calls of functions by their names.
+struct Calls {
+    bool on = false;
+    Hook<Func*(Parser&, Func* f, SrcLoc)> target;                      // the function to call when f is; null: f
+    Hook<Expr*(Parser&, Func* f, Vec<Expr*>& args, SrcLoc)> make;      // a call of f, made in another way
+    Hook<Expr*(Parser&, StringView name, SrcLoc)> builtin;             // a name the plugin builds in
+    Hook<bool(Parser&, StringView name, Vec<Expr*>& args, SrcLoc, Expr*& made)> stdio;  // printf, scanf, fprintf: true: made, or null for an ordinary call
+};
+FTLC_TOPIC Calls calls;
+
+// A pointer to a function is its address, not its number. In the front end a constant that names one is still its number.
+struct FunctionPointers {
+    bool on = false;
+    Must<void(Parser&, Var* in, u32 offset, i64 id)> put;              // static data holds the address of function number id
+    Must<Var*(Parser&, i64 id)> variable;                              // the variable that stands for it in relocations
+    Must<i64(const Ftl::Program&, const Var*)> number;                 // of the function a variable stands for, or 0
+    Must<bool(Parser&, Func* d, Ftl::Type* fty, const String& key, bool open, const UnorderedMap<Func*, Vec<Ftl::Type*>>& via_base)>
+        dispatcher;                                                    // writes d, which calls through pointers of type fty
+    Must<Expr*(Parser&, Expr* fp, Ftl::Type* fty, Vec<Expr*>& args, SrcLoc)> call_variadic;
+    Must<Expr*(Parser&, Expr* ap, Ftl::Type* t, i64 step, SrcLoc)> next_argument;  // where va_arg finds it
+    Must<IR::Inst*(IR::Lowerer&, i64 id, const Ftl::Type* t)> address;
+    Hook<bool(const IR::Module&, const IR::Inst*)> constant_load;      // a load that always gives the same
+    Must<i64(const IR::Module&, i64 id)> position;                     // in the code, or -1
+};
+FTLC_TOPIC FunctionPointers function_pointers;
+
+// What is written is linked with other files when it is loaded.
+struct Shared {
+    bool on = false;
+    Hook<void(Parser&, Var*, u32 ns, bool is_inline, bool local)> declared;  // a global variable (local: by an extern in a function)
+    Hook<bool(Parser&, const Func*, StringView name)> elsewhere;             // a declared function isn't the C library's of that name
+    Hook<IR::Inst*(IR::Lowerer&, i64 id)> address;                           // of global id; null: as usual
+    Hook<void(const IR::Module&, Vec<u8>& live, Vec<i32>& work)> live;       // more globals that are used
+    Hook<bool(Backend::FuncGen&, const IR::Inst* call)> thread_local_call;   // writes a call for a thread-local's address
+    Hook<bool(const Backend::FuncGen&, const IR::Inst* call)> stays_call;    // a call at a function's end may not become a jump
+};
+FTLC_TOPIC Shared shared;
+
+// -c writes machine code, not the source for a later link; and the link of such files.
+struct Objects {
+    bool on = false;
+    Must<void(Backend::Executable&, const char* path, int opt_level)> write;  // a module as a .o file
+};
+FTLC_TOPIC Objects objects;
+struct ObjectLink {
+    bool on = false;
+    // true: there were .o files, and they are linked (forked: runs a function in a process of its own)
+    Hook<bool(Options&, const std::function<int(const char* what, const std::function<int()>&)>& forked, int& status)> files;
+};
+FTLC_TOPIC ObjectLink object_link;
+
+// ---- C++ between files that are compiled apart ----
+
+// What the name of a thing in another file has to say about it.
+struct Names {
+    bool on = false;
+    Must<void(Parser&, const Ftl::Type*, StructDef* owner, u32 name, bool alias)> type;  // an enum, or a typedef
+    Must<void(Parser&, const Func*)> inline_member;
+    Must<void(Parser&, const Var*, StructDef* of, u32 name)> static_member;
+    Must<void(Parser&, const Func*, TemplateDef*, const Vec<TArg>&)> function_instance;
+    Must<void(Parser&, const Var*, TemplateDef*, const Vec<TArg>&)> variable_instance;
+    Must<void(Parser&, TemplateDef*, const Vec<TArg>&)> constant_instance;  // of a variable template; used next
+    Must<void(Parser&, const Var*)> constant_object;                        // the constant used last is this variable
+    // An explicit specialization, declared from a token on or inline or not; true: it is only declared.
+    Must<bool(Parser&, Ftl::Type* cls, Func* f, Var* v, usize from, bool is_inline)> specialized;
+    Must<void(Parser&, const Var*)> late_value;  // it has its value outside its class or first declaration
+    Must<void(Parser&, Var* g, Ftl::Type* t)> type_info;  // g is t's
+};
+FTLC_TOPIC Names names;
+
+// Explicit instantiation: template int f<int>(int);
+struct Instantiation {
+    bool on = false;
+    bool reading = false;                                              // the declaration being read is one
+    Must<bool(Parser&, usize at)> declaration;                         // what follows 'template', if FTLC doesn't do it itself
+    Must<bool(Parser&, Ftl::Type* cls, u32 name, Ftl::Type* fty)> function;  // the function it names, in cls or null
+    Must<bool(Parser&, TemplateDef*, const Vec<TArg>& args)> instance;       // the instance of a template it names
+    Must<void(Parser&, TemplateDef*, const Vec<TArg>& args)> specialization;  // one with a body: made too
+    Must<void(Parser&, Func*)> asked;                                  // for this instance
+    Must<bool(Parser&, Func*)> asked_member;                           // as part of its class; false: not to be made
+};
+FTLC_TOPIC Instantiation instantiation;
+
+// An object holds the address of its class's table, not its class's number.
+struct Classes {
+    bool on = false;
+    const Overrider* overrider = nullptr;                          // what Parser::build_dispatcher calls, instead of a choice
+    Must<Expr*(Parser&, Ftl::Type* cls, Expr* obj)> store;         // writes the address into an object
+    Must<Expr*(Parser&, Ftl::Type* from, Var* p, SrcLoc)> place;   // where the whole object begins, seen from p
+    Must<void(Parser&)> finish;                                    // writes the tables
+};
+FTLC_TOPIC Classes classes;
+
+// A std::function holds the address of a record, not its callable's number.
+struct Callables {
+    bool on = false;
+    Must<Expr*(Parser&, Ftl::Type* cls, Ftl::Type* fty, i64 number)> value;       // what stands for a callable
+    Must<void(Parser&, Func* d, Stmt* body, usize entry)> entry;  // d's code to call (1) or copy (0) one of another file
+};
+FTLC_TOPIC Callables callables;
+
+// Exceptions: a type's number in one file says nothing in another.
+struct Exceptions {
+    bool on = false;
+    Hook<Expr*(Parser&, Var* p, Ftl::Type* t, SrcLoc)> alloc;  // p = the memory for one of type t
+    Must<int(Parser&, int id)> number;                         // what stands for the type with this exc_type_id
+    Must<bool(Parser&, const Func*)> may_raise;                // whether a call can come back with an exception
+    Must<void(Parser&)> current;                               // the code of std::current_exception and the like
+    Must<void(Parser&)> finish;                                // the program is parsed: what is thrown from outside
+};
+FTLC_TOPIC Exceptions exceptions;
+
+// ---- The forms of g++ and clang (the Itanium C++ ABI) ----
+
+// The layout of classes, and what the runtime library gets to see of it.
+struct Abi {
+    bool on = false;
+    Must<u32(Parser&, Ftl::Type* cls, u32& align, u32 align_as, u32 empties)> place_virtual_bases;  // the size with them
+    Must<Ftl::Type*(Parser&, Ftl::Type* cls)> primary_base;            // the base whose table it shares, or null
+    Must<bool(Parser&, Func* m, Func* v)> new_slot;                    // m gets another slot than v, which it overrides
+    Must<Expr*(Parser&, Expr* obj, const VBase&)> virtual_base;        // that part of obj
+    Must<Expr*(Parser&, Ftl::Type* base, Expr* arg)> pass_tables;      // before the constructor or destructor of a part
+    Must<Expr*(Parser&, Ftl::Type* cls, Expr* self, Var* sub)> enter_tables;  // at the start of one
+    Must<void(Parser&, const Var* p, Expr* obj)> part;                 // p points to this part of an object in the making
+    Must<Expr*(Parser&, Var* p, SrcLoc)> adjusted_this;                // 'this' as an overrider wants it
+    Must<Expr*(Parser&, Var* p, Var* code, SrcLoc)> caught_base;       // a caught class's base
+    Must<Expr*(Parser&, Ftl::Type* t, Ftl::Type* as, SrcLoc)> type_id;
+    Must<Expr*(Parser&, Ftl::Type* t, Var* p, Expr* usual, SrcLoc)> delete_object;
+    Must<Expr*(Parser&, u32 name, Var*, Var* guard, Expr* init, Expr* done, SrcLoc)> static_guard;  // a static variable's start
+    Must<void(Parser&, const Func*, u32 label)> labelled;              // a function with asm("name")
+};
+FTLC_TOPIC Abi abi;
+
+// Pointers to members, in memory.
+struct MemberPointers {
+    bool on = false;
+    Must<bool(Parser&, Ftl::Type* t)> inside;                  // t has one to data, whose null isn't 0
+    Must<Expr*(Parser&, Expr* obj)> nulls;                     // code that sets those in obj to null, or null
+    Must<void(Parser&, Var* in, u32 offset, const Expr*)> put;  // one to a function, in static data
+    Must<void(Parser&, Expr* bound, Ftl::Type* t)> call;
+    Must<Expr*(Parser&, Expr*, Ftl::Type* to, i64 delta)> cast;  // to one of another class
+    Must<IR::Inst*(IR::Lowerer&, const Ftl::Type*, IR::Inst* addr, u8 tb, bool vol)> load;
+    Must<void(IR::Lowerer&, const Ftl::Type*, IR::Inst* addr, IR::Inst* v, u8 tb, bool vol)> store;
+    Must<void(IR::Lowerer&, IR::Inst* addr, const Ftl::Type*)> set_null;  // those in a t
+};
+FTLC_TOPIC MemberPointers member_pointers;
+
+// The exact words of a template's declaration, for its instances' names: it is read once more.
+struct ExactWords {
+    TemplateDef* on = nullptr;                                 // the template
+    Must<void(Parser&)> lost;                                  // something isn't kept: the name can't be exact
+    Must<Ftl::Type*(Parser&)> decltype_;
+    Must<bool(Parser&, i64& n)> array_size;                    // true: read; n stands for it
+    Must<bool(Parser&, Vec<TArg>& args, bool type_param)> argument;  // true: read
+    Must<Ftl::Type*(Parser&, const Ftl::Type* t, u8 cv, bool decltype_auto)> auto_;
+    Must<void(Parser&, TemplateDef*)> constraints;
+};
+FTLC_TOPIC ExactWords exact_words;
+
+// ---- Another C++ library ----
+
+// std is a namespace of the program's own headers; FTLC's library is still there for FTLC's own code.
+struct Library {
+    bool on = false;
+    u32 std_symbol = 0;                                                // the program's word std
+    u32 std_ns = ~0u;                                                  // its namespace, once it was opened
+    Hook<void(Parser&, u32 name, u32 ns)> opened;                      // a namespace at the top
+    Must<void(bool cxx, bool strict, Vec<String>* dirs, String& macros)> unit;  // for a file; strict: -std=c++NN; dirs: or null
+    Must<void(Preprocessor&)> predefined;                              // its predefined macros
+    Must<Func*(Parser&, StringView name, SrcLoc)> builtin_function;    // what a builtin calls, or null
+    Must<bool(const Parser&, const Entry*)> owns;                      // a name is FTLC's library's
+    Must<Func*(Parser&, Func*, const Entry& was)> beside;              // the program has a function of that name too
+    Must<Expr*(Parser&, SrcLoc)> coroutine_handle;                     // what FTLC's library calls coroutine_handle<P> there
+    Must<int(const Parser&, const Ftl::Type* t)> ordering_kind;        // which class of <compare> t is, or -1
+    Must<Expr*(Parser&, Expr*)> ordering_in;                           // such an object as FTLC's type for <=>
+    Must<Expr*(Parser&, Expr*, Ftl::Type* as)> ordering_out;           // and back
+};
+FTLC_TOPIC Library library;
+
+// Exceptions are those of another C++ library, which throws, counts and frees them (libstdc++'s __cxa_throw ...).
+struct LibraryExceptions {
+    bool on = false;
+    Must<Expr*(Parser&, Var* p, Ftl::Type* t, SrcLoc)> thrown;  // throw: p has the value
+    Must<Expr*(Parser&, SrcLoc)> rethrow;                       // throw;
+    Must<Expr*(Parser&, SrcLoc)> begin_catch;                   // a handler begins
+    Must<Expr*(Parser&, Ftl::Type* base, SrcLoc)> caught;       // the address of what it caught, as a base
+    Must<Expr*(Parser&, SrcLoc)> end_catch;                     // a handler ends
+    Must<Expr*(Parser&, Expr* obj, SrcLoc)> hold;               // one more holds the exception
+    Must<Expr*(Parser&, Expr* obj, SrcLoc)> release;            // one less
+    Must<Expr*(Parser&, Expr* obj, SrcLoc)> held;               // what an exception_ptr has of it
+    Must<Expr*(Parser&, Expr* held, Ftl::Type* pointer, SrcLoc)> rethrow_held;  // std::rethrow_exception
+    Must<Expr*(Parser&, SrcLoc)> bad_typeid;                    // typeid of a null pointer
+};
+FTLC_TOPIC LibraryExceptions library_exceptions;
+
+// ---- More types ----
+
+// Complex types FTLC doesn't have.
+struct ComplexTypes {
+    bool on = false;
+    Hook<bool(const Ftl::Type* t)> is;                                       // t is one
+    Hook<Ftl::Type*(Parser&, Ftl::Type* part)> type;                         // the one of two such parts
+    Hook<Expr*(Parser&, Ftl::Type* t, Expr* re, Expr* im, SrcLoc)> make;
+    Hook<Expr*(Parser&, Expr*, Ftl::Type* t)> convert;                       // to or from one
+    Hook<StringView(Parser&, StringView name, const Vec<Expr*>& args)> function;  // the runtime's for them, or ""
+};
+FTLC_TOPIC ComplexTypes complex_types;
+
+// __float128 is another type than _Float128.
+struct Float128 {
+    bool on = false;
+    Ftl::Type* own = nullptr;                                // __float128, once it was named
+    Must<Ftl::Type*(Parser&)> type;
+    Must<Expr*(Parser&, Expr* e, Ftl::Type* t)> retyped;     // e as the same value of type t
+};
+FTLC_TOPIC Float128 float128;
+
+// What a plugin has in Plugin::hooks: the topics it takes part in. Only one plugin can.
+struct Hooks {
+    Driver driver;
+    Source source;
+    Whole whole;
+    Calls calls;
+    FunctionPointers function_pointers;
+    Shared shared;
+    Objects objects;
+    ObjectLink object_link;
+    Names names;
+    Instantiation instantiation;
+    Classes classes;
+    Callables callables;
+    Exceptions exceptions;
+    Abi abi;
+    MemberPointers member_pointers;
+    ExactWords exact_words;
+    Library library;
+    LibraryExceptions library_exceptions;
+    ComplexTypes complex_types;
+    Float128 float128;
+};
+#ifdef FTLC_PLUGINS
+inline void take(const Hooks& h) {
+    static bool taken = false;
+    if (std::exchange(taken, true)) __builtin_trap();
+    driver = h.driver, source = h.source, whole = h.whole, calls = h.calls, function_pointers = h.function_pointers;
+    shared = h.shared, objects = h.objects, object_link = h.object_link, names = h.names, instantiation = h.instantiation;
+    classes = h.classes, callables = h.callables, exceptions = h.exceptions, abi = h.abi, member_pointers = h.member_pointers;
+    exact_words = h.exact_words, library = h.library, library_exceptions = h.library_exceptions;
+    complex_types = h.complex_types, float128 = h.float128;
+}
+#endif
+
 inline constexpr u8 call_stays = 3;  // Expr::bit_offset of a call, Inst::spare: never inlined
-inline const Overrider* overrider = nullptr;  // class_tables: what Parser::build_dispatcher writes a call of, instead of a choice
-inline bool objects = false;        // -c writes machine code, not the source for a later link
-inline bool instantiating = false;  // class_tables: the declaration being read is an explicit instantiation's
-inline bool other_malloc = false;   // malloc isn't FTLC's, as if the program defined it
-inline u16 image_headers = 0;       // program headers that Hooks::image adds
-inline int exc_number(Parser& p, int id) { return class_tables ? hooks->exc_number(p, id) : id; }
-struct State {  // the plugin's own data in a Program or a Module
+
+// The plugin's own data in a Program or a Module.
+struct State {
+#ifdef FTLC_PLUGINS
     mutable std::shared_ptr<void> data;
     template <class T> T& as() const {
         if (!data) data = std::make_shared<T>();
         return *static_cast<T*>(data.get());
     }
+#endif
 };
 
 }
-#endif

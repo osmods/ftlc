@@ -36,6 +36,13 @@ enum WarnGroups : u16 {
     WDefault = 1, WAll = 2, WAllCxx = 4, WExtra = 8, WExtraC = 16, WUnused = 32, WPerf = 64, WNotEverything = 128,
     WAllKeepsDefaultForm = 256
 };
+#if FTLC_CUDA
+#define FTL_WARNINGS_CUDA_VARIABLE(X) X(HostVariable, "host-variable", WDefault)
+#define FTL_WARNINGS_CUDA_ATTRIBUTE(X) X(IgnoredAttribute, "attributes", WDefault | WAll)
+#else
+#define FTL_WARNINGS_CUDA_VARIABLE(X)
+#define FTL_WARNINGS_CUDA_ATTRIBUTE(X)
+#endif
 #define FTL_WARNINGS(X) \
     X(UnusedVariable, "unused-variable", WDefault | WAll | WUnused) \
     X(UnusedParameter, "unused-parameter", WExtra | WUnused) \
@@ -45,6 +52,7 @@ enum WarnGroups : u16 {
     X(Deprecated, "deprecated-declarations", WDefault) \
     X(AsmFnPtr, "asm-function-pointer", WDefault) \
     X(Odr, "odr", WDefault) \
+    FTL_WARNINGS_CUDA_VARIABLE(X) \
     X(ReturnLocalAddr, "return-local-addr", WDefault | WAll) \
     X(Dangling, "dangling", WDefault | WAll) \
     X(IteratorInvalidation, "iterator-invalidation", WDefault | WAll) \
@@ -60,6 +68,7 @@ enum WarnGroups : u16 {
     X(Include, "include", WNotEverything) \
     X(Padding, "padding", WAll) \
     X(Attributes, "attributes", WAll) \
+    FTL_WARNINGS_CUDA_ATTRIBUTE(X) \
     X(EnumCompare, "enum-compare", WDefault | WAll) \
     X(Format, "format", WDefault | WAll) \
     X(Switch, "switch", WDefault | WAll) \
@@ -125,6 +134,9 @@ enum class Warn : u8 {
 [[nodiscard]] bool warn_on(Warn w);
 [[nodiscard]] bool warn_requested(Warn w);
 [[nodiscard]] bool warn_explicit(Warn w);
+#if FTLC_CUDA
+[[nodiscard]] bool warn_refused(Warn w);
+#endif
 [[nodiscard]] int warn_permerror(Warn w);
 bool diag_set_warning(const char* name, bool on);
 [[nodiscard]] bool diag_warning_known(const char* name);
@@ -133,11 +145,16 @@ void diag_resolve_warning_groups(bool cxx);
 void diag_set_werror(bool on);
 void diag_set_cxx_std(int year);
 [[nodiscard]] int diag_cxx_std();
+#if FTLC_CUDA
+[[nodiscard]] bool diag_cxx_std_given();
+#endif
 [[nodiscard]] StringView diag_source_all();
 void diag_pragma(SrcLoc at, StringView text, u32 rank = ~u32{0});
 bool diag_pragma_ignores(Warn w, SrcLoc loc);
 bool diag_pragma_errors(Warn w, SrcLoc loc);
 void diag_set_unit_lines(const Vec<u32>* firsts);
+#if !FTLC_CUDA
+#endif
 bool diag_set_werror(const char* name, bool on);
 void diag_set_no_warnings(bool on);
 void diag_set_all_warnings(bool on);
