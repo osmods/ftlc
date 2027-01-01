@@ -2405,8 +2405,9 @@ bool Parser::build_fn_dispatchers() {
             sw->expr = cond_of({long_type, bin(ExprKind::Gt, int_type, id_e, int_lit(0, long_type, loc)),
                                 int_lit(1, long_type, loc), var_node(idv, long_type, loc)}, loc);
             finish(call_dispatcher(dispatcher_for(own, false), var_node(idv, long_type, loc), make_args(), loc), 1);
-        } else  // (a case for each function)
-        for (Func* f : *all) {
+        }
+        static const Vec<Func*> none;  // (an address needs no case for each function)
+        for (Func* f : Plugin::function_pointers.on ? none : *all) {
             if (table && (open || data_arms || cxx() || f->ty->params.size() - f->hidden == args_end - first)) {
                 Func* t = arm_of(f);
                 Expr* c = mk(ExprKind::Call, info.fty->base, loc);
