@@ -773,11 +773,19 @@ template <class It, class D> constexpr void advance(It& a, D d) {
       for (; n < 0; n++) --a;
   }
 }
+//@cuda
+template <class It> requires requires(It i) { *i; ++i; } constexpr It next(It a, typename __ftl_itd<It>::type n = 1) {
+//@else
 template <class It> constexpr It next(It a, typename __ftl_itd<It>::type n = 1) {
+//@end-cuda
   std::advance(a, n);
   return a;
 }
+//@cuda
+template <class It> requires requires(It i) { *i; ++i; } constexpr It prev(It a, typename __ftl_itd<It>::type n = 1) {
+//@else
 template <class It> constexpr It prev(It a, typename __ftl_itd<It>::type n = 1) {
+//@end-cuda
   std::advance(a, -n);
   return a;
 }

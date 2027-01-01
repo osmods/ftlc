@@ -32,8 +32,12 @@ void __ftl_visitor_gone(void) {
   if (__ftl_alloca_base) __builtin_syscall(__FTL_NR_munmap, (long)__ftl_alloca_base, __ftl_alloca_cap);
   __ftl_owner_exit();
   __ftl_spare_put_all_at_exit();
+//@cuda
+  for (int k = 0; k < __ftl_big_count; k++) __ftl_big_unmap(__ftl_big_cache[k]);
+//@else
   for (int k = 0; k < 2; k++)
     if (__ftl_big_cache[k]) __builtin_syscall(__FTL_NR_munmap, (long)(__ftl_big_cache[k] - 16), __ftl_big_size(__ftl_big_cache[k]) + 16);
+//@end-cuda
 }
 void __ftl_glibc_bridge_enter(void);
 #if defined(__APPLE__) || defined(__ftl_windows__)
@@ -233,25 +237,54 @@ int dladdr(const void* addr, Dl_info* info) {
 }
 #else
 static int __ftl_dl_failed;
+//@cuda
+void* (*__ftl_dl_own)(const char* file, const char* name) = 0;
+static int __ftl_dl_is_own(void* handle) { return __ftl_dl_own && handle && handle == __ftl_dl_own("libcuda.so.1", 0); }
+//@end-cuda
 void* __ftl_glibc_bridge_open(const char* file, int mode); void* __ftl_glibc_bridge_sym(void* handle, const char* name);
 int __ftl_glibc_bridge_close(void* handle); char* __ftl_glibc_bridge_error(void);
 int __ftl_glibc_bridge_addr(const void* addr, void* info);
 void* dlopen(const char* file, int mode) {
+//@cuda
+  void* r = __ftl_dl_own ? __ftl_dl_own(file, 0) : 0;
+  if (!r && __builtin_ftl_glibc_bridge()) return __ftl_glibc_bridge_open(file, mode);
+  return __ftl_dl_failed = !r, r;
+//@else
   if (__builtin_ftl_glibc_bridge()) return __ftl_glibc_bridge_open(file, mode);
   return __ftl_dl_failed = 1, (void*)0;
+//@end-cuda
 }
 void* dlsym(void* handle, const char* name) {
+//@cuda
+  void* r = __ftl_dl_own && handle ? __ftl_dl_own(0, name) : 0;
+  if (!r && __builtin_ftl_glibc_bridge() && !__ftl_dl_is_own(handle)) return __ftl_glibc_bridge_sym(handle, name);
+  return __ftl_dl_failed = !r, r;
+//@else
   if (__builtin_ftl_glibc_bridge()) return __ftl_glibc_bridge_sym(handle, name);
   return __ftl_dl_failed = 1, (void*)0;
+//@end-cuda
 }
 int dlclose(void* handle) {
+//@cuda
+  if (__ftl_dl_is_own(handle)) return 0;
+//@end-cuda
   if (__builtin_ftl_glibc_bridge()) return __ftl_glibc_bridge_close(handle);
+//@cuda
+  return __ftl_dl_own ? 0 : (__ftl_dl_failed = 1, -1);
+//@else
   return __ftl_dl_failed = 1, -1;
+//@end-cuda
 }
 char* dlerror(void) {
+//@cuda
+//@else
   if (__builtin_ftl_glibc_bridge()) return __ftl_glibc_bridge_error();
+//@end-cuda
   int failed = __ftl_dl_failed;
   __ftl_dl_failed = 0;
+//@cuda
+  if (__builtin_ftl_glibc_bridge()) return failed ? "undefined symbol in libcuda.so.1" : __ftl_glibc_bridge_error();
+//@end-cuda
 #if defined(__linux__)
   return failed ? "FTLC loads shared libraries only in a program built with -fdlopen" : 0;
 #else

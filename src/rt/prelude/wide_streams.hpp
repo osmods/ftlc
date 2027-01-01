@@ -290,10 +290,17 @@ S&& operator<<(S&& os, const T& x) {
   return (S&&)os;
 }
 template <class C, class Tr> basic_ostream<C, Tr>& flush(basic_ostream<C, Tr>& os) { return os.flush(); }
+//@cuda
+//@else
 int __ftl_endl_lazy();
+//@end-cuda
 template <class C, class Tr> basic_ostream<C, Tr>& endl(basic_ostream<C, Tr>& os) {
   os.put(os.widen('\n'));
+//@cuda
+  return os.flush();
+//@else
   return __ftl_endl_lazy() ? os.__flush_lazily() : os.flush();
+//@end-cuda
 }
 template <class C, class Tr> basic_ostream<C, Tr>& ends(basic_ostream<C, Tr>& os) { return os.put(C()); }
 
