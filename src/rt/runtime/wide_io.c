@@ -129,14 +129,14 @@ wint_t fputwc(int c, FILE* fp) {
   return __ftl_fputwn(&c, 1, fp) == 1 ? (wint_t)c : (wint_t)-1;
 }
 wint_t putwc(int c, FILE* fp) { return fputwc(c, fp); }
-wint_t putwchar(int c) { if (__builtin_ftl_assigned(stdout)) return fputwc(c, stdout); return fputwc(c, (FILE*)2); }
+wint_t putwchar(int c) { return fputwc(c, (FILE*)2); }
 int fputws(const int* s, FILE* fp) {
   long n = (long)wcslen(s);
   return __ftl_fputwn(s, n, fp) == n ? 1 : -1;
 }
 wint_t fputwc_unlocked(int c, FILE* fp) { return fputwc(c, fp); }
 wint_t putwc_unlocked(int c, FILE* fp) { return fputwc(c, fp); }
-wint_t putwchar_unlocked(int c) { if (__builtin_ftl_assigned(stdout)) return fputwc(c, stdout); return fputwc(c, (FILE*)2); }
+wint_t putwchar_unlocked(int c) { return fputwc(c, (FILE*)2); }
 int fputws_unlocked(const int* s, FILE* fp) { return fputws(s, fp); }
 
 static long __ftl_put_fmtw(const char* ap, int c, int wide, int width, int flags, int prec) {
@@ -199,7 +199,7 @@ int vfwprintf(FILE* fp, const int* f, va_list ap) {
   free(w);
   return r;
 }
-int vwprintf(const int* f, va_list ap) { if (__builtin_ftl_assigned(stdout)) return vfwprintf(stdout, f, ap); return vfwprintf((FILE*)2, f, ap); }
+int vwprintf(const int* f, va_list ap) { return vfwprintf((FILE*)2, f, ap); }
 int swprintf(int* out, unsigned long n, const int* f, ...) {
   va_list ap;
   va_start(ap, f);
@@ -213,7 +213,6 @@ int fwprintf(FILE* fp, const int* f, ...) {
 int wprintf(const int* f, ...) {
   va_list ap;
   va_start(ap, f);
-  if (__builtin_ftl_assigned(stdout)) return vfwprintf(stdout, f, ap);
   return vfwprintf((FILE*)2, f, ap);
 }
 
@@ -307,10 +306,10 @@ int* fgetws(int* s, int n, FILE* fp) {
   return s;
 }
 wint_t getwc(FILE* fp) { return fgetwc(fp); }
-wint_t getwchar(void) { if (__builtin_ftl_assigned(stdin)) return fgetwc(stdin); return fgetwc((FILE*)1); }
+wint_t getwchar(void) { return fgetwc((FILE*)1); }
 wint_t fgetwc_unlocked(FILE* fp) { return fgetwc(fp); }
 wint_t getwc_unlocked(FILE* fp) { return fgetwc(fp); }
-wint_t getwchar_unlocked(void) { if (__builtin_ftl_assigned(stdin)) return fgetwc(stdin); return fgetwc((FILE*)1); }
+wint_t getwchar_unlocked(void) { return fgetwc((FILE*)1); }
 int* fgetws_unlocked(int* s, int n, FILE* fp) { return fgetws(s, n, fp); }
 wint_t ungetwc(wint_t c, FILE* fp) {
   char b[8];
@@ -393,7 +392,7 @@ int vfwscanf(FILE* fp, const int* f, va_list ap) {
   __FTL_POP(r, &s);
   return n;
 }
-int vwscanf(const int* f, va_list ap) { if (__builtin_ftl_assigned(stdin)) return vfwscanf(stdin, f, ap); return vfwscanf((FILE*)1, f, ap); }
+int vwscanf(const int* f, va_list ap) { return vfwscanf((FILE*)1, f, ap); }
 int swscanf(const int* s, const int* f, ...) {
   va_list ap;
   va_start(ap, f);
@@ -407,7 +406,6 @@ int fwscanf(FILE* fp, const int* f, ...) {
 int wscanf(const int* f, ...) {
   va_list ap;
   va_start(ap, f);
-  if (__builtin_ftl_assigned(stdin)) return vfwscanf(stdin, f, ap);
   return vfwscanf((FILE*)1, f, ap);
 }
 unsigned long wcsftime(int* out, unsigned long max, const int* f, const struct tm* t) {

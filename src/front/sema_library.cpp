@@ -3035,7 +3035,7 @@ Expr* Parser::minmax_call(StringView name, bool adl, SrcLoc loc) {
     next();
     if (cxx() && is(Tok::Lt)) {
         next();
-        if (!is(Tok::Gt)) explicit_t = type_name();
+        explicit_t = type_name();
         close_angle();
     }
     if (!is(Tok::LParen) || (cxx() && name[0] == 'm' && unevaluated())) return rewound(at);
@@ -3094,7 +3094,7 @@ Expr* Parser::minmax_call(StringView name, bool adl, SrcLoc loc) {
 #endif
     bool fast = name[0] != 'm';
     if (!fast && a.size() == 2 && a[0]->kind != ExprKind::InitList && a[1]->kind != ExprKind::InitList) {
-        if (!explicit_t && !is_init_list(Types::unqual(unref(a[0]->ty)))) check_minmax_deduction(name, a, loc);
+        if (!explicit_t) check_minmax_deduction(name, a, loc);
         auto decl = [](const Expr* e) { return Types::unqual(e->ty->bf_of() ? e->ty->bf_of() : e->ty); };
         fast = a[0]->ty->is_arith() && a[1]->ty->is_arith()
             && (explicit_t ? explicit_t->is_arith() : same_type(decl(a[0]), decl(a[1])));
@@ -3718,8 +3718,6 @@ Expr* Parser::swap_expand(Vec<Expr*>& a, bool own_only, bool std_named, SrcLoc l
     Expr* y = arg_at(a, 1);
     Type* ty = x->ty;
     bool std_const = std_named && obj_const(x) && ty->is_class() && ty->sd && ty->sd->tmpl && ty->sd->tmpl->runtime;
-    // two types: std::swap's own template takes neither, a program's may take a class that both derive from
-    bool two_types = std_named && cxx() && a.size() == 2 && y->ty->is_class() && !same_type(Types::unqual(ty), Types::unqual(y->ty));
     if (std_named && cxx() && ty->is_class() && a.size() == 2 && sym < table_.size() && !in_runtime())
         for (const Entry& u : table_[sym]) {
             if (u.rt || !u.in_std || u.depth || u.kind != EntryKind::Template) continue;
@@ -3733,8 +3731,7 @@ Expr* Parser::swap_expand(Vec<Expr*>& a, bool own_only, bool std_named, SrcLoc l
                 for (usize i = 0; ok && i < 2; ++i) {
                     Type *pp = pat->params[i], *pt = fi->ty->params[fi->hidden + i];
                     ok = pp->kind == TypeKind::Ref && !pp->rref && pp->base->kind != TypeKind::TParam && pt->kind == TypeKind::Ref
-                        && (same_type(Types::unqual(pt->base), Types::unqual(a[i]->ty)) || (two_types && pt->base->is_class() && is_base_of(pt->base, a[i]->ty, nullptr)))
-                        && a[i]->is_lvalue() && !a[i]->xvalue
+                        && same_type(Types::unqual(pt->base), Types::unqual(a[i]->ty)) && a[i]->is_lvalue() && !a[i]->xvalue
                         && ((pt->base->cv & Type::cv_const) || !obj_const(a[i]));
                 }
                 if (ok) return call_func(fi, std::move(a), loc);
@@ -4072,14 +4069,12 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         ld_used_seen_ = x87_long_double;
         return int_lit(x87_long_double ? 1 : 0, int_type, loc);
     }
-    // __builtin_ftl_assigned: as __builtin_ftl_written, for a variable the runtime itself initializes.
-    if (bool own = name == "__builtin_ftl_assigned"; (own || name == "__builtin_ftl_written") && peek(1).kind == Tok::LParen) {
+    if (name == "__builtin_ftl_written" && peek(1).kind == Tok::LParen) {
         next(), next();
         Expr* v = assignment();
         expect(Tok::RParen);
         if (v->kind != ExprKind::Var || !v->var->global) fatal(loc, "__builtin_ftl_written expects a global variable");
         wr_seen_ = v->var;
-        if (own) wr_own_init_.insert(v->var);
         return int_lit(1, int_type, loc);
     }
     if (nullary("__builtin_ftl_threads_used")) {
