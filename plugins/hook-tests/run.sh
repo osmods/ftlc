@@ -2,24 +2,28 @@
 # The tests of src/plugin/hooks.h, with an ftlc that has the plugin hook-tests.cpp, and only that:
 #   echo '#include "hook-tests/hook-tests.cpp"' > plugins/ftlc_plugins.inc; sh plugins/build.sh; bash plugins/hook-tests/run.sh [FILE...]
 # FTLC names another compiler than ./ftlc-plugins.
-# A case is some lines "//: OPTIONS", each followed by what the compiler and then the program print ("//= LINE"), and the program.
+# A case is some lines "//: OPTIONS", each followed by what the compiler and then the program print ("//= LINE") and how they end if
+# that isn't 0 ("//! STATUS"), and the program. OPTIONS can begin with a variable of the environment (NAME=VALUE).
 cd "$(dirname "$0")" || exit 2
 ftlc=$(realpath "${FTLC:-../../ftlc-plugins}"); mkdir -p "${WORK:=../../build}"; work=$(realpath "$(mktemp -d -p "$WORK")") || exit 2; trap 'rm -r "$work"' EXIT
 unset FTLC_NOCACHE; export FTLC_CACHE_DIR=$work/cache; ran=0 failed=0; shopt -s extglob
 bad() { failed=$((failed + 1)); echo "FAILED: $*"; }
-one() {  # OPTIONS EXPECTED: program $code
-  local std=-std=c++23; [ $kind = cpp ] || std=
+one() {  # OPTIONS EXPECTED STATUS: program $code
+  local std=-std=c++23 options=$1 var= status; [ $kind = cpp ] || std=
+  case $options in [A-Z]*=*) var=${options%% *} options=${options#* } ;; esac
   ran=$((ran + 1)); rm -f "$work/out"; printf '%s' "$code" > "$work/case.$kind"
-  (cd "$work" && "$ftlc" $std -w $1 case.$kind -o out && [ -x out ] && ./out) > "$work/got" 2>&1
+  (cd "$work" && env $var "$ftlc" $std -w $options case.$kind -o out || exit; [ ! -x out ] || ./out) > "$work/got" 2>&1; status=$?
+  [ $status = $3 ] || bad "$f: $1: ended with $status, not $3"
   printf '%s' "$2" | cmp -s - "$work/got" || { bad "$f: $1"; printf '%s' "$2" | diff - "$work/got" | head -12 | cut -c1-150; }
 }
-all() { for k in "${!options[@]}"; do one "${options[k]}" "${want[k]}"; done; options=() want=() code=; }
+all() { for k in "${!options[@]}"; do one "${options[k]}" "${want[k]}" ${ends[k]}; done; options=() want=() ends=() code=; }
 for f in "${@:-"!(hook-tests).c*"}"; do for f in $f; do
-  kind=${f##*.} options=() want=() code=
+  kind=${f##*.} options=() want=() ends=() code=
   while IFS= read -r line; do
     case $line in
-    //:*) [ -z "$code" ] || all; options+=("${line#//: }") want+=("") ;;
-    //=*) want[-1]+=${line#//= }$'\n' ;;
+    //:*) [ -z "$code" ] || all; options+=("${line#//: }") want+=("") ends+=(0) ;;
+    //=*) line=${line#//=}; want[-1]+=${line# }$'\n' ;;
+    //!*) ends[-1]=${line#//! } ;;
     *) [ ${#options[@]} = 0 ] || code+=$line$'\n' ;;
     esac
   done < "$f"; all

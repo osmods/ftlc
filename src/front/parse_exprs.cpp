@@ -5653,10 +5653,6 @@ Expr* Parser::primary_full() {
             fatal(loc, "__ftl_alt<%lld> of a non-variant", static_cast<long long>(idx));
         return variant_field(x, int(idx));
     }
-    // (FTLC's coroutine header asks)
-    if (cxx() && name == "__builtin_ftl_other_std")
-        return next(), parse_args(), int_lit(Plugin::library.on, bool_type, loc);
-    if (Plugin::library.on && name == "__builtin_ftl_std_handle") return Plugin::library.coroutine_handle(*this, loc);
     if (cxx() && name == "__builtin_ftl_user_class" && peek(1).kind == Tok::LParen) {
         next();
         auto a = unevaluated_args();

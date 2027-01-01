@@ -32,7 +32,8 @@
 //   member_pointers/member_pointers.cpp      Pointers to members in g++'s form.
 //   float128/float128.cpp                    __float128 as a type of its own beside _Float128.
 //   exact_words/signature.cpp                A function template's declaration word by word, for the symbols.
-//   library/std.cpp                          g++'s C++ library in place of FTLC's: namespace std, <=>, coroutines.
+//   library/std.cpp                          g++'s C++ library in place of FTLC's: namespace std, <=>.
+//   library/coroutines.cpp                   g++'s coroutine handles on FTLC's coroutines.
 //   library/macros.cpp                       The macros that g++ predefines.
 //   library/features.inc                     The values of __cpp_* by standard.
 //   library/options.cpp                      Where g++'s headers and libraries are.
@@ -74,6 +75,7 @@
 #include "interop/exact_words/signature.cpp"
 #include "interop/library/std.cpp"
 #include "interop/library_exceptions/throw.cpp"
+#include "interop/library/coroutines.cpp"
 #include "interop/library/macros.cpp"
 #include "interop/objects/unit.cpp"
 #include "interop/shared/lower.cpp"
@@ -150,6 +152,7 @@ constexpr Plugin::Hooks interop_hooks = {
         },
         .make = [](Parser& p, Func* f, Vec<Expr*>& args, SrcLoc loc) { return P::of(p).call_outside(f, args, loc); },
         .builtin = [](Parser& p, StringView name, SrcLoc loc) {
+            if (name == "__builtin_ftl_std_handle") return P::of(p).std_handle(loc);
             Expr* e = P::of(p).assigned_print(name, loc);
             return e ? e : P::of(p).long_complex_builtin(name, loc);
         },
@@ -315,14 +318,13 @@ constexpr Plugin::Hooks interop_hooks = {
     },
     .library = {
         .opened = [](Parser&, u32 name, u32 ns) {
-            if (name == Plugin::library.std_symbol) Plugin::library.std_ns = ns;
+            if (name == Ftlx::std_symbol) Plugin::library.std_ns = ns;
         },
         .unit = std_unit,
         .predefined = gnu_macros,
         .builtin_function = [](Parser& p, StringView name, SrcLoc loc) { return P::of(p).library_builtin(name, loc); },
         .owns = [](const Parser& p, const Entry* e) { return static_cast<const P&>(p).own_library(e); },
         .beside = [](Parser& p, Func* f, const Entry& was) { return P::of(p).beside_library(f, was); },
-        .coroutine_handle = [](Parser& p, SrcLoc loc) { return P::of(p).std_handle(loc); },
         .ordering_kind = [](const Parser& p, const Type* t) { return static_cast<const P&>(p).std_ordering_kind(t); },
         .ordering_in = [](Parser& p, Expr* e) { return P::of(p).std_ordering_in(e); },
         .ordering_out = [](Parser& p, Expr* e, Type* as) { return P::of(p).std_ordering_out(e, as); },

@@ -180,7 +180,7 @@ bool PluginParser::put_func(Func* f, String& r) {
     StringView n = interner().name(f->name);
     if (f->link) return put_func(f->link, r);
     if (f->dispatcher || f->fp_thunk || f->dispatch_of()) return false;
-    if ((f->attrs & FnAttr::Internal) || (f->is_static && !f->cls)) return false;
+    if ((f->attrs & FnAttr::Internal) || (!f->cls && (f->is_static || (f->inst_of && f->inst_of->is_static)))) return false;
     if (!f->cls && (f->extern_c || f->c_runtime || f->c_linkage == 1)) return r += "C ", r += n, true;
     if (!f->loc.line && !f->method && !f->inst_of) return false;  // (the compiler made it)
     if (f == prog_.main || (!f->cls && !f->ns && f->name == sym_main)) return false;

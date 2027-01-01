@@ -296,7 +296,7 @@ Func* PluginParser::gnu_entry(Func* f, usize k) {
     Override keep_ret(ret_slot_, static_cast<Var*>(nullptr));
     out->locals.resize(out->params.size());
     Expr* c = mk(ExprKind::Call, rt, loc);
-    c->fn = f, c->bit_offset = Plugin::call_stays;  // (f's own variables would keep the jump from being one)
+    c->fn = f, c->bit_offset = Expr::never_inline_call;  // (f's own variables would keep the jump from being one)
     use(f);
     for (Var* p : out->params) c->args().push_back(var_node(p, p->ty, loc));
     Stmt *thrown = mk_stmt(StmtKind::If, loc), *raise = mk_stmt(StmtKind::Return, loc);

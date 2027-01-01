@@ -7,17 +7,21 @@ namespace {
 
 void PluginParser::rename_std(LexResult& lx, usize from) {
     const u32 other = interner().twin("std"), ranges = interner().twin("ranges"), views = interner().twin("views");
+    const u32 co[] = {interner().intern("co_await"), interner().intern("co_yield"), interner().intern("co_return")};
+    bool coroutines = false;
     for (usize k = from; k < lx.tokens.size(); ++k)
-        if (Token& t = lx.tokens[k]; t.kind == Tok::Ident && (t.sym == S_std || t.sym == S_ranges || t.sym == S_views))
+        if (Token& t = lx.tokens[k]; t.kind == Tok::Ident && contains(co, t.sym)) coroutines = true;
+        else if (t.kind == Tok::Ident && (t.sym == S_std || t.sym == S_ranges || t.sym == S_views))
             t.sym = t.sym == S_std  ? other
                 : t.sym == S_ranges ? ranges
                                     : views;  // (std::ranges::x is a name of its own in FTLC's library too)
-    Plugin::library.std_symbol = other;
+    Ftlx::std_symbol = other;
+    if (coroutines) add_coroutines(lx, from);
 }
 
 // The program's namespace std, or -1.
 isize PluginParser::other_std_ns() const {
-    const Entry* e = Ftlx::other_std ? lookup_in(0, Plugin::library.std_symbol) : nullptr;
+    const Entry* e = Ftlx::other_std ? lookup_in(0, Ftlx::std_symbol) : nullptr;
     return e && e->kind == EntryKind::Namespace ? isize(e->value) : -1;
 }
 // A type of the program's std that the language itself needs; HEADER is where it is.
@@ -57,14 +61,13 @@ Expr* PluginParser::std_ordering_in(Expr* e) {
     }
     return cast(v, ordering_type(k));
 }
-// What the library's text asks for: __builtin_ftl_std_handle<P>(), an object of std::coroutine_handle<P>.
+// __builtin_ftl_std_handle(P), for coroutines.cpp: an object of std::coroutine_handle<P>.
 Expr* PluginParser::std_handle(SrcLoc loc) {
     next();
-    expect(Tok::Lt);
+    expect(Tok::LParen);
     Type* of =
         type_name();  // (not named after a class of <future>: that word would turn exceptions on in the whole compiler)
-    close_angle();
-    parse_args();
+    expect(Tok::RParen);
     const u32 sym = interner().intern("coroutine_handle");
     const isize ns = other_std_ns();
     const Entry* e = ns < 0 ? lookup_in(0, sym) : lookup_in(u32(ns), sym);
