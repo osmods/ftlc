@@ -2125,8 +2125,10 @@ class Parser : TokenCursor, ParseState, SoftState {
         StructDef* owner;
         SrcLoc loc;
         const TemplateDef* def = nullptr;
+        bool failed = false;  // its initializer (pos is where it begins) has an error, which counts once the member is used
     };
     Vec<DeferredStaticInit> deferred_static_inits_;
+    void init_failed_static(const Var* v);
     Vec<StructDef*> basing_;
     StructDef* defining_argument(const StructDef* sd) const;
     void flush_static_inits(StructDef* owner);
@@ -5599,6 +5601,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool trivial_copy_type(Type* t);
     bool trivial_special_type(Type* t, int which);
     static bool pod_layout_type(Type* t);
+    bool keeps_tail(Type* cls);  // no member or base of another class goes into the padding at its end
     u32 base_extent(Type* b);
     bool packable(Type* t);
     Func* elem_copy_helper(Type* et, bool construct = false, Type* whole = nullptr, const Expr* use = nullptr);
@@ -6423,7 +6426,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         u8& c = builtin_class_[sym];
         if (!c) c = NameBuiltinKnown | (builtin_call_name(interner().name(sym)) ? NameBuiltin : 0);
         // (with another library, names like strlen are its headers' functions, not builtins)
-        if (Plugin::library.on && cxx() && (c & NameBuiltin) && interner().name(sym)[0] != '_' && !in_runtime())
+        if (Plugin::library.on && cxx() && !Plugin::library.c_only && (c & NameBuiltin) && interner().name(sym)[0] != '_' && !in_runtime())
             return false;
         return c & NameBuiltin;
     }

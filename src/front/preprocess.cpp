@@ -3057,7 +3057,7 @@ struct Preprocessor {
                 "__builtin_is_virtual_base_of", "__builtin_trivially_relocate", "__builtin_structured_binding_size",
                 "__builtin_common_type", "__builtin_get_vtable_pointer", "__builtin_verbose_trap",
                 "__builtin_operator_new", "__builtin_operator_delete", "__builtin_char_memchr",
-                "__builtin_assume_separate_storage", "__builtin_vectorelements", "__builtin_dump_struct",
+                "__builtin_assume_separate_storage", "__builtin_vectorelements", "__builtin_dump_struct", "__builtin_coro_noop",
 #if FTLC_CUDA
                 "__builtin_invoke", "__builtin_bswapg", "__builtin_flt_rounds", "__builtin_set_flt_rounds",
                 "__builtin_function_start", "__builtin_isfpclass", "__builtin_lt_synthesizes_from_spaceship"};
@@ -3087,7 +3087,8 @@ struct Preprocessor {
                     && (arg.starts_with("__builtin_ia32_") ? interner().in_base(interner().intern(arg))
                                                            : !fp_class_form(arg) && !unsupported_name(arg)))
                 || atomic_builtin_name(arg) || (lex_options.cxx && (arg == "__underlying_type" || arg == "__remove_cv" || arg == "__remove_reference" || arg == "__remove_cvref"
-                                            || arg == "__remove_pointer" || gnu_type_trait_name(arg)));
+                                            || arg == "__remove_pointer" || arg == "__remove_extent" || arg == "__remove_all_extents" || arg == "__decay" || arg == "__add_pointer" || arg == "__add_lvalue_reference"
+                                            || arg == "__add_rvalue_reference" || gnu_type_trait_name(arg)));
         } else if (q == "__has_feature" || q == "__has_extension") {
             static const char* const cxx_features[] = {"cxx_access_control_sfinae", "cxx_alias_templates",
                 "cxx_alignas", "cxx_alignof", "cxx_attributes", "cxx_auto_type", "cxx_binary_literals",
@@ -3444,7 +3445,8 @@ struct Preprocessor {
     }
     Vec<u8> builtin_named;
     bool is_defined(u32 sym) {
-        if (sym == ~0u || macros.contains(sym)) return sym != ~0u;
+        if (sym == ~0u || macros.contains(sym))
+            return sym != ~0u && !(Plugin::library.on && Plugin::library.unseen(*this, sym));
         auto builtin = [&](bool any) {
             return has_query(sym) || (any ? pp_limit(sym) : limit(sym)) || pp_header_name(interner().name(sym)) || dynamic_macro(sym);
         };

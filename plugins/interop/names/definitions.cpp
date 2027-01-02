@@ -117,9 +117,17 @@ bool PluginParser::cxx_variables() {
         String n;
         if (ext().user_vars_.contains(v) || (v->undefined && !v->referenced) || !put_var(v, n)) continue;
         const String symbol = Ftlx::itanium ? gnu_symbol(v) : String();
+        const bool defined = !v->undefined;
+        bool hidden = false;
+        if (auto ns = ext().var_ns_.find(v); Ftlx::dyn.shared && defined && ns != ext().var_ns_.end()) {
+            const String in = ns_prefix(ns->second), name(interner().name(v->name));
+            hidden = Ftlx::dyn.hidden(name.starts_with(in) ? v->name : interner().intern(in + name));
+        }
+        if (hidden && !Ftlx::dyn.unit) continue;
         if (share_variable(v, symbol.empty() ? versioned(n) : symbol)) {
             changed = true;
-            if (!ext().var_imports.contains(v)) ext().once_.insert(v);
+            if (hidden) ext().hidden.insert(symbol.empty() ? versioned(n) : symbol);
+            if (defined) ext().once_.insert(v);
         }
     }
     // Static variables of inline functions, with their guards.
