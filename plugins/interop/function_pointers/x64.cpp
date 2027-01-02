@@ -43,7 +43,7 @@ PluginParser::ArgPlace PluginParser::classify_arg(Type* t) {
 }
 
 // Where SysV puts each argument.
-PluginParser::CallLayout PluginParser::call_layout(const Vec<Type*>& args, Type* ret) {
+PluginParser::CallLayout PluginParser::call_layout(const Vec<Type*>& args, Type* ret, usize) {
     auto fill_pieces = [&](ArgPlace& p) {
         for (usize w = 0; w < 2; ++w)
             if (p.kind == PassKind::Regs && p.cls[w]) p.pieces.push_back({p.reg[w], u8(8 * w), long_type});
@@ -61,7 +61,7 @@ PluginParser::CallLayout PluginParser::call_layout(const Vec<Type*>& args, Type*
         } else if (p.kind == PassKind::Memory || gp + ints > 6 || sse + sses > 8) {
             p.on_stack = true;
             if (p.t->is_aggregate() && p.t->align > 8) l.stack_words += l.stack_words & 1;
-            p.at = u32(l.stack_words);
+            p.at = u32(8 * l.stack_words);
             l.stack_words += words;
         } else if (p.kind == PassKind::Int) {
             p.reg[0] = u8(blk_gp + gp++);
@@ -201,6 +201,8 @@ constexpr StringView start_code{"\x31\xED\x48\x89\xE7\x48\x89\xD6\x48\x83\xE4\xF
 constexpr u32 start_call = 13;
 
 void PluginParser::tls_descriptor() {}  // (not used by gcc here)
+Func* PluginParser::keeping_registers(Func* f) { return f; }  // (only macOS needs it)
+bool PluginParser::packs_stack(const Type*, usize) { return false; }  // (every argument there has 8 bytes)
 
 Func* PluginParser::entry_common() { return naked("__ftlx_entry", void_type, {}, String(entry_in) + entry_out); }
 

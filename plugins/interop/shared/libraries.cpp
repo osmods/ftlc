@@ -3,6 +3,7 @@
 // A shared library is known by its header, whatever its name. Something else named libX.so[.N] is a linker script, or
 // an error.
 bool is_library(const String& path) {
+    if (Ftl::Ftlx::apple) return path.ends_with(".dylib") || path.ends_with(".tbd");
     struct stat st;
     char head[18] = {};
     if (stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode))
@@ -72,8 +73,10 @@ String read_script(StringView s, Vec<Pair<String, bool>>& found) {
 }
 
 bool runtime_library(StringView n);
+#include "interop/shared/dylib.cpp"
 
 void read_library(const String& path) {
+    if (Ftl::Ftlx::apple && is_library(path)) return read_dylib(path);
     for (const Ftl::Ftlx::Library& l : Ftl::Ftlx::dyn.libs)
         if (l.path == path) return;
     if (is_object_path(path) && read_object(path)) return;
@@ -191,9 +194,35 @@ void key_libraries(Ftl::Hasher& h) {
     for (const Ftl::Ftlx::ForeignObject& o : Ftl::Ftlx::dyn.objects_of_others) h.field(o.path).field(o.bytes);
 }
 
+// macOS: what clang takes beside -Wl, for a library: -install_name NAME, -current_version 1.2.3 ... True if A was one.
+bool dylib_value(StringView a, StringView value) {
+    auto& d = Ftl::Ftlx::dyn;
+    if (a == "-install_name") return d.soname = String(value), true;
+    if (a == "-current_version" || a == "-compatibility_version") {
+        u32 v = 0;
+        const auto parts = Ftl::split(value, '.');
+        for (usize k = 0; k < 3; ++k) {
+            u32 n = 0;
+            if (k < parts.size())
+                for (char c : parts[k]) n = c >= '0' && c <= '9' && n < 0x10000 ? n * 10 + u32(c - '0') : ~0u;
+            if (parts.size() > 3 || n > (k ? 0xffu : 0xffffu)) Ftl::fatal("%s %s: a version is X.Y.Z", a.data(), value.data());
+            v |= n << (16 - 8 * k);
+        }
+        return (a == "-current_version" ? d.version : d.compatible) = v, true;
+    }
+    if (a != "-undefined") return false;
+    if (value != "dynamic_lookup") Ftl::fatal("-undefined %s: only dynamic_lookup is supported", value.data());
+    return true;  // (what no file has is looked up in all of them anyway)
+}
+bool dylib_option(int argc, char** argv, int& i) {
+    if (!Ftl::Ftlx::apple) return false;
+    if (argv[i] == StringView("-bundle")) return Ftl::Ftlx::dyn.shared = Ftl::Ftlx::dyn.bundle = true;
+    return i + 1 < argc && dylib_value(argv[i], argv[i + 1]) && ++i;
+}
+
 // The options of this file: true if A was one.
 bool dyn_option([[maybe_unused]] Options& o, StringView a) {
-    if (a == "-shared") return Ftl::Ftlx::dyn.shared = true;
+    if (a == "-shared" || (Ftl::Ftlx::apple && a == "-dynamiclib")) return Ftl::Ftlx::dyn.shared = true;
     if (a.starts_with("-fvisibility="))
         return Ftl::Ftlx::dyn.hidden_default = a.ends_with("=hidden") || a.ends_with("=internal"), true;
     if (a == "-rdynamic") return link_args.export_all = true;
@@ -210,8 +239,11 @@ bool dyn_option([[maybe_unused]] Options& o, StringView a) {
                 }
                 return false;
             };
-            if (w[k] == "-E" || w[k] == "--export-dynamic") link_args.export_all = true;
-            else if (value({"-soname", "--soname", "-h"})) Ftl::Ftlx::dyn.soname = String(s);
+            if (w[k] == "-E" || w[k] == "--export-dynamic" || w[k] == "-export_dynamic") link_args.export_all = true;
+            else if (value({"-soname", "--soname", "-h", "-install_name"})) Ftl::Ftlx::dyn.soname = String(s);
+            else if (Ftl::Ftlx::apple && value({"-undefined"})) dylib_value("-undefined", String(s));
+            else if (Ftl::Ftlx::apple && value({"-current_version"})) dylib_value("-current_version", String(s));
+            else if (Ftl::Ftlx::apple && value({"-compatibility_version"})) dylib_value("-compatibility_version", String(s));
             else if (value({"-rpath", "--rpath"})) {
                 String& p = Ftl::Ftlx::dyn.runpath;
                 if (!p.empty()) p += ':';
@@ -227,7 +259,10 @@ void find_libraries(Options& o) {
     const Ftl::Ftlx::Dynamic& d = Ftl::Ftlx::dyn;
     bool prefer = o.link.fn_addresses || d.shared || d.system || !d.libs.empty();
     Vec<String> dirs(o.lib_dirs.begin(), o.lib_dirs.end());
-    if (d.system) dirs.insert(dirs.end(), std::begin(system_lib_dirs), std::end(system_lib_dirs));
+    if (Ftl::Ftlx::apple) {
+        if (!sdk(false).empty()) dirs.push_back(sdk() + "/usr/lib");
+        dirs.push_back("/usr/local/lib");
+    } else if (d.system) dirs.insert(dirs.end(), std::begin(system_lib_dirs), std::end(system_lib_dirs));
     for (usize k = 0; k < o.libs.size();) {
         const String name = o.libs[k].second;
         String found;
@@ -235,8 +270,13 @@ void find_libraries(Options& o) {
             o.libs.erase(o.libs.begin() + isize(k));
             continue;
         }
+        if (Ftl::Ftlx::apple && runtime_library(name)) {  // (FTLC's own, if no other library is linked)
+            ++k;
+            continue;
+        }
         for (const String& dir : dirs) {
-            String so = dir + "/" + (name.starts_with(':') ? name.substr(1) : "lib" + name + ".so");
+            String so = dir + "/" + (name.starts_with(':') ? name.substr(1) : "lib" + name + (Ftl::Ftlx::apple ? ".dylib" : ".so"));
+            if (Ftl::Ftlx::apple && !file_exists(so)) so = dir + "/lib" + name + ".tbd";
             bool archive = !name.starts_with(':') && file_exists(dir + "/lib" + name + ".a");
             if (is_library(so) && file_exists(so) && (prefer || !archive)) found = so;
             if (const String a = dir + "/" + (name.starts_with(':') ? name.substr(1) : "lib" + name + ".a");

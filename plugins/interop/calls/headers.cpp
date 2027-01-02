@@ -2,10 +2,13 @@
 namespace Ftl {
 namespace {
 
-// Macros that #ifdef doesn't find: glibc's checks for _FORTIFY_SOURCE need gcc's __builtin_va_arg_pack.
-bool unseen_macro(const Preprocessor&, u32 name) {
-    static const u32 checks = interner().intern("_FORTIFY_SOURCE");
-    return name == checks;
+// Macros that #ifdef doesn't find.
+// _LIBCPP_COMPRESSED_PAIR has a form for gcc, whose layout isn't always the one of clang and so of the system's library.
+// glibc's checks for _FORTIFY_SOURCE need gcc's __builtin_va_arg_pack.
+bool unseen_macro(const Preprocessor& pp, u32 name) {
+    static const u32 gcc = interner().intern("_LIBCPP_COMPILER_GCC"), checks = interner().intern("_FORTIFY_SOURCE");
+    if (!Ftlx::apple) return name == checks;
+    return name == gcc && !pp.frames.empty() && pp.frames.back().line_file.ends_with("/__memory/compressed_pair.h");
 }
 
 // Whether FTLC's function e makes place for the one that a header declares: 1 the system's is another one, 0 both are the

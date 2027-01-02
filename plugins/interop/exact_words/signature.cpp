@@ -176,7 +176,13 @@ ExprPieces PluginParser::read_primary() {
         && ((in_std && interner().name(peek(2).sym) == "declval")
             || ((!k || e) && (!e || e->kind == EntryKind::Func
                          || (e->kind == EntryKind::Template && !static_cast<TemplateDef*>(e->p)->is_class))))) {
-        r = text_piece(sized_name(interner().name(peek(k).sym)));
+        String of;
+        if (Ftlx::apple && k && e && e->kind == EntryKind::Func && !static_cast<Func*>(e->p)->next_overload) {
+            const String one = gnu_symbol(static_cast<Func*>(e->p));  // (the one it can be)
+            return pos_ += k + 1, one.starts_with("_Z") ? text_piece("L" + one + "E") : not_understood();
+        }
+        for (usize j = 0; j < k && Ftlx::apple; j += 2) of += (j ? "" : "sr") + sized_name(interner().name(peek(j).sym));
+        r = text_piece(of + (of.empty() ? "" : "E") + sized_name(interner().name(peek(k).sym)));
         pos_ += k + 1;
         const bool with = is(Tok::Lt);
         if (with) {
@@ -185,12 +191,14 @@ ExprPieces PluginParser::read_primary() {
         }
         return with || is(Tok::LParen) ? r : not_understood();  // (without a call: a variable template's value)
     }
+    const usize at = pos_;
     const bool named = accept(Tok::KwTypename);
     if (!named && !is_type_start(0)) return not_understood();
     Type* of = !named && is(Tok::Ident) ? named_type() : decl_spec().ty;
     if (!of) return not_understood();
     if (const DepNode* n = of->kind == TypeKind::Dep && !named ? of->dep() : nullptr;
         n && n->op == DepOp::Member) {  // T::value
+        if (Ftlx::apple && !mentions(at, at + 1)) return read_member_of(at);
         r = text_piece("sr");
         r.emplace_back().type = n->qual;
         r.emplace_back().text = sized_name(interner().name(n->sym));
@@ -212,6 +220,22 @@ ExprPieces PluginParser::read_primary() {
     append_pieces(r, std::move(args));
     if (braces || n != 1) r.emplace_back().text = "E";
     return r;
+}
+// q::Is<T>::value from AT to pos_, as clang has it: the names as they are written there, none of them shortened.
+ExprPieces PluginParser::read_member_of(usize at) {
+    const usize end = exchange(pos_, at);
+    ExprPieces r = text_piece("sr");
+    while (is(Tok::Ident)) {
+        const String name = sized_name(interner().name(next().sym));
+        if (pos_ == end) return r.emplace_back().text = "E" + name, r;
+        r.emplace_back().text = name;
+        if (is(Tok::Lt)) {
+            auto& p = r.emplace_back();
+            p.args = parse_template_arg_list(nullptr), p.with = true;
+        }
+        if (!accept(Tok::ColonColon)) break;
+    }
+    return not_understood();
 }
 ExprPieces PluginParser::read_postfix() {
     ExprPieces r = read_primary();
@@ -253,7 +277,7 @@ ExprPieces PluginParser::read_unary() {
         const char* code;
     } ops[] = {{Tok::Plus, "ps"}, {Tok::Minus, "ng"}, {Tok::Star, "de"}, {Tok::Amp, "ad"}, {Tok::Tilde, "co"},
         {Tok::Bang, "nt"}, {Tok::PlusPlus, "pp_"}, {Tok::MinusMinus, "mm_"}};
-    if (is(Tok::Minus) && peek(1).kind == Tok::IntLit) {  // (g++ makes -1 one number, clang doesn't)
+    if (is(Tok::Minus) && peek(1).kind == Tok::IntLit && !Ftlx::apple) {  // (g++ makes -1 one number, clang doesn't)
         next();
         Expr* e = primary();
         if (e->kind != ExprKind::Int) return not_understood();
@@ -264,7 +288,7 @@ ExprPieces PluginParser::read_unary() {
     }
     for (const auto& x : ops)
         if (accept(x.t)) {
-            ExprPieces r = text_piece(x.code);
+            ExprPieces r = text_piece(Ftlx::apple ? String(x.code).substr(0, 2) : x.code);  // (clang: no _ in pp_)
             return append_pieces(r, read_unary()), r;
         }
     if (is(Tok::KwNoexcept)) {
@@ -289,9 +313,12 @@ ExprPieces PluginParser::read_unary() {
         return not_understood();
     }
     if (is(Tok::LParen) && is_type_start(1)) {
+        const bool known = !mentions(pos_ + 1, closer(pos_));
         next();
         ExprPieces r = text_piece(size ? "st" : "at");
-        r.emplace_back().type = type_name();
+        Type* const of = r.emplace_back().type = type_name();
+        if (Ftlx::apple && known && size && of->size)  // (clang writes the number)
+            r = text_piece("Lm" + std::to_string(of->size) + "E");
         return accept(Tok::RParen) ? r : not_understood();
     }
     if (!size) return not_understood();
@@ -485,6 +512,7 @@ Type* PluginParser::note_auto(const Type* declared, u8 cv, bool decltype_auto) {
 // The constraints, while the parameters still have their names.
 void PluginParser::note_constraints(TemplateDef* td) {
     TemplateSignature& s = ext().signatures_[td];
+    if (Ftlx::apple) return;  // (Apple's clang writes none of them)
     Override at(pos_, pos_);
     Override gt(ext().no_gt_, false);
     s.of_param.assign(td->params.size(), 0);

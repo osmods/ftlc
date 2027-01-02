@@ -12,6 +12,10 @@ bool PluginFuncGen::tls_call(const Inst* i) {
     a_.ins(0x90000000u);  // adrp x0
     if (Ftlx::dyn.unit) {
         out_.data.push_back({u32(a_.pos()), slot, 0, false, RelocKind::A64Lo12});
+        if (Ftlx::apple) {  // ldr x0, [x0]: where the descriptor is; ldr x16, [x0]; blr x16
+            a_.ins(0xF9400000u), a_.ins(0xF9400010u), a_.ins(0xD63F0200u);
+            return true;
+        }
         a_.ins(descriptor_load);
         out_.data.push_back({u32(a_.pos()), slot, 0, false, RelocKind::A64Lo12});
         a_.ins(add_imm(1, 0, 0, 0));

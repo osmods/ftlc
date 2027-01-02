@@ -14,6 +14,8 @@ void settle_own(Ftl::Ftlx::Dynamic& d) {
             named.c_str());
         d.own_memory = true;
     }
+    if (d.own_memory && Ftl::Ftlx::apple)
+        Ftl::fatal("--own=memory needs Linux: macOS's libraries keep their own malloc, and programs free what they return");
     if (d.own_memory && d.shared)
         Ftl::fatal("--own=memory is for programs: a library uses the allocator of the program it is loaded into");
 }
@@ -21,6 +23,11 @@ void settle_own(Ftl::Ftlx::Dynamic& d) {
 // The system's headers, which are its C library's: what they declare is the system's.
 void system_headers(Options& o) {
     Vec<String>& dirs = link_args.c_dirs;
+    if (Ftl::Ftlx::apple) {
+        dirs = {sdk() + "/usr/include"};
+        o.predefs += "#define __LITTLE_ENDIAN__ 1\n";
+        return o.system_dirs.push_back(dirs[0]);
+    }
     const String root = "/usr/include", target = root + "/" + Ftl::Ftlx::machine_dir;
     if (!file_exists(root + "/features.h"))
         Ftl::fatal("--libc=system: the C library's headers are not installed (there is no %s/features.h)", root.c_str());
@@ -31,6 +38,7 @@ void system_headers(Options& o) {
 // What gcc and g++ have in every file, and the system's headers need.
 void system_unit(bool cxx, String& predefs) {
     predefs += "typedef int __ftlx_system_headers;\n";  // (for one_c_library)
+    if (Ftl::Ftlx::apple) return;
     if (cxx) predefs += "#define _GNU_SOURCE 1\n";
     // (of the compiler's <stdarg.h>; g++'s library includes that first)
     if (!cxx || !Ftl::Ftlx::other_std) predefs += "#define __gnuc_va_list __builtin_va_list\n";
@@ -49,6 +57,11 @@ void one_c_library(const Ftl::LexResult& lx) {
             Ftl::fatal("a .o file here was compiled with --libc=system: link with --libc=system too");
         return;
     }
+    if (Ftl::Ftlx::apple && !Ftl::Ftlx::other_std)
+        for (const String& h : lx.includes)
+            if (h == "cerrno" || h == "cfenv" || h == "clocale" || h == "csignal")
+                Ftl::fatal("-stdlib=ftlc: the numbers in FTLC's <%s> are Linux's, and macOS has others: include <%s.h>",
+                           h.c_str(), h.c_str() + 1);
     for (const String& h : lx.includes)
         if (h.ends_with(".h") && h != "limits.h" && h != "tgmath.h"  // (the compiler's in both cases)
             && any_of(link_args.c_dirs, [&](const String& d) { return file_exists(d + "/" + h); }))
@@ -57,6 +70,7 @@ void one_c_library(const Ftl::LexResult& lx) {
 }
 
 void system_libraries(Ftl::Ftlx::Dynamic& d) {
+    if (Ftl::Ftlx::apple) return d.system ? system_dylib() : void();
     if (d.system)
         for (const char* name : {"libc.so.6", "libm.so.6", Ftl::Ftlx::loader_name}) {
             usize before = d.libs.size();

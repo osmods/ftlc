@@ -6,7 +6,7 @@ namespace {
 struct PluginFuncGen : FuncGen {
     bool tls_address(const Inst* i) const {  // (never a jump at the function's end: linkers know the call only)
 #if defined(FTL_ARCH_A64)
-        const bool pie_ = pie_output;
+        const bool pie_ = pie_output || Ftlx::apple;
 #endif
         return pie_ && i->callee && i->ops.size() == 1 && i->ops[0]->op == Op::GlobalAddr
             && ext(mod_).tls_direct.contains(i32(i->ops[0]->imm));
@@ -45,6 +45,7 @@ static usize code_size(const Function* f) {
 #include "interop/objects/elf.cpp"
 #if defined(FTL_ARCH_A64)
 #include "interop/objects/code_arm64.cpp"
+#include "interop/objects/macho.cpp"
 #else
 #include "interop/objects/code_x64.cpp"
 #endif
@@ -91,6 +92,9 @@ void write_object(IR::Module& m, Image& img, bool cxx, const char* path) {
     Ftlx::ObjectHead{String(ftlc_public_version) + (cxx && Ftlx::itanium ? "-gnu" : ""), ext(m).inside, m.isa, cxx != 0,
         Ftlx::dyn.system, Ftlx::dyn.unit_level}
         .write(info);
+#if defined(FTL_ARCH_A64)
+    if (Ftlx::apple) return MachObject{{m, img, funcs, live, info.s}}.run(path);
+#endif
     ElfObject{m, img, funcs, live, info.s}.run(path);
 }
 

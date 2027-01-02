@@ -45,7 +45,7 @@ static void variables(Module& mod, const Program& prog) {
     const Ftlx::ProgramExt& x = ext(prog);
     usize n = mod.globals.size();
     UnorderedMap<i64, const String*> outside;
-    UnorderedSet<i64> plain;
+    UnorderedSet<i64> plain, defined_tls;
     if (Ftlx::dyn.unit)
         for (const Var* v : x.plain_tls) plain.insert(v->id);
     for (const auto& [v, name] : x.var_imports) outside[v->id] = &name;
@@ -53,7 +53,7 @@ static void variables(Module& mod, const Program& prog) {
     // too.
     if (Ftlx::dyn.shared)
         for (const auto& [name, v] : x.var_exports)
-            if (!v->tls || x.shared_tls.contains(v)) outside[v->id] = &name;
+            if (!v->tls || x.shared_tls.contains(v)) outside[v->id] = &name, v->tls ? void(defined_tls.insert(v->id)) : void();
     for (const auto& [v, f] : x.var_calls) ext(mod).var_call[v->id] = f;
     for (usize i = 0; i < n; ++i) {
         for (usize k = 0; k < mod.globals[i].relocs.size(); ++k) {
@@ -70,8 +70,23 @@ static void variables(Module& mod, const Program& prog) {
         }
         auto it = outside.find(i64(i));
         bool imported = it != outside.end(), tls = mod.globals[i].tls;
-        if (!imported && !(tls && Ftlx::dyn.shared)) continue;
+        if (!imported && !(tls && (Ftlx::dyn.shared || Ftlx::apple))) continue;
         String symbol = imported ? *it->second : String();
+        // macOS: a descriptor {function, its data, the place}, or the address of another file's.
+        if (Ftlx::apple && tls && !Ftlx::dyn.unit) {
+            if (ext(mod).var_call.contains(i64(i))) continue;
+            if (!imported || defined_tls.contains(i64(i))) {
+                const i32 s = ext(mod).descriptors[i64(i)] = add_slot(mod, "__ftlx_thread." + mod.globals[i].name, 24);
+                fill_slot(mod, s, 0, Slot::Address, "_tlv_bootstrap");
+                fill_slot(mod, s, 16, Slot::TlsOffset, "", i32(i));
+                ext(mod).tls_slot[i64(i)] = s;
+            }
+            if (imported) {
+                const i32 s = ext(mod).tls_slot[i64(i)] = add_slot(mod, "__ftlx_var." + mod.globals[i].name, 8);
+                fill_slot(mod, s, 0, Slot::Address, symbol);
+            }
+            continue;
+        }
         i32 s = add_slot(mod, "__ftlx_var." + mod.globals[i].name, tls ? 16 : 8);
         (tls ? ext(mod).tls_slot : ext(mod).var_slot)[i64(i)] = s;
         if (tls) {
@@ -152,7 +167,24 @@ static void module_data(Module& mod, Program& prog) {
 
 // These functions are entered from outside: listed as called by the asm of main (or of the exit function), they stay
 // reachable and keep their arguments. The alignment keeps two of them from sharing one address.
+// Apple's ARM64 ABI: constructors and destructors return 'this', and clang's code takes it from there.
+static void return_this(const Program& prog, const std::function<Function*(const Func*)>& irf_of) {
+    for (const Func* f : prog.funcs) {
+        if (!Ftlx::gives_this(ext(prog), f)) continue;
+        Function* irf = irf_of(f);
+        if (!irf || irf->blocks.empty() || irf->ret_ty != Ty::None) continue;
+        Inst* self = nullptr;
+        for (Inst* i : irf->blocks[0]->insts)
+            if (i->op == Op::Arg && i->imm == 0) self = i;
+        if (!self) continue;
+        irf->ret_ty = self->ty;
+        for (Block* b : irf->blocks)
+            if (Inst* t = b->terminator(); t && t->op == Op::Ret) t->ops.push_back(self);
+    }
+}
+
 static void entries(Module& mod, const Program& prog, const std::function<Function*(const Func*)>& irf_of) {
+    if (Ftlx::apple && Ftlx::itanium) return_this(prog, irf_of);
     if (!Ftlx::fn_addresses) return;
     const Vec<Func*>& fns = ext(prog).fns;
     ext(mod).fns.assign(fns.size(), nullptr);
@@ -200,6 +232,10 @@ struct PluginLowerer : Lowerer {
         Inst* g = emit(Op::GlobalAddr, ptr_ty);
         if (pair_at != x.tls_slot.end()) {
             g->imm = pair_at->second;
+            if (Ftlx::apple && sh_.mod.globals[usize(pair_at->second)].size == 8) {
+                g = emit(Op::Load, ptr_ty, {g});
+                g->mem = ptr_ty;
+            }
             Inst* c = emit(Op::Call, ptr_ty, {g});
             c->callee = func_of(ext(prog_).tls_get_addr);
             return c;

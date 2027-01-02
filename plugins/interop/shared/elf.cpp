@@ -20,7 +20,10 @@ static void mark_kept(const IR::Module& m, Vec<u8>& live, Vec<i32>& work) {
     for (i32 g : ext(m).foreign.keep) mark(g);
     for (const auto& v : ext(m).foreign.vars) mark(v.global);
     for (i32 g : ext(m).frames) mark(g);
-    for (const auto& [name, g] : ext(m).var_exports) mark(g);
+    for (const auto& [name, g] : ext(m).var_exports) {
+        mark(g);
+        if (auto d = ext(m).descriptors.find(g); d != ext(m).descriptors.end()) mark(d->second);
+    }
     // A library's own thread-local is named by its slot only.
     for (const Ftlx::Slot& s : ext(m).slots)
         if (s.own >= 0) mark(s.own);
@@ -91,10 +94,15 @@ static const char* arm64_fix(u32& w, Ftlx::ForeignFix::Kind kind, u64 at, u64 s,
 }
 
 // Fills in what is not a word with an address: the code and tables of other compilers' object files.
-static void foreign_fixes(const LinkImage& img, const IR::Module& m, const DynamicImage& x, auto image_at) {
+struct FixPlaces {
+    u64 image_base, text, thread_pointer, tls_start, frames;
+    const Vec<u64>& at;
+    u8* code;  // null: 'image_at' has it too
+};
+static void foreign_fixes(const IR::Module& m, const FixPlaces& x, auto image_at) {
     using Fix = Ftlx::ForeignFix;
     using Target = Ftlx::ForeignTarget;
-    const u64 text = x.image_base + x.text_off, tcb = x.thread_pointer;
+    const u64 text = x.text, tcb = x.thread_pointer;
     auto address = [&](const Target& t) -> u64 {
         switch (t.kind) {
             case Target::Text: return text + ext(m).foreign.text + t.at;
@@ -105,6 +113,7 @@ static void foreign_fixes(const LinkImage& img, const IR::Module& m, const Dynam
                 return text + u64(f->text_pos) + t.at;
             }
             case Target::Absolute: return t.at;
+            case Target::Frames: return x.frames + t.at;
             default: return 0;
         }
     };
@@ -112,7 +121,7 @@ static void foreign_fixes(const LinkImage& img, const IR::Module& m, const Dynam
         if (f.at.kind == Target::Data && !x.at[f.at.index]) continue;  // (a word nothing uses: it is not in the image)
         const u64 at = address(f.at), s = address(f.to) + u64(f.addend);
         u8* to =
-            f.at.kind == Target::Text ? img.code + ext(m).foreign.text + f.at.at : reinterpret_cast<u8*>(image_at(at));
+            f.at.kind == Target::Text && x.code ? x.code + ext(m).foreign.text + f.at.at : reinterpret_cast<u8*>(image_at(at));
         auto bad = [&](const char* why) { fatal("'%s': %s", f.from ? f.from->c_str() : "object files", why); };
         auto put32 = [&](u64 v, bool sign = true) {
             if (sign ? i64(v) != i32(v) : v != u32(v)) bad("an address too far away for the code");
@@ -337,7 +346,7 @@ template <class ImageAt> struct DynamicSegment {
             for (const String& name : c.names)
                 syms.push_back({name, global(1), 2, x.at[c.global], version_of(name), u64(m.globals[c.global].size)});
         }
-        foreign_fixes(img, m, x, image_at);
+        foreign_fixes(m, {x.image_base, x.image_base + x.text_off, x.thread_pointer, x.tls_start, 0, x.at, img.code}, image_at);
     }
     void relocations() {
         for (const Slot& s : ext(m).slots)

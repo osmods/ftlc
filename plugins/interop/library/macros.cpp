@@ -27,8 +27,13 @@ void gnu_macros(Preprocessor& pp) {
     for (const auto& f : features)
         if (f.by_standard[column]) pp.int_macro(f.name, f.by_standard[column], true);
     if (column >= 3) pp.text_macros("__CHAR8_TYPE__ unsigned char\n");
+    // libc++ calls them whatever the compiler says it has; they are the operators, which a compiler may leave out.
+    // And the layout of std::string that the system's library has: the header chooses it only for clang.
+    if (Ftlx::apple)
+        pp.text_macros("__builtin_operator_new ::operator new\n__builtin_operator_delete ::operator delete\n"
+                       "_LIBCPP_ABI_ALTERNATE_STRING_LAYOUT\n");
     // ARM64: _Float128 by the functions for it, as on x86-64, as long double isn't the same here.
-    if (Ftlx::arm64) pp.text_macros("_GLIBCXX_HAVE_FLOAT128_MATH 1\n");
+    if (Ftlx::arm64 && !Ftlx::apple) pp.text_macros("_GLIBCXX_HAVE_FLOAT128_MATH 1\n");
 }
 
 }

@@ -77,26 +77,72 @@ void PluginParser::touch_export(const String& name) {
                          loc)},
                 loc);
     }
-    if (Ftlx::dyn.meets()) unit_name(touch_name(name), true, false);
+    if (Ftlx::dyn.meets() || Ftlx::apple) unit_name(touch_name(name), true, false);
     ext().exports.push_back({touch_name(name), fn_id(ext().touch_)});
+}
+
+// macOS: another file's code gets the address of a C++ thread_local, and the object made, by a call of _ZTW<name>; a
+// library of clang has no symbol for the variable itself. (__thread and C: the variable.)
+static String wrapper_name(const String& name) {
+    return "_ZTW" + (name.starts_with("_Z") ? name.substr(2) : std::to_string(name.size()) + name);
+}
+bool PluginParser::by_wrapper(const Var* v, const String& name, const UnorderedSet<String>& in) const {
+    return Ftlx::apple && Ftlx::itanium && cxx() && v->tls && in.contains(wrapper_name(name));
+}
+void PluginParser::import_thread_local(Var* v, const String& name) {
+    Ftlx::ProgramExt& x = ext();
+    if (Ftlx::apple && Ftlx::itanium && cxx() && (!offers(name) || by_wrapper(v, name, ext().offered_))) {
+        const String w = wrapper_name(name);
+        if (v->ty->kind == TypeKind::Ref)
+            fatal(v->loc, "'{}': a thread_local reference of another file is not supported on macOS", interner().name(v->name));
+        Func* f = internal_func(interner().intern("__ftlx_wrapper<" + name + ">"), ptr(void_type), {});
+        f->is_noexcept = true;
+        import_function(f, w);
+        x.var_calls[v] = f;
+        return;
+    }
+    if (v->tls_undef) touch_import(name);
+    x.var_imports[v] = name;
+}
+void PluginParser::export_thread_local(Var* v, const String& name) {
+    if (!(Ftlx::apple && Ftlx::itanium && cxx())) return;
+    SrcLoc loc{};
+    Func* f = internal_func(interner().intern("__ftlx_address<" + name + ">"), ptr(void_type), {});
+    f->is_noexcept = true;
+    Override in_f(fn_, f);
+    Stmt* r = mk_stmt(StmtKind::Return, loc);
+    r->expr = cast(addr_of(use_var(v, loc)), ptr(void_type));
+    f->body = block_of({r}, loc);
+    const String w = wrapper_name(name);
+    unit_name(w, ext().weak.contains(name), false);
+    ext().exports.push_back({w, fn_id(keeping_registers(f))});
 }
 
 // Variables: definitions that several files may hold are used through their name, so that all use the first one loaded.
 bool PluginParser::share_variable(Var* v, const String& name) {
     Ftlx::ProgramExt& x = ext();
-    if (ext().exported_.contains(v) || x.var_imports.contains(v)) return false;
+    if (ext().exported_.contains(v) || x.var_imports.contains(v) || x.var_calls.contains(v)) return false;
     if (v->undefined) {
-        if (!v->referenced || !(Ftlx::dyn.shared || ext().offered_.contains(name))) return false;
-        if (v->tls_undef) touch_import(name);
+        if (!v->referenced || !(Ftlx::dyn.shared || ext().offered_.contains(name) || by_wrapper(v, name, ext().offered_))) return false;
+        if (v->tls) import_thread_local(v, name);
+        else x.var_imports[v] = name;
         v->undefined = v->tls_undef = false;
-        x.var_imports[v] = name;
         return true;
     }
-    if (!is_exported(name)) return false;
+    if (!is_exported(name) && !by_wrapper(v, name, ext().wanted_)) return false;
+    // macOS: nobody looks for it in the program first, and a library may use its own without asking: the one way to have
+    // the same as it.
+    if (Ftlx::apple && offers(name)) {
+        if (v->tls && !ext().plain_tls.contains(v)) touch_import(name);
+        x.var_imports[v] = name;
+        v->referenced = v->written = true;
+        return true;
+    }
     ext().exported_.insert(v);
-    if (Ftlx::dyn.meets()) unit_name(name, true, false);
+    if (Ftlx::dyn.meets() || Ftlx::apple) unit_name(name, true, false);
     x.var_exports.push_back({name, v});
     if (v->tls) x.shared_tls.insert(v);
+    if (v->tls && !x.plain_tls.contains(v) && !ext().std_vars_.contains(v)) export_thread_local(v, name);
     if (v->tls && ext().inline_vars_.contains(v) && !ext().std_vars_.contains(v)) touch_export(name);
     return true;
 }
@@ -224,6 +270,7 @@ void PluginParser::once_list(Vec<Stmt*>& from, bool tls) {
         Var* d = new_global(String(interner().name(v->name)) + ".once", long_type);
         d->referenced = d->written = true;
         d->tls = tls;
+        if (Ftlx::apple && tls) ext().plain_tls.insert(d);
         const String symbol = Ftlx::itanium ? gnu_symbol(v) : String();
         if (!symbol.empty())
             share_variable(

@@ -23,7 +23,8 @@ namespace Ftl::Ftlx {
 
 bool same_type(const Type* a, const Type* b);
 constexpr bool arm64 = arch_info.arch == Arch::A64;
-constexpr bool supported = (target_is_x64 || arm64) && target_os_linux;
+constexpr bool apple = target_os_macos;
+constexpr bool supported = (target_is_x64 && target_os_linux) || (arm64 && (target_os_linux || apple));
 // The processor in the names of files and in ELF.
 constexpr const char* machine = arm64 ? "arm64" : "x86-64";
 constexpr const char* machine_dir = arm64 ? "aarch64-linux-gnu" : "x86_64-linux-gnu";
@@ -54,6 +55,7 @@ struct LibraryData {
 struct Library {
     String path, soname;
     UnorderedMap<String, String> defines;  // name -> version, or empty
+    UnorderedSet<String> weak;  // (macOS) those of them that other files may define too
     Vec<String> needs;
     bool as_needed = false;
     bool object = false;  // stands for the .o files: nothing to load
@@ -78,14 +80,16 @@ struct Dynamic {
     Vec<ForeignObject> objects_of_others;
     Vec<String> objects_of_others_last;  // archives that are read if a name is missing at the end
     bool unit = false;  // -c -fobject-code: one file, compiled as a library is, written as such a .o
+    bool bundle = false;  // macOS: 'shared', but only dlopen can open it
     int unit_level = 0;
     bool meets() const {
         return unit || !objects_of_others.empty();
     }  // another file may have the same definitions: which of them are shared must be known
     String soname, runpath;
+    u32 version = 0x10000, compatible = 0x10000;  // macOS
     Vec<Library> libs;
     // Names a shared library keeps to itself: declared with visibility("hidden"), or not marked with
-    // -fvisibility=hidden.
+    // -fvisibility=hidden. (In a namespace: N::name.)
     UnorderedMap<u32, bool> hidden_names;
     UnorderedSet<String> own;  // --own: functions that stay ftlc's with the system's C library
     bool hidden_default = false;
@@ -147,6 +151,7 @@ struct ProgramExt {
     Vec<String> inside;  // of a .o file: functions of the C library that it calls and has compiled in
     UnorderedMap<const Var*, Func*> var_calls;  // errno: a function returns its address
     UnorderedSet<String> two_in_one;  // whole-object constructors and destructors that are also the part's: gnu_part
+    UnorderedSet<const Func*> gives_this;  // Apple's ABI, beside constructors and destructors: they return 'this'
     Func* tls_get_addr = nullptr;
     isize start = -1;  // index in fns of the program's entry
     Vec<String> ns_names;  // by StructDef::ns: "a::b::"
@@ -155,6 +160,7 @@ struct ProgramExt {
     UnorderedMap<const Type*, String> enum_names;
     UnorderedSet<const Type*> local_enums;  // declared in a function: the name doesn't say which
 };
+bool gives_this(const ProgramExt& x, const Func* f);
 
 // Where a frame table (library_exceptions/throw.cpp) has the address of the personality. Its head is 48 bytes long.
 constexpr u32 frame_personality = 24;
@@ -171,10 +177,10 @@ struct Slot {
 };
 // What the link of other compilers' object files leaves to the ELF writer: object_link/foreign.cpp.
 struct ForeignTarget {
-    enum Kind : u8 { Null, Text, Data, Fn, Absolute };
+    enum Kind : u8 { Null, Text, Data, Fn, Absolute, Frames };
     Kind kind = Null;
     i32 index = 0;  // Data: the global; Fn: the number in ModuleExt::fns
-    u64 at = 0;     // Text: counted from Foreign::text
+    u64 at = 0;     // Text: counted from Foreign::text; Frames: in Foreign::frames
 };
 struct ForeignFix {
     enum Kind : u8 {
@@ -224,7 +230,10 @@ struct Foreign {
     UnorderedMap<String, usize> canonical;  // functions of a library whose address is that of a jump in the program
     Vec<ForeignCopy> copies;
     i32 init = -1, fini = -1;
+    Vec<u8> frames;  // macOS: their part of __eh_frame
+    UnorderedMap<i32, u32> sections;  // macOS: globals that stand in a section of their own (Ftlx::MacSection)
 };
+enum MacSection : u32 { ThreadVars = 1, StartFunctions, FrameTable };  // (the order of Plugin::MachImage::sections)
 struct ModuleExt {
     Foreign foreign;
     Vec<IR::Function*> fns;
@@ -236,6 +245,7 @@ struct ModuleExt {
     Vec<String> inside;
     UnorderedMap<i64, i32> var_slot;  // global -> the slot holding its address
     UnorderedMap<i64, i32> tls_slot;  // global -> its {module, offset} pair
+    UnorderedMap<i64, i32> descriptors;  // macOS: a thread-local of this module -> its descriptor
     UnorderedMap<i64, Func*> var_call;
     Vec<i32> frames;  // globals in the form of .eh_frame
     UnorderedSet<i32> tls_direct;  // {module, offset} of a thread-local that a program's link may reach without a call:
@@ -253,6 +263,7 @@ struct ModuleExt {
 
 #include "interop/objects/object.h"
 #include "interop/object_link/foreign.h"
+#include "interop/object_link/macho_object.h"
 
 
 // which constants name a function. With real function pointers the front end still folds a function's address to

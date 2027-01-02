@@ -1,6 +1,7 @@
 // The runtime on top of the system's libc (--libc=system).
 // __ftl_x_g_NAME is the system's NAME. __ftl_x_s_NAME takes the place of the runtime's own NAME. All other public names
 // used here are the system's too (plugins/interop/calls/system.cpp decides which).
+#if !defined(__APPLE__)
 int __ftl_x_g___libc_start_main(
     void* main, int argc, char** argv, void* init, void* fini, void* rtld_fini, void* stack_end);
 int* __ftl_x_g___errno_location(void);
@@ -127,7 +128,10 @@ void __ftl_x_s_pthread_exit(void* r) {
   __ftl_x_g_pthread_exit(r);
 }
 
+#endif
+
 // Output of the runtime itself (std::cout) goes through the system's stdout, and keeps nothing back.
+extern FILE* __ftl_x_cout;
 static FILE* __ftl_x_co(void) { return __ftl_x_cout ? __ftl_x_cout : stdout; }
 int __ftl_x_s___ftl_stdout_is_tty(void) { return 1; }
 int __ftl_x_s___ftl_sync_eager(void) { return 1; }
@@ -177,6 +181,7 @@ int __ftl_x_s_fgetpos(FILE* fp, void* pos) {
 }
 int __ftl_x_s_fsetpos(FILE* fp, const void* pos) { return fseek(fp, *(const long*)pos, 0); }
 
+#if !defined(__APPLE__)
 // The system's v* functions get a va_list whose registers are used up: the rest are the 8-byte slots of ftlc.
 #if defined(__aarch64__)
 // Its long doubles have 128 bits. Where scanf is to put one it gets a place here first: quads, with an old value that
@@ -325,3 +330,4 @@ void __ftl_x_s_verrx(int code, const char* f, va_list ap) {
     __FTL_X_ROOM;
     __ftl_x_g_verrx(code, f, f ? __ftl_x_sysv(&l, f, ap, 0, room) : 0);
 }
+#endif

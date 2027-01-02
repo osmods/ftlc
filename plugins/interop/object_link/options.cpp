@@ -26,8 +26,31 @@ bool read_object(const String& path) {
     d.libs.push_back(std::move(lib));
     return true;
 }
+// A Mach-O object file, an archive that has one, or a file for several processors. (ftlc's own with the source aren't.)
+bool mac_object(const String& path) {
+    String f;
+    if (!Ftl::read_regular_file(path, f)) return false;
+    const StringView d = f;
+    bool ours = false;
+    auto machine = [&](StringView o) {
+        if (o.size() < 64 || Ftl::get_le<u32>(o, 0) != 0xfeedfacf || Ftl::get_le<u32>(o, 12) != 1) return false;
+        const bool source = o.substr(40, 5) == StringView("FTLC\0", 5);
+        ours |= source;
+        return !source;
+    };
+    if (d.starts_with("\xca\xfe\xba\xbe")) return true;
+    if (!d.starts_with("!<arch>\n")) return machine(d);
+    bool any = false;
+    Ftl::Ftlx::members(d, [&](StringView, StringView body, StringView head) {
+        if (head.starts_with("#1/")) body.remove_prefix(min<usize>(std::strtoull(String(head.substr(3, 13)).c_str(), nullptr, 10), body.size()));
+        any |= machine(body);
+    });
+    if (any && ours) Ftl::fatal("'%s' has members with and without machine code: put them in two archives", path.c_str());
+    return any;
+}
 // Is this file one of them? (Its first bytes tell.)
 bool is_foreign(const String& path) {
+    if (Ftl::Ftlx::apple) return is_object_path(path) && mac_object(path);
     Vec<Ftl::Ftlx::ForeignObject> v;
     return is_object_path(path) && file_exists(path) && Ftl::Ftlx::read_foreign(path, v);
 }

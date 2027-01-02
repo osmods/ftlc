@@ -233,7 +233,7 @@ struct ElfObject {
             relocate({Frames, p.at + personality_at}, RelPc64, word, 0);
         }
     }
-    void data_relocations() {
+    void data_relocations(const auto& write_frames) {
         for (usize i = 0; i < m.globals.size(); ++i) {
             const Place p = global_at[i];
             if (p.section == None) continue;
@@ -256,7 +256,7 @@ struct ElfObject {
             relocate({p.section, p.at + s.offset}, Rel64, symbol(s.symbol), s.addend);
         }
         for (i32 g : ext(m).frames)
-            if (global_at[usize(g)].section != None) frames(g);
+            if (global_at[usize(g)].section != None) write_frames(g);
         // (the library's own objects, as std::cout, in all files first)
         auto run = [&](Kind k, const Function* f) {
             relocate(put(k, reinterpret_cast<const u8*>("\0\0\0\0\0\0\0"), 8, 8), Rel64, code(f->text_pos), 0);
@@ -351,6 +351,6 @@ struct ElfObject {
     void run(const char* path) {
         lay_out(), name_things(), code_relocations();
         for (const Piece& p : pieces) sections[p.section].data = img.a.code.data() + p.from;
-        data_relocations(), write(path);
+        data_relocations([&](i32 table) { frames(table); }), write(path);
     }
 };

@@ -73,19 +73,32 @@ void* __ftl_x_exc_info(void* obj, int k) {
 
 // g++'s exceptions (plugins/interop/library_exceptions/throw.cpp). An object is known by the address behind the
 // unwinder's header: for one that std::rethrow_exception made that is the end of a header without an object, which
-// names the object thrown first. What stands in front of an object: libstdc++'s unwind-cxx.h.
-static void* __ftl_x_e_object(char* at) { return *(unsigned long*)(at - 32) & 1 ? *(void**)(at - 112) : at; }
+// names the object thrown first. What stands in front of an object: libstdc++'s unwind-cxx.h, libc++abi's cxa_exception.h
+// (there the count is a long, behind the word that names another object, and a header begins with these two).
+#if defined(__APPLE__)
+enum { __ftl_x_e_first = 120, __ftl_x_e_front = 16 };
+#define __FTL_X_E_CLASS 0x434C4E47432B2B00  // "CLNGC++"
+#else
+enum { __ftl_x_e_first = 112, __ftl_x_e_front = 0 };
+#define __FTL_X_E_CLASS 0x474E5543432B2B00  // "GNUCC++"
+#endif
+static void* __ftl_x_e_object(char* at) { return *(unsigned long*)(at - 32) & 1 ? *(void**)(at - __ftl_x_e_first) : at; }
 void* __ftl_x_e_held(void* at) { return at ? __ftl_x_e_object((char*)at) : 0; }
 int __ftl_x_e_class(void* header) {
-    return *(unsigned long*)header >> 1 == 0x474E5543432B2B00 >> 1;
-}  // "GNUCC++", with or without an object
+    return *(unsigned long*)header >> 1 == __FTL_X_E_CLASS >> 1;
+}  // with or without an object
 void __ftl_x_e_thrown(void* obj, void* globals) {
+#if defined(__APPLE__)
+  *(long*)((char*)obj - 120) = 1;
+#else
   *(int*)((char*)obj - 128) = 1;
+#endif
   ++((unsigned*)globals)[2];
 }
 void* __ftl_x_e_again(void* globals) {
   char* e = *(char**)globals;
   if (!e) return 0;
+  e += __ftl_x_e_front;
   *(int*)(e + 40) = -*(int*)(e + 40);
   ++((unsigned*)globals)[2];
   return e + 112;
@@ -101,8 +114,12 @@ int __ftl_x_e_ours(const long* table, long at) {
 static int __ftl_x_e_find(void* at, void* type, void** found) {
   void* obj = __ftl_x_e_object((char*)at);
   void* thrown = *(void**)((char*)obj - 112);
+#if defined(__APPLE__)  // (can_catch, which reads a pointer itself)
+  if (!(*(_Bool (***)(void*, void*, void**))type)[4](type, thrown, &obj)) return 0;
+#else
   if ((*(_Bool (***)(void*))thrown)[2](thrown)) obj = *(void**)obj;
   if (!(*(_Bool (***)(void*, void*, void**, unsigned))type)[4](type, thrown, &obj, 1)) return 0;
+#endif
   *found = obj;
   return 1;
 }
