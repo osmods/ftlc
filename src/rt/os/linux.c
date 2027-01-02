@@ -227,7 +227,7 @@ void __ftl_thread_exit(void* r) {
   if (__builtin_ftl_glibc_bridge()) __builtin_ftl_glibc_bridge_leave(t, r);
   for (;;) __builtin_syscall(__FTL_NR_exit, 0);
 }
-void __ftl_thread_main(struct __ftl_thread* t) {
+__attribute__((noinline)) void __ftl_thread_main(struct __ftl_thread* t) {
   __ftl_self_thread = t;
   __ftl_tid = (int)__builtin_syscall(__FTL_NR_gettid);
   __ftl_tls_init();

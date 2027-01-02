@@ -25,9 +25,10 @@ String library_symbol(StringView name) {
     return s;
 }
 
-// FTLC drops the attribute visibility: notes the names declared with it, before the attributes are taken out.
+// FTLC drops the attribute visibility: notes the names declared with it, before the attributes are taken out. In C++
+// those at file scope and in namespaces, with the names' scope; members of classes are not read.
 // (#pragma GCC visibility is not read.)
-void PluginParser::visibility(const LexResult& lx, usize from) {
+void PluginParser::visibility(const LexResult& lx, usize from, bool cxx) {
     find_assigned();
     if (!Ftlx::dyn.shared) return;
     const Vec<Token>& t = lx.tokens;
@@ -42,10 +43,33 @@ void PluginParser::visibility(const LexResult& lx, usize from) {
             if (d += nesting(t[k].kind); d <= 0) return k + 1;
         return k;
     };
+    struct Scope {
+        bool named;
+        String prefix;
+    };
+    Vec<Scope> scopes;
+    // What the '{' at i begins: a namespace, extern "C", or a place whose names are not read.
+    auto opened = [&](usize i) -> Scope {
+        const String prefix = scopes.empty() ? String() : scopes.back().prefix;
+        if ((!scopes.empty() && !scopes.back().named) || i < from + 2) return {false, ""};
+        if (t[i - 1].kind == Tok::StrLit && t[i - 2].kind == Tok::KwExtern) return {true, prefix};
+        usize k = i;
+        while (k > from && !ends(k - 1) && t[k - 1].kind != Tok::KwNamespace) --k;
+        if (k == from || t[k - 1].kind != Tok::KwNamespace) return {false, ""};
+        String name;
+        for (; k < i; ++k) {
+            if (is_attr(k)) k = past(k + 1) - 1;
+            else if (t[k].kind == Tok::LBrack) k = past(k) - 1;
+            else if (t[k].kind == Tok::Ident) name += interner().name(t[k].sym), name += "::";
+        }
+        return {!name.empty(), prefix + name};
+    };
     for (usize i = from; i + 2 < t.size(); ++i) {
+        if (cxx && t[i].kind == Tok::LBrace) scopes.push_back(opened(i));
+        if (cxx && t[i].kind == Tok::RBrace && !scopes.empty()) scopes.pop_back();
         if (t[i].kind != Tok::Ident || t[i + 1].kind != Tok::LParen || t[i + 2].kind != Tok::StrLit) continue;
         StringView word = interner().name(t[i].sym);
-        if (word != "visibility" && word != "__visibility__") continue;
+        if ((word != "visibility" && word != "__visibility__") || (!scopes.empty() && !scopes.back().named)) continue;
         StringView how = lx.strings[t[i + 2].str];
         // The declaration's name: what stands before its first parameter list, or last.
         usize k = i;
@@ -58,6 +82,8 @@ void PluginParser::visibility(const LexResult& lx, usize from) {
             else if (t[k].kind == Tok::LParen || t[k].kind == Tok::LBrack) k = past(k);
             else name = t[k].kind == Tok::Ident ? t[k].sym : name, ++k;
         }
+        if (name && !scopes.empty() && !scopes.back().prefix.empty())
+            name = interner().intern(scopes.back().prefix + String(interner().name(name)));
         if (name) Ftlx::dyn.hidden_names[name] = how == "hidden" || how == "internal";
     }
 }
@@ -524,7 +550,8 @@ bool PluginParser::defined_outside(const Func* f) {
     if (f->ty->variadic && f->c_runtime && !f->user_def && !f->cls && !in_runtime() && !Ftlx::dyn.libs.empty()
         && is_replaced(interner().name(f->name)))
         return true;
-    return Ftlx::dynamic_image && f->ty->variadic && !f->runtime && !f->body && !f->lazy
+    // (what is compiled last, as destructors of thread_locals, finds the import's stub as its body)
+    return Ftlx::dynamic_image && f->ty->variadic && !f->runtime && ((!f->body && !f->lazy) || ext().imports.contains(f))
         && (Ftlx::class_tables || !f->cls);
 }
 

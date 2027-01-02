@@ -77,13 +77,14 @@ struct PluginParser : Parser {
     bool offers(StringView n);
     bool not_c_library(const Func* f, StringView n);
     bool replace_runtime();
-    static void visibility(const LexResult& lx, usize from);
+    static void visibility(const LexResult& lx, usize from, bool cxx);
     static bool is_replaced(StringView n);
     // The system's C library: calls/system.cpp. Its printf and the like: calls/stdio.cpp. --own: calls/own.cpp.
     bool system_variadic(const Func* f);  // a call of it needs the arguments' types
     void forward_to(Func* f, Func* to);
     bool system_entry();
     bool use_system();
+    Expr* thread_object(SrcLoc loc);
     void main_tls();
     bool thread_exit();
     bool no_libc();

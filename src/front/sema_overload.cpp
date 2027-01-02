@@ -3698,6 +3698,7 @@ void Parser::link_alloc_ops() {
             for (Func* f = chain(arr ? String(one) + "[]" : String(one)); f; f = f->next_overload) {
                 if (f->body || f->link || f->runtime || f->cls || f->ns || f->inst_of) continue;
                 Func *own = arr ? same(chain(one), f, true) : nullptr, *lib = same(chain(del ? "__ftl_opdel" : "__ftl_opnew"), f, false);
+                if (Plugin::library.new_outside) lib = nullptr;
                 if (!own && !lib) continue;
                 if (!own && del && f->ty->params.size() == 2 && f->ty->params[1]->is_integer() && !f->ty->params[1]->is_enum)
                     for (StringView n : {arr ? StringView("operator delete[]") : one, one})
