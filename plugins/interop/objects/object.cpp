@@ -8,7 +8,7 @@ struct PluginFuncGen : FuncGen {
 #if defined(FTL_ARCH_A64)
         const bool pie_ = pie_output || Ftlx::apple;
 #endif
-        return pie_ && i->callee && i->ops.size() == 1 && i->ops[0]->op == Op::GlobalAddr
+        return pie_ && !Ftlx::windows && i->callee && i->ops.size() == 1 && i->ops[0]->op == Op::GlobalAddr
             && ext(mod_).tls_direct.contains(i32(i->ops[0]->imm));
     }
     bool tls_call(const Inst* i);
@@ -48,6 +48,9 @@ static usize code_size(const Function* f) {
 #include "interop/objects/macho.cpp"
 #else
 #include "interop/objects/code_x64.cpp"
+#if defined(FTL_OS_WINDOWS)
+#include "interop/objects/coff.cpp"
+#endif
 #endif
 
 // Follows all references from the functions in `work` and the globals in `data` (marked in `live`): `work` gets every
@@ -94,6 +97,9 @@ void write_object(IR::Module& m, Image& img, bool cxx, const char* path) {
         .write(info);
 #if defined(FTL_ARCH_A64)
     if (Ftlx::apple) return MachObject{{m, img, funcs, live, info.s}}.run(path);
+#endif
+#if defined(FTL_OS_WINDOWS)
+    return CoffObject{{m, img, funcs, live, info.s}}.run(path);
 #endif
     ElfObject{m, img, funcs, live, info.s}.run(path);
 }

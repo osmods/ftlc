@@ -38,7 +38,10 @@ void system_headers(Options& o) {
 // What gcc and g++ have in every file, and the system's headers need.
 void system_unit(bool cxx, String& predefs) {
     predefs += "typedef int __ftlx_system_headers;\n";  // (for one_c_library)
-    if (Ftl::Ftlx::apple) return;
+    if (cxx && link_args.microsoft)
+        predefs += "#define _MSVC_LANG __cplusplus\n#define _WCHAR_T_DEFINED 1\n#define _NATIVE_WCHAR_T_DEFINED 1\n"
+                   "#define _CPPUNWIND 1\n#define _CPPRTTI 1\n";
+    if (Ftl::Ftlx::own_runtime) return;
     if (cxx) predefs += "#define _GNU_SOURCE 1\n";
     // (of the compiler's <stdarg.h>; g++'s library includes that first)
     if (!cxx || !Ftl::Ftlx::other_std) predefs += "#define __gnuc_va_list __builtin_va_list\n";
@@ -52,24 +55,33 @@ void system_unit(bool cxx, String& predefs) {
 // All files of a program have one C library: a jmp_buf or a FILE of FTLC's is another one than the system's. A .o file
 // has its source and the directories it was compiled with.
 void one_c_library(const Ftl::LexResult& lx) {
+    // FTLC's headers describe FTLC's library: another stderr, errno and struct tm than Microsoft's.
+    static constexpr StringView no_library[] = {"float.h", "iso646.h", "limits.h", "stdalign.h", "stdarg.h", "stdatomic.h", "stdbool.h",
+                                                "stddef.h", "stdint.h", "stdnoreturn.h"};
+    if (Ftl::Ftlx::windows && Ftl::Ftlx::dyn.unit)
+        for (const String& h : lx.includes)
+            if (!std::ranges::contains(no_library, h) && !h.ends_with("intrin.h") && !(link_args.microsoft && h == "tgmath.h") && Ftl::builtin_header(h, false))
+                Ftl::fatal("-nostdlib on Windows: <%s> is for FTLC's C library: declare the functions you use yourself, as in "
+                           "int printf(const char*, ...);", h.c_str());
     if (!Ftl::Ftlx::dyn.system) {
         if (Ftl::interner().find("__ftlx_system_headers") >= 0)
             Ftl::fatal("a .o file here was compiled with --libc=system: link with --libc=system too");
         return;
     }
-    if (Ftl::Ftlx::apple && !Ftl::Ftlx::other_std)
+    if (Ftl::Ftlx::own_runtime && !Ftl::Ftlx::other_std)
         for (const String& h : lx.includes)
             if (h == "cerrno" || h == "cfenv" || h == "clocale" || h == "csignal")
-                Ftl::fatal("-stdlib=ftlc: the numbers in FTLC's <%s> are Linux's, and macOS has others: include <%s.h>",
+                Ftl::fatal("-stdlib=ftlc: the numbers in FTLC's <%s> are Linux's, and the system has others: include <%s.h>",
                            h.c_str(), h.c_str() + 1);
     for (const String& h : lx.includes)
-        if (h.ends_with(".h") && h != "limits.h" && h != "tgmath.h"  // (the compiler's in both cases)
+        if (h.ends_with(".h") && h != "limits.h" && h != "tgmath.h" && !h.ends_with("intrin.h")  // (the compiler's in both cases)
             && any_of(link_args.c_dirs, [&](const String& d) { return file_exists(d + "/" + h); }))
             Ftl::fatal("a .o file here was compiled with FTLC's <%s>, and this program is linked with the system's C library: "
                        "compile it with --libc=system too", h.c_str());
 }
 
 void system_libraries(Ftl::Ftlx::Dynamic& d) {
+    if (Ftl::Ftlx::windows) return;  // (Microsoft's linker adds them)
     if (Ftl::Ftlx::apple) return d.system ? system_dylib() : void();
     if (d.system)
         for (const char* name : {"libc.so.6", "libm.so.6", Ftl::Ftlx::loader_name}) {

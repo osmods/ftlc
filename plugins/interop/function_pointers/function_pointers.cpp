@@ -57,6 +57,7 @@ bool PluginParser::passed_by_value(const Type* p) {
 }
 
 bool PluginParser::needs_marshalling(const Type* fty, usize from) {
+    if (Ftlx::windows) return true;  // (FTLC's own calls are SysV's there too)
     if (fty->variadic || (fty->base->is_aggregate() && plain_copy(fty->base)) || Ftlx::two_words(fty->base)
         || Ftlx::data_member(fty->base) || only_in_block(fty->base, true))
         return true;
@@ -118,7 +119,7 @@ void PluginParser::marshal_call(Func* d, Type* fty, usize first, usize end, Expr
     };
     auto address = [&](Var* a) { return addr_of(index(var_ref(a, loc), int_lit(0, long_type, loc), loc)); };
     if (l.ret.kind == PassKind::Memory && !l.ret.x87)
-        emit(assign(word_of(b, blk_result, long_type), word(d->params[0])));
+        emit(assign(word_of(b, blk_result + l.before_result, long_type), word(d->params[0])));
     for (usize i = first; i < end; ++i) {
         Var* v = d->params[i];
         const ArgPlace& p = l.args[i - first];
@@ -226,6 +227,7 @@ Func* PluginParser::entry_stub(Func* f) {
     {
         Override in_half(fn_, half);
         Override keep_ret(ret_slot_, static_cast<Var*>(nullptr));
+        Override keep_order(this_first_, ext().this_first_.contains(f));
         Type* rt = f->ty->base;
         bool sret = rt->is_aggregate();
         usize hidden = sret ? 1 : 0;
@@ -241,7 +243,7 @@ Func* PluginParser::entry_stub(Func* f) {
         if (sret) {
             Type* to = f->ty->params[0];
             if (l.ret.kind == PassKind::Memory && !l.ret.x87) {
-                c->args().push_back(word_of(b, blk_result, to));
+                c->args().push_back(word_of(b, blk_result + l.before_result, to));
             } else {
                 result = new_temp(array(long_type, value_words), loc);
                 c->args().push_back(addr_of(word_of(result, 0, rt)));
@@ -296,7 +298,7 @@ Func* PluginParser::entry_stub(Func* f) {
         } else if (result) {
             for (const Piece& q : l.ret.pieces) emit(assign(word_of(b, q.reg, q.as), piece_of(result, q)));
         } else if (sret && result_address_back) {
-            emit(assign(word_of(b, blk_rax, long_type), word_of(b, 0, long_type)));
+            emit(assign(word_of(b, blk_rax, long_type), word_of(b, l.before_result, long_type)));
         }
         body->list().push_back(mk_stmt(StmtKind::Return, loc));
         half->body = body;
@@ -317,7 +319,8 @@ Expr* PluginParser::call_variadic_address(Expr* fp, Type* fty, Vec<Expr*>& args,
         ps.push_back(t);
     }
     Type* sig = func(fty->base, std::move(ps), false);
-    String key = "variadic " + std::to_string(fty->params.size()) + " " + sig_key(sig);
+    const bool this_first = Ftlx::windows && fp == virtual_target_;
+    String key = String(this_first ? "virtual " : "variadic ") + std::to_string(fty->params.size()) + " " + sig_key(sig);
     Func*& d = ext().fns_[key];
     if (!d) {
         Vec<Type*> all;
@@ -331,7 +334,7 @@ Expr* PluginParser::call_variadic_address(Expr* fp, Type* fty, Vec<Expr*>& args,
         d->fp_id = u8(all.size() - 1);
         d->dispatcher = true;
         if (sret) d->params[0]->name = sym_ret_;
-        ext().variadics_.push_back({d, sig, fty->params.size()});
+        ext().variadics_.push_back({d, sig, fty->params.size(), this_first});
     }
     return call_dispatcher(d, fp, args, loc);
 }
@@ -391,6 +394,9 @@ bool PluginParser::prepare_module() {
         if (k >= ext().types_.size()) ext().types_.resize(k + 1, nullptr), ext().fns.resize(k + 1, nullptr);
         ext().types_[k] = f->ty;
         if (i64 w = 0; Ftlx::itanium && gnu_member_slot(i64(k) + Ftlx::first_fn, w)) ext().member_slots[k] = w;
+        else if (Ftlx::class_tables && f->ty->variadic && f->dispatch_of())
+            fatal(f->loc, "a pointer to '{}', a virtual function with '...', can be made with -fabi=gnu only",
+                interner().name(f->dispatch_of()->name));
         const bool narrow =
             !narrow_extended && any_of(f->ty->params, [](const Type* t) { return t->is_integer() && t->size < 4; });
         // (gnu_entry ends with a jump, which FTLC makes on ARM64 only when it optimizes)
@@ -402,6 +408,7 @@ bool PluginParser::prepare_module() {
     if (Ftlx::dyn.unit) unit_inline();
     for (; ext().variadics_built_ < ext().variadics_.size(); ++ext().variadics_built_) {
         VariadicCall v = ext().variadics_[ext().variadics_built_];
+        Override order(this_first_, v.this_first);
         marshal_call(v.fn, v.sig, v.fn->hidden, v.fn->fp_id, nullptr, v.named);
         changed = true;
     }

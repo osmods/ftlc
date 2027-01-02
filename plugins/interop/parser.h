@@ -33,17 +33,24 @@ struct PluginParser : Parser {
         ArgPlace ret;
         usize stack_words = 0;
         usize sse_used = 0, gp_used = 0;
+        usize before_result = 0;  // arguments in front of the result's address
     };
     struct VariadicCall {
         Func* fn;
         Type* sig;
         usize named;  // how many arguments stand before the '...'
+        bool this_first;
     };
     bool plain_copy(Type* t);
     bool passed_by_value(const Type* p);
     bool needs_marshalling(const Type* fty, usize from);
     ArgPlace classify_arg(Type* t);
     CallLayout call_layout(const Vec<Type*>& args, Type* ret, usize named = ~usize{0});
+    ArgPlace windows_arg(Type* t);
+    CallLayout windows_layout(const Vec<Type*>& args, Type* ret);
+    Expr* virtual_target_ = nullptr;  // the function that call_variadic_virtual calls
+    bool this_first_ = false;  // (Windows: a virtual function gets 'this', then the address of its struct)
+    void dll_main(Func* start);
     bool systems_own(StringView n);
     static bool builtin_in_c(StringView n);
     bool packs_stack(const Type* fty, usize from);
@@ -69,6 +76,7 @@ struct PluginParser : Parser {
         Func* d, Type* fty, usize first, usize end, Expr* target = nullptr, usize named = ~usize{0});
     void direct_call(Func* d, Type* fty, usize first, usize end, Expr* target = nullptr);
     Func* entry_stub(Func* f);
+    Expr* call_variadic_virtual(Func* f, Vec<Expr*>& args, SrcLoc loc);
     Expr* call_variadic_address(Expr* fp, Type* fty, Vec<Expr*>& args, SrcLoc loc);
     bool prepare_module();
     Vec<Func*> likely_targets(Type* fty, const String& key);
@@ -108,7 +116,7 @@ struct PluginParser : Parser {
     Type* outside_type(Func* f);
     bool offers(StringView n);
     bool not_c_library(const Func* f, StringView n);
-    static bool has_wrapper(StringView n);
+    bool has_wrapper(StringView n);
     int system_declares(const Entry* e) const;
     Func* beside_builtin(Func* f, const Entry& was);
     String symbol_of(const Func* f) const;
@@ -535,6 +543,7 @@ struct PluginParser : Parser {
         std::map<const TemplateDef*, TemplateSignature> signatures_;
         Type* gnu_in_pattern_ = nullptr;
         UnorderedMap<const Func*, u32> labels_;  // functions declared with asm("name")
+        UnorderedSet<const Func*> this_first_;   // entries for class tables whose struct's address comes after 'this'
         UnorderedSet<const Func*> wrapped_;      // the program's declarations of what rt/system.c wraps
         bool gnu_expands_ = false;
         Vec<Pair<usize, Func*>> outs_;

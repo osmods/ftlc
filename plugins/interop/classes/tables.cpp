@@ -3,8 +3,9 @@ namespace Ftl {
 namespace {
 
 // Class tables: type_info, size, place of the word, number of slots, operator delete, destroying operator delete,
-// slots, number of bases, then (its type, 2 * offset + 1 if not public, or -1 if ambiguous) of each.
-enum : i64 { TabType, TabSize, TabPlace, TabSlots, TabDelete, TabDestroy, TabFirst };
+// slots, number of bases, then (its type, 2 * offset + 1 if not public, or -1 if ambiguous) of each. Objects hold the
+// address of the slots, as with other compilers: Windows' COM interfaces are no more than that.
+enum : i64 { TabType = -6, TabSize, TabPlace, TabSlots, TabDelete, TabDestroy, TabFirst };
 enum : i64 {
     GnuTop = -2,
     GnuType = -1,
@@ -54,7 +55,7 @@ Var* PluginParser::class_table(Type* c, u32 word) {
 }
 
 Pair<Var*, i64> PluginParser::word_table(Type* c, u32 word) {
-    if (!Ftlx::itanium) return {class_table(c, word), 0};
+    if (!Ftlx::itanium) return {class_table(c, word), -8 * TabType};
     const TableGroup& t = gnu_group(c);
     for (usize i = 0; i < t.parts.size(); ++i)
         if (t.parts[i].word == word) return {t.g, t.first[i]};
@@ -100,6 +101,19 @@ Expr* PluginParser::store_words(Type* c, Expr* obj) {
 Expr* PluginParser::entry_of(Expr* table, i64 k) {
     return deref(cast(bin(ExprKind::Add, long_type, table, int_lit(8 * k, long_type)), ptr(long_type)), SrcLoc{});
 }
+// A virtual function with '...': only the call knows the types of its arguments, so it reads the class's table itself.
+Expr* PluginParser::call_variadic_virtual(Func* f, Vec<Expr*>& args, SrcLoc loc) {
+    if (Ftlx::arm64 && !Ftlx::dyn.none && shares_long_double(f->ty)) refuse_long_double(loc, interner().name(f->name));
+    const bool by_ref = f->ty->params[f->hidden - 1]->kind == TypeKind::Ref;
+    Var* self = new_temp(ptr(f->cls), loc);
+    Expr* set = assign(var_ref(self, loc), cast(by_ref ? addr_of(args[0]) : args[0], ptr(f->cls)));
+    auto object = [&] { return un(ExprKind::Deref, f->cls, var_ref(self, loc)); };
+    args[0] = by_ref ? object() : cast(var_ref(self, loc), f->ty->params[f->hidden - 1]);
+    const i64 slot = Ftlx::itanium ? gnu_slot(f) : TabFirst + f->vslot;
+    Expr* at = comma(set, entry_of(member(object(), f->cls->sd->cid_offset, long_type), slot));
+    Override method(virtual_target_, at);
+    return call_through_pointer(at, outside_type(f), args, loc);
+}
 // Where the whole object of the word at p + cid begins, seen from the word.
 Expr* PluginParser::whole_object(Type* from, Var* p, SrcLoc loc) {
     return entry_of(
@@ -122,11 +136,14 @@ Func* PluginParser::slot_target(const ClassTable& t, Func* f, SlotTarget* out) {
     const i64 delta = i64(oi) - i64(of);
     SlotTarget one{{t.c, impl, of, oi}, delta};
     if (out) *out = one;
-    if (!delta && (same_type(impl->ty->base, f->ty->base) || (Ftlx::itanium && !gnu_moves(impl, f)))) return impl;
-    return adjuster("__ftlx_adjust<" + String(interner().name(t.g->name)) + ","
+    const bool this_first = Ftlx::windows && f->ty->base->is_aggregate();  // (an entry for the table alone)
+    if (!delta && !this_first && (same_type(impl->ty->base, f->ty->base) || (Ftlx::itanium && !gnu_moves(impl, f)))) return impl;
+    Func* d = adjuster("__ftlx_adjust<" + String(interner().name(t.g->name)) + ","
             + (Ftlx::itanium ? std::to_string(t.word) + "," : "") + String(interner().name(f->name)) + ","
             + std::to_string(f->vslot) + ">",
         f, one);
+    if (this_first) ext().this_first_.insert(d);
+    return d;
 }
 Func* PluginParser::adjuster(const String& name, Func* f, const SlotTarget& one) {
     Func* d = arena().make<Func>();

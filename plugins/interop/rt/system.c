@@ -1,7 +1,11 @@
 // The runtime on top of the system's libc (--libc=system).
 // __ftl_x_g_NAME is the system's NAME. __ftl_x_s_NAME takes the place of the runtime's own NAME. All other public names
 // used here are the system's too (plugins/interop/calls/system.cpp decides which).
-#if !defined(__APPLE__)
+void __ftl_x_n_trap(void) { __builtin_trap(); }  // (-nostdlib: a pure virtual function)
+void __ftl_x_n_exit(int code) {  // (-nostdlib)
+  for (;;) __builtin_syscall(__FTL_NR_exit_group, code);
+}
+#if !defined(__APPLE__) && !defined(__ftl_windows__)
 int __ftl_x_g___libc_start_main(
     void* main, int argc, char** argv, void* init, void* fini, void* rtld_fini, void* stack_end);
 int* __ftl_x_g___errno_location(void);
@@ -61,10 +65,6 @@ int __ftl_x_s_atexit(void (*f)(void)) { return __ftl_x_g___cxa_atexit((void (*)(
 int __ftl_x_s_at_quick_exit(void (*f)(void)) { return __ftl_x_g___cxa_at_quick_exit((void (*)(void*))f, 0); }
 int __ftl_x_s_pthread_atfork(void (*pre)(void), void (*parent)(void), void (*child)(void)) {
   return __ftl_x_g___register_atfork(pre, parent, child, 0);
-}
-void __ftl_x_n_trap(void) { __builtin_trap(); }  // (-nostdlib: a pure virtual function)
-void __ftl_x_n_exit(int code) {  // (-nostdlib)
-  for (;;) __builtin_syscall(__FTL_NR_exit_group, code);
 }
 unsigned long __ftl_x_s___ftl_mb_cur_max(void) { return __ftl_x_g___ctype_get_mb_cur_max(); }
 unsigned long __ftl_x_s___ftl_auxval(unsigned long type) { return __ftl_x_g_getauxval(type); }
@@ -181,7 +181,7 @@ int __ftl_x_s_fgetpos(FILE* fp, void* pos) {
 }
 int __ftl_x_s_fsetpos(FILE* fp, const void* pos) { return fseek(fp, *(const long*)pos, 0); }
 
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(__ftl_windows__)
 // The system's v* functions get a va_list whose registers are used up: the rest are the 8-byte slots of ftlc.
 #if defined(__aarch64__)
 // Its long doubles have 128 bits. Where scanf is to put one it gets a place here first: quads, with an old value that

@@ -51,7 +51,7 @@ static void variables(Module& mod, const Program& prog) {
     for (const auto& [v, name] : x.var_imports) outside[v->id] = &name;
     // A program may hold the only copy of a variable the library exports: the library reaches it through its symbol
     // too.
-    if (Ftlx::dyn.shared)
+    if (Ftlx::dyn.shared && (!Ftlx::windows || Ftlx::dyn.unit))
         for (const auto& [name, v] : x.var_exports)
             if (!v->tls || x.shared_tls.contains(v)) outside[v->id] = &name, v->tls ? void(defined_tls.insert(v->id)) : void();
     for (const auto& [v, f] : x.var_calls) ext(mod).var_call[v->id] = f;

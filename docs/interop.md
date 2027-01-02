@@ -1,8 +1,8 @@
 # Working with other compilers' code
 
-The plugin `plugins/interop` lets programs built with FTLC work together with code from gcc, g++ and clang. It is for Linux on x86-64 and
-ARM64, for macOS on ARM64, and for iOS. The page describes Linux; what differs [on ARM64](#arm64), [on macOS](#macos) and [for iOS](#ios) is
-at the end.
+The plugin `plugins/interop` lets programs built with FTLC work together with code from gcc, g++, clang and, in C, Microsoft's compiler. It is
+for Linux on x86-64 and ARM64, for macOS on ARM64, for iOS, and for Windows on x86-64. The page describes Linux; what differs
+[on ARM64](#arm64), [on macOS](#macos), [for iOS](#ios) and [on Windows](#windows) is at the end.
 FTLC's own way to open a library while a program runs, `-fdlopen`, is described in [shared libraries](shared-libraries.md). It can't be
 combined with the options here; the compiler says so.
 
@@ -310,7 +310,8 @@ gcc use_sum.c sum.o -o use_sum && ./use_sum     # sum 6
 
 - All files made by FTLC must come from the same version.
 - Nothing is inlined across files, so a program can be slower than one built whole.
-- Not together with `-nostdlib` or with a program's own `malloc` in a `.o` file. The files have no debug information.
+- With `-c`, `-nostdlib` changes nothing, as with gcc: the file is for the system's C library.
+- Not together with a program's own `malloc` in a `.o` file. The files have no debug information.
 
 ## ARM64
 
@@ -380,3 +381,97 @@ xcodebuild -scheme App -destination 'generic/platform=iOS Simulator' ARCHS=arm64
 - Xcode's header maps are read. Its options for modules, for its index and for the form of messages are accepted and change nothing.
 - Objective-C and Swift files still need their own compilers. `CC` and `CPLUSPLUS` are for all files of a target, so the C++ code of an app that
   has both belongs in a target of its own.
+
+## Windows
+
+On Windows, on x86-64, the plugin makes `.obj` files from C and C++, and DLLs from C, that work with Microsoft's compiler and linker. In the
+command prompt of Visual Studio it finds Microsoft's C headers, by the variable `INCLUDE`:
+
+```cpp
+// names.cpp
+#include <windows.h>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+std::string computer() {
+    char name[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD n = sizeof name;
+    if (!GetComputerNameA(name, &n)) throw std::runtime_error("no name");
+    return {name, n};
+}
+
+int main() {
+    try {
+        std::cout << "This is " << computer() << std::endl;
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << std::endl;
+    }
+}
+```
+
+```bat
+ftlc-plugins -O2 -c -fobject-code names.cpp -o names.obj
+link names.obj
+names
+```
+
+- The C library is Microsoft's. The `.obj` file names the static one for the linker, as `cl` does without `/MD`. For the DLL:
+  `link names.obj /nodefaultlib:libcmt msvcrt.lib`.
+- The types are those of Microsoft's compiler: `long` has 4 bytes, `wchar_t` 2 and `long double` 8, and bit-fields and enumerations are laid
+  out as there. `__declspec`, `__int64`, `5i64`, the words for calls such as `__stdcall`, and the functions of `<intrin.h>` are known.
+- The C++ library is FTLC's. Its classes, and exceptions, pass between FTLC's own files, but not to and from C++ code of Microsoft's compiler. C
+  code between two of FTLC's files doesn't see an exception: it goes on, and FTLC's code that called it then gets the exception.
+- What C++ code of both compilers can share is interfaces: classes that have nothing but virtual functions with different names, and
+  no virtual destructor, as Windows' COM has them (`IUnknown`, `IStream`). Either side can implement them and call the other's.
+- `<cerrno>`, `<cfenv>`, `<clocale>` and `<csignal>` are refused, as FTLC's have Linux's numbers: include `<errno.h>` and so on. Functions in
+  `std` such as `std::mktime` are FTLC's.
+- `setjmp` is refused. A function that Microsoft's library doesn't have, such as `getline` for a `FILE`, is reported by the linker.
+
+Without `INCLUDE`, or with `-nostdlib`, there are no C headers. Then the program declares the functions it uses itself, as FTLC's `<stdio.h>`
+and the like describe FTLC's library:
+
+```c
+// sum.c
+int printf(const char*, ...);
+void print_sum(int n, const int* v) {
+    int s = 0;
+    for (int i = 0; i < n; i++) s += v[i];
+    printf("sum %d\n", s);
+}
+```
+
+```bat
+ftlc-plugins -O2 -nostdlib -c -fobject-code sum.c -o sum.obj
+cl use_sum.c sum.obj
+use_sum
+```
+
+A DLL, with the functions it offers marked as for Microsoft's compiler:
+
+```c
+// area.c
+__declspec(dllexport) long area(long a, long b) { return a * b; }
+```
+
+```bat
+ftlc-plugins -O2 -nostdlib -shared area.c -o area.dll
+```
+
+That writes no `area.lib`. Microsoft's linker makes both from an `.obj` file:
+
+```bat
+ftlc-plugins -O2 -c -fobject-code area.c -o area.obj
+cl /LD area.obj
+```
+
+- Without `-c -fobject-code` and `-nostdlib`, a program has FTLC's C library and FTLC's types: `long` has 8 bytes. Such a program, in C or C++,
+  can name DLLs on the command line: `ftlc-plugins main.c area.dll`. Declare a `long` of the DLL's as `int` there.
+- Without any `dllexport`, a DLL offers all its functions. With `-nostdlib -shared` it has the functions of FTLC's library that only compute, but
+  none for `wchar_t`, and no C++.
+- With `-nostdlib`, headers without functions can be included, such as `<stddef.h>`, `<stdint.h>` and `<limits.h>`. Others are refused, also in a
+  part that `#if` leaves out.
+- `DllMain` and variables of each thread work. C++ exceptions, `longjmp` and `__try` of Microsoft's compiler get through FTLC's functions.
+- FTLC's code uses the thread's slots 46 to 63 of `TlsAlloc`. If another part of the program has one of them already, a DLL of FTLC's isn't
+  loaded. With `.obj` files the program ends at its start.
+- Not there: `.obj` and `.lib` files on FTLC's command line, and programs or DLLs with Microsoft's C library in one step: `link` makes them.

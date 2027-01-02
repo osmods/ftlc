@@ -3,6 +3,7 @@
 // A shared library is known by its header, whatever its name. Something else named libX.so[.N] is a linker script, or
 // an error.
 bool is_library(const String& path) {
+    if (Ftl::Ftlx::windows) return path.ends_with(".dll") || path.ends_with(".DLL");
     if (Ftl::Ftlx::apple) return path.ends_with(".dylib") || path.ends_with(".tbd");
     struct stat st;
     char head[18] = {};
@@ -74,11 +75,13 @@ String read_script(StringView s, Vec<Pair<String, bool>>& found) {
 
 bool runtime_library(StringView n);
 #include "interop/shared/dylib.cpp"
+#include "interop/shared/dll.cpp"
 
 void read_library(const String& path) {
     if (Ftl::Ftlx::apple && is_library(path)) return read_dylib(path);
     for (const Ftl::Ftlx::Library& l : Ftl::Ftlx::dyn.libs)
         if (l.path == path) return;
+    if (Ftl::Ftlx::windows && is_library(path)) return read_dll(path);
     if (is_object_path(path) && read_object(path)) return;
     String f;
     if (!Ftl::read_regular_file(path, f)) Ftl::fatal("cannot read '%s'", path.c_str());
@@ -278,7 +281,7 @@ void find_libraries(Options& o) {
             continue;
         }
         for (const String& dir : dirs) {
-            String so = dir + "/" + (name.starts_with(':') ? name.substr(1) : "lib" + name + (Ftl::Ftlx::apple ? ".dylib" : ".so"));
+            String so = dir + "/" + (name.starts_with(':') ? name.substr(1) : Ftl::Ftlx::windows ? name + ".dll" : "lib" + name + (Ftl::Ftlx::apple ? ".dylib" : ".so"));
             if (Ftl::Ftlx::apple && !file_exists(so)) so = dir + "/lib" + name + ".tbd";
             bool archive = !name.starts_with(':') && file_exists(dir + "/lib" + name + ".a");
             if (is_library(so) && file_exists(so) && (prefer || !archive)) found = so;
