@@ -1,4 +1,8 @@
+assigned.c
+complex.c
 dl.c
 glibc.c
+own.c
 statics.c
+system.c
 va.c

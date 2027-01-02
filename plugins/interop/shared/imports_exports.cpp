@@ -118,16 +118,15 @@ static void gather_uses(const Stmt* s, Vec<const Func*>& calls, Vec<const Var*>&
 bool PluginParser::offers(StringView n) {
     if (ext().offered_.empty())
         for (const Ftlx::Library& l : Ftlx::dyn.libs)
-            for (const auto& [name, version] : l.defines) {
-                ext().offered_.insert(name);
-            }
+            for (const auto& [name, version] : l.defines) ext().offered_.insert(name);
     return ext().offered_.contains(String(n));
 }
 
 // Whether a function that is declared and not defined here may be another module's, although the C library has one of
 // its name: a linked library's, or in a library and a .o file whoever's is found. (Memory stays the runtime's: what
 // malloc hands out, free takes back.)
-bool PluginParser::not_c_library(StringView n) {
+bool PluginParser::not_c_library(const Func* f, StringView n) {
+    if (Ftlx::dyn.system) return !builtin_in_c(n) && !Ftlx::dyn.owns(n);
     return !Ftlx::dyn.none && (is_replaced(n) || (Ftlx::dyn.shared && !Ftlx::is_memory(n)));
 }
 bool PluginParser::is_replaced(StringView n) {
@@ -419,7 +418,14 @@ bool PluginParser::dynamic() {
         Func* f = prog_.funcs[i];
         if (x.imports.contains(f) || ext().exported_.contains(f)) continue;
         if (!f->body && (f->lazy || !f->referenced)) continue;  // (nobody has asked for it yet; its name takes time)
+        if (ext().wrapped_.contains(f)) continue;
         String n(interner().name(f->name));
+        if (Ftlx::dyn.system && !f->body && has_wrapper(n) && c_named(f) && !Ftlx::dyn.owns(n)) {
+            forward_to(f, rt_func("__ftl_x_s_" + n));
+            ext().wrapped_.insert(f);  // (not exported: what other modules call is the system's)
+            changed = true;
+            continue;
+        }
         // (glibc's <wchar.h> has C++ overloads with the C function's name: wchar_t* wcschr(...) __asm__("wcschr"))
         if (!f->body && lx_.asm_labels.contains(u64{f->name} << 32 | f->loc.line)) n = symbol_of(f);
         else if (!c_named(f)) {
@@ -529,8 +535,27 @@ Type* PluginParser::outside_type(Func* f) {
     ThinVec<Type*> ps(f->ty->params.begin() + isize(sret), f->ty->params.end());
     return func(f->ty->base, std::move(ps), true);
 }
+// The system's setjmp and its like return a second time, to where they were called: no function of ours may be between.
+// The one that is called gets the address as one more argument and jumps there. Its name tells FTLC what it does.
+Expr* PluginParser::call_returning_twice(Func* f, Vec<Expr*>& args, SrcLoc loc) {
+    if (!Ftlx::dyn.system || f->runtime || f->body || f->cls || in_runtime()
+        || args.size() != f->ty->params.size() || args.size() > 2)
+        return nullptr;
+    if (!IR::returns_twice(symbol_of(f))) return nullptr;
+    const u32 n = u32(args.size());
+    Vec<Type*> types(f->ty->params.begin(), f->ty->params.end());
+    types.push_back(long_type);
+    static constexpr const char* names[] = {"__ftlx_vfork", "__ftlx_setjmp", "__ftlx_sigsetjmp"};
+    static constexpr const char* text[] = {"jmp *%rdi", "jmp *%rsi", "jmp *%rdx"};
+    Func* jump = naked(names[n], f->ty->base, types, text[n], true);
+    jump->name = interner().intern(n == 0 ? "vfork" : n == 1 ? "setjmp" : "sigsetjmp");
+    jump->attrs |= FnAttr::Internal;  // (the name isn't the program's: others don't get it)
+    args.push_back(fn_word(f));
+    return call(jump, std::move(args), loc);
+}
 // A call of a variadic function another module may define: SysV needs to know the arguments' types.
 Expr* PluginParser::call_outside(Func* f, Vec<Expr*>& args, SrcLoc loc) {
+    if (Expr* c = call_returning_twice(f, args, loc)) return c;
     return defined_outside(f) ? call_through_pointer(func_address(f, loc), outside_type(f), args, loc) : nullptr;
 }
 bool PluginParser::defined_outside(const Func* f) {
@@ -538,6 +563,7 @@ bool PluginParser::defined_outside(const Func* f) {
     if (f->ty->variadic && f->c_runtime && !f->user_def && !f->cls && !in_runtime() && !Ftlx::dyn.libs.empty()
         && is_replaced(interner().name(f->name)))
         return true;
+    if (Ftlx::dyn.system && c_named(f) && Ftlx::dyn.owns(interner().name(f->name))) return false;  // (declared by the system's headers)
     // (what is compiled last, as destructors of thread_locals, finds the import's stub as its body)
     return Ftlx::dynamic_image && f->ty->variadic && !f->runtime && ((!f->body && !f->lazy) || ext().imports.contains(f))
         && (Ftlx::tables || !f->cls);

@@ -33,7 +33,7 @@ inline bool dynamic_image = false;  // what is written is linked with other file
 
 enum : u8 { ClsNone, ClsInteger, ClsSse, ClsSseUp, ClsX87, ClsMemory };
 
-// The program may assign stdin, stdout or stderr.
+// The program may assign stdin, stdout or stderr: calls/stdio.cpp.
 inline bool std_assigned = false;
 
 // Shared libraries.

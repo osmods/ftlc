@@ -71,16 +71,51 @@ struct PluginParser : Parser {
     bool order_statics();
     bool dynamic();
     UnorderedSet<const Func*> stateful_functions(UnorderedSet<const Func*>* direct = nullptr) const;
+    Expr* call_returning_twice(Func* f, Vec<Expr*>& args, SrcLoc loc);
     Expr* call_outside(Func* f, Vec<Expr*>& args, SrcLoc loc);
     bool defined_outside(const Func* f);
     Type* outside_type(Func* f);
     bool offers(StringView n);
-    static bool not_c_library(StringView n);
+    bool not_c_library(const Func* f, StringView n);
+    static bool builtin_in_c(StringView n);
+    static bool has_wrapper(StringView n);
+    int system_declares(const Entry* e) const;
+    Func* beside_builtin(Func* f, const Entry& was);
     String symbol_of(const Func* f) const;
     bool replace_runtime();
     static void visibility(const LexResult& lx, usize from);
     static bool is_replaced(StringView n);
-    // What the parts above do: here as if there were none of it.
+    // The system's C library: calls/system.cpp. Its printf and the like: calls/stdio.cpp. --own: calls/own.cpp.
+    bool system_variadic(const Func* f);  // a call of it needs the arguments' types
+    void forward_to(Func* f, Func* to);
+    bool system_entry();
+    bool use_system();
+    Expr* thread_object(SrcLoc loc);
+    void main_tls();
+    bool thread_exit();
+    bool no_libc();
+    bool no_main();
+    Expr* system_stdio(StringView name, Vec<Expr*>& args, SrcLoc loc);
+    static void find_assigned();
+    bool prepare_assigned();
+    Expr* assigned_stdio(StringView name, Vec<Expr*>& args, SrcLoc loc);
+    Expr* assigned_print(StringView name, SrcLoc loc);
+    bool stdio_call(StringView name, Vec<Expr*>& args, SrcLoc loc, Expr*& made);
+    const Var* state_of(const Func* f);
+    void own_check();
+    void use_own_memory();
+    bool stays_own(Func* f, const String& n);
+    // Complex numbers: complex_types/complex.cpp.
+    Func* complex_function(StringView name, SrcLoc loc);
+    const char* cplx_name(Type* part);
+    Type* cplx_plain(Type* t);
+    Type* runtime_tag(StringView name);
+    Func* complex_long(const Func* f, SrcLoc loc);
+    Expr* long_complex_builtin(StringView name, SrcLoc loc);
+    Expr* complex_make(Type* t, Expr* re, Expr* im, SrcLoc loc);
+    Expr* to_complex(Expr* e, Type* t);
+    StringView complex_runtime(StringView name, const Vec<Expr*>& args);
+    // What the parts for C++ do: here as if there were none of it.
     static String cxx_name(const Func*) { return {}; }
     static bool everywhere(const Func*) { return false; }
     static bool for_others(const Func*) { return false; }
@@ -100,17 +135,6 @@ struct PluginParser : Parser {
     static bool gnu_frame_table() { return false; }
     static Func* gnu_entry(Func* f, usize) { return f; }
     static Func* gnu_entry_common() { return nullptr; }
-    static bool prepare_assigned() { return false; }
-    static bool system_variadic(const Func*) { return false; }
-    static void find_assigned() {}
-    static void own_check() {}
-    static void use_own_memory() {}
-    static void main_tls() {}
-    static bool thread_exit() { return false; }
-    static bool no_main() { return false; }
-    static bool no_libc() { return false; }
-    static bool system_entry() { return false; }
-    static bool use_system() { return false; }
     struct State : Ftlx::ProgramExt {
         UnorderedMap<const StructDef*, signed char> plain_copies_;
         UnorderedMap<Func*, Func*> rests_;
@@ -126,11 +150,15 @@ struct PluginParser : Parser {
         UnorderedSet<const Var*> weak_vars_;
         Func* pop_ = nullptr;
         Vec<Func*> kept_;
-        bool dynamic_started_ = false;
+        bool dynamic_started_ = false, thread_tls_ = false, no_libc_started_ = false;
+        Func *main_ = nullptr, *begin_ = nullptr;
+        UnorderedSet<const Func*> settled_;
+        UnorderedMap<u32, Func*> complex_functions_;
         UnorderedSet<const void*> exported_;
         UnorderedSet<String> wanted_, offered_;
         UnorderedMap<const Func*, Pair<usize, usize>>
             built_;  // of a dispatcher: how many functions and base classes it was made for, + 1
+        UnorderedSet<const Func*> wrapped_;  // the declarations of what rt/system.c wraps
     };
     State& ext() const { return prog_.plugin.as<State>(); }
 };

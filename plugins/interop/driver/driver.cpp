@@ -3,6 +3,7 @@
 //   -freal-function-pointers  function pointers are code addresses
 //   -shared                   write a shared library; -Wl,-soname,NAME  -Wl,-rpath,DIR
 //   libX.so[.N], -lX          link against a shared library
+//   --libc=system, --own=...  the system's C library, and what of it stays FTLC's; -nostdlib  none
 //   -rdynamic                 with one of the above: export the program's functions and the C runtime's
 #include "interop/shared/elf.cpp"
 
@@ -14,10 +15,12 @@ constexpr const char* system_lib_dirs[] = {
 struct LinkArgs {
     Vec<String> files;
     bool export_all = false;
+    Vec<String> c_dirs;    // --libc=system: the system's
 };
 LinkArgs link_args;
 
 #include "interop/shared/libraries.cpp"
+#include "interop/calls/options.cpp"
 
 // Takes argv[i] (and what follows it) if it is one of ours.
 bool interop_option(Options& o, int, char** argv, int& i) {
@@ -30,19 +33,34 @@ bool interop_option(Options& o, int, char** argv, int& i) {
     }
     if (a == "-freal-function-pointers" || a == "-fno-real-function-pointers")
         return o.link.fn_addresses = a[2] == 'r', true;
-    return dyn_option(o, a);
+    return dyn_option(o, a) || libc_option(o, a);
 }
 
 // After all options are known: finds -lX as libX.so and settles the mode.
 void link_inputs(Options& o) {
     Ftl::Ftlx::Dynamic& d = Ftl::Ftlx::dyn;
     if (!Ftl::target_os_linux) return;
+    if (d.system) system_headers(o);
     if (o.compile_only || o.preprocess || o.syntax_only) {
-        d.shared = false;  // (as gcc does: libraries and -shared matter when linking)
+        // (as gcc does: libraries and -shared matter when linking)
+        d.shared = false;
         return;
     }
+    settle_own(d);
     for (const String& f : link_args.files) read_library(f);
     find_libraries(o);
+    if (d.none) {
+        // (-lgcc is usual here: its functions are built in)
+        std::erase_if(o.libs, [](const auto& l) { return l.second == "gcc"; });
+        if (d.system) Ftl::fatal("-nostdlib and --libc=system exclude each other");
+        if (!d.libs.empty() || !o.libs.empty()) Ftl::fatal("-nostdlib: linking libraries is not supported");
+        if (o.link.pie && !d.shared) Ftl::fatal("-nostdlib: -pie is not supported");
+        o.link.fn_addresses = true;
+        o.reactor = true;  // (FTLC's word for: main may be missing)
+    }
+    system_libraries(d);
+    Ftl::Plugin::whole.other_malloc =
+        d.system && !d.own_memory;  // the system's calloc knows which memory is zero already
     d.export_all = link_args.export_all && (o.link.fn_addresses || d.active());
     if (d.active())
         o.link.fn_addresses = Ftl::Ftlx::dynamic_image = true,
@@ -58,9 +76,9 @@ void check_flags(const LinkFlags& l) {
     if (l.fn_addresses && !Ftl::Ftlx::supported)
         Ftl::fatal("-freal-function-pointers is supported on x86-64 Linux only");
     if (!l.glibc_bridge) return;
-    if (Ftl::Ftlx::dynamic_image)
+    if (Ftl::Ftlx::dynamic_image || Ftl::Ftlx::dyn.none)
         Ftl::fatal(
-            "-fdlopen can't be used with -shared and shared libraries (a program linked with a shared library has dlopen without it)");
+            "-fdlopen can't be used with -shared, shared libraries, --libc=system or -nostdlib (a program linked with a shared library has dlopen without it)");
     if (l.fn_addresses) Ftl::fatal("-fdlopen can't be used with -freal-function-pointers");
 }
 

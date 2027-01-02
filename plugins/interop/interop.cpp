@@ -14,6 +14,12 @@
 //   shared/elf.cpp                           Writes what the system's loader needs: symbols, relocations, segments.
 //   shared/libraries.cpp                     Reads shared libraries and linker scripts.
 //   shared/public_names.inc                  The names of FTLC's C runtime that a program offers to its libraries.
+//   calls/system.cpp                         The system's C library (--libc=system), or none (-nostdlib).
+//   calls/headers.cpp                        Its headers: a function they declare is the system's.
+//   calls/own.cpp                            Functions that stay FTLC's with the system's C library (--own).
+//   calls/stdio.cpp                          printf and the like when stdin, stdout or stderr may be assigned.
+//   calls/options.cpp                        The options --libc=system and --own.
+//   complex_types/complex.cpp                Complex numbers as the system's C library has them.
 //   rt/                                      What is added to FTLC's C runtime.
 
 #include "interop/interop.h"
@@ -22,6 +28,11 @@
 #include "interop/function_pointers/static_data.cpp"
 #include "interop/function_pointers/function_pointers.cpp"
 #include "interop/shared/imports_exports.cpp"
+#include "interop/calls/system.cpp"
+#include "interop/calls/headers.cpp"
+#include "interop/calls/own.cpp"
+#include "interop/calls/stdio.cpp"
+#include "interop/complex_types/complex.cpp"
 #include "interop/shared/lower.cpp"
 #include "interop/shared/elf.cpp"
 #include "interop/driver/driver.cpp"
@@ -36,6 +47,7 @@ void topics() {
     Plugin::function_pointers.on = Ftlx::fn_addresses;
     Plugin::shared.on = Ftlx::dynamic_image;
     Plugin::calls.on = Ftlx::fn_addresses || Ftlx::dyn.foreign();
+    Plugin::library.on = Plugin::library.c_only = Ftlx::dyn.system;
 }
 
 constexpr Plugin::Hooks interop_hooks = {
@@ -54,20 +66,32 @@ constexpr Plugin::Hooks interop_hooks = {
     },
     .source = {
         .on = true,
-        .tokens = [](LexResult& lx, usize from, bool) { P::visibility(lx, from); },
+        .tokens = [](LexResult& lx, usize from, bool) {
+            P::visibility(lx, from);
+            one_c_library(lx);
+        },
     },
     .whole = {
         .on = true,
         .finish = [](Parser& p) { return P::of(p).prepare_module(); },
         .globals = IR::module_data,
         .functions = IR::entries,
-        .image = [](const Backend::LinkImage& img, const IR::Module& m, const Plugin::Image& i,
-                const std::function<u8*(u64)>& at) {
-            if (Ftlx::dynamic_image) Backend::dynamic_segment(img, m, i, at);
-        },
+        .image = Backend::dynamic_segment,
     },
     .calls = {
+        .target = [](Parser& p, Func* f, SrcLoc loc) {
+            if (!Ftlx::dyn.system || !f->c_runtime || f->cls || P::of(p).in_runtime() || !P::of(p).x87_ld()) return f;
+            Func* own = P::of(p).complex_long(f, loc);
+            return own ? own : f;
+        },
         .make = [](Parser& p, Func* f, Vec<Expr*>& args, SrcLoc loc) { return P::of(p).call_outside(f, args, loc); },
+        .builtin = [](Parser& p, StringView name, SrcLoc loc) {
+            Expr* e = P::of(p).assigned_print(name, loc);
+            return e ? e : P::of(p).long_complex_builtin(name, loc);
+        },
+        .stdio = [](Parser& p, StringView name, Vec<Expr*>& args, SrcLoc loc, Expr*& made) {
+            return P::of(p).stdio_call(name, args, loc, made);
+        },
     },
     .function_pointers = {
         .put = [](Parser& p, Var* in, u32 offset, i64 id) { P::of(p).put_fn(in, offset, id); },
@@ -100,9 +124,36 @@ constexpr Plugin::Hooks interop_hooks = {
         .declared = [](Parser& p, Var* v, u32 ns, bool, bool local) {
             local ? P::of(p).note_extern(v, ns) : P::of(p).note_global(v);
         },
-        .elsewhere = [](Parser&, const Func*, StringView n) { return P::not_c_library(n); },
+        .elsewhere = [](Parser& p, const Func* f, StringView n) { return P::of(p).not_c_library(f, n); },
+        .thread_object = [](Parser& p, SrcLoc loc) { return P::of(p).thread_object(loc); },
         .address = [](IR::Lowerer& l, i64 id) { return static_cast<IR::PluginLowerer&>(l).outside_addr(id); },
         .live = Backend::mark_kept,
+    },
+    .library = {
+        .unit = [](bool cxx, bool, Vec<String>*, String& macros) { system_unit(cxx, macros); },
+        .predefined = [](Preprocessor&) {},
+        .unseen = unseen_macro,
+        .builtin_function = [](Parser&, StringView, SrcLoc) -> Func* { return nullptr; },
+        .owns = [](const Parser& p, const Entry* e) { return static_cast<const P&>(p).system_declares(e) > 0; },
+        .beside = [](Parser& p, Func* f, const Entry& was) { return P::of(p).beside_builtin(f, was); },
+        .ordering_kind = [](const Parser& p, const Type* t) { return p.ordering_kind(t); },
+        .ordering_in = [](Parser&, Expr* e) { return e; },
+        .ordering_out = [](Parser&, Expr* e, Type*) { return e; },
+    },
+    .complex_types = {
+        .on = true,
+        .is = [](const Type* t) { return complex(t) != ComplexKind::No; },
+        .type = [](Parser& p, Type* part) -> Type* {
+            const char* name = P::of(p).cplx_name(part);
+            return name ? P::of(p).runtime_tag(name) : nullptr;
+        },
+        .make = [](Parser& p, Type* t, Expr* re, Expr* im, SrcLoc loc) {
+            return P::of(p).complex_make(t, re, im, loc);
+        },
+        .convert = [](Parser& p, Expr* e, Type* t) { return P::of(p).to_complex(e, t); },
+        .function = [](Parser& p, StringView name, const Vec<Expr*>& args) {
+            return P::of(p).complex_runtime(name, args);
+        },
     },
 };
 

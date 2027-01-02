@@ -450,8 +450,19 @@ template <class ImageAt> struct DynamicSegment {
     }
 };
 
+// -nostdlib: the program starts at the user's _start.
+static void own_entry(const IR::Module& m, Vec<u8>& head, u64 text) {
+    const isize start = ext(m).start;
+    const IR::Function* f = start < 0 ? nullptr : ext(m).fns[usize(start)];
+    if (!f || f->text_pos < 0) fatal("internal: '_start' was not written");
+    const u64 entry = text + u64(f->text_pos);
+    std::memcpy(&head[24], &entry, 8);
+}
+
 static void dynamic_segment(
     const LinkImage& img, const IR::Module& m, const DynamicImage& x, const std::function<u8*(u64)>& image_at) {
+    if (Ftlx::dyn.none && !Ftlx::dyn.shared) own_entry(m, x.head, x.image_base + x.text_off);
+    if (!Ftlx::dynamic_image) return;
     DynamicSegment<const std::function<u8*(u64)>&>{img, m, x, image_at}.write();
 }
 }

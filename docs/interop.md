@@ -20,6 +20,10 @@ The examples below call it `ftlc-plugins`. Without the options on this page it c
 | `libX.so`, `-lX` | Links with a shared library |
 | `-rdynamic` | Offers the program's functions to libraries it opens with `dlopen` |
 | `-fvisibility=hidden`, `-Wl,-soname,NAME`, `-Wl,-rpath,DIR` | As with gcc |
+| `--libc=system` | Uses the system's C library (glibc) |
+| `--own=NAMES` | With `--libc=system`: these functions stay FTLC's |
+| `-nostdlib` | No C library and no startup code |
+| `-ffreestanding` | `__STDC_HOSTED__` is 0 |
 
 ## Function pointers
 
@@ -72,3 +76,55 @@ ftlc-plugins greeting.c -L. -lgreet -Wl,-rpath,. -o greeting && ./greeting     #
 - `dlclose` unloads nothing. `#pragma GCC visibility` has no effect; the attribute does, except on
   members of classes.
 - A library can replace most functions of the C library for the program, but not `malloc` and its family.
+
+## The C library
+
+With `--libc=system` the code uses glibc instead of FTLC's C library: its headers in `/usr/include` and its functions. A library built that
+way can be used by programs of gcc:
+
+```c
+// sum.c
+#include <stdio.h>
+void print_sum(int n, const int* v) {
+    int s = 0;
+    for (int i = 0; i < n; i++) s += v[i];
+    printf("sum %d\n", s);
+}
+```
+
+```c
+// use_sum.c
+void print_sum(int n, const int* v);
+int main(void) { print_sum(3, (int[]){1, 2, 3}); }
+```
+
+```sh
+ftlc-plugins --libc=system -shared sum.c -o libsum.so
+gcc use_sum.c ./libsum.so -o use_sum && ./use_sum     # sum 6
+```
+
+Which one for a shared library?
+
+- Used by programs of other compilers: `--libc=system`.
+- Used only by FTLC's programs: the default, which uses the C library inside the program.
+- It only computes: `-nostdlib` works everywhere.
+
+What `--libc=system` means:
+
+- All functions of the C library are glibc's. Only what gcc builds in as well, such as `strlen` and `memcpy`, is still compiled into the
+  program.
+- All C and C++ files of a program need the option, also when they are compiled with `-c`. Files with different C libraries are refused.
+- The headers have to be installed: the package is called `libc6-dev` or `glibc-devel`.
+- FTLC's C++ library stays FTLC's, on top of glibc, with its own `std::jmp_buf` and `std::fpos_t`.
+- `-D_FORTIFY_SOURCE=N` has no effect: glibc's checks are written for gcc.
+
+Keeping some of FTLC's functions with `--libc=system`:
+
+- `--own=printf,strtod` keeps these two. Their text is written through glibc, so the order of the output stays right. The locale's decimal
+  point isn't used.
+- `--own=memory` keeps `malloc` and its family, for the whole program. Not with `-shared`. A thread started by other code that only frees
+  memory keeps up to 0.5 MB per block size when it ends.
+- Functions that share data with others (files, threads, locale) are refused with a message.
+
+Limits: `-nostdlib` can't be combined with libraries on the command line or with `-pie`. With `--libc=system`, `std::cin` may hold one
+character that `scanf` or `getchar` then miss.

@@ -6,10 +6,17 @@ bool is_library(const String& path) {
     struct stat st;
     char head[18] = {};
     if (stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode))
-        if (FILE* f = std::fopen(path.c_str(), "rb")) {
-            const usize n = std::fread(head, 1, sizeof head, f);
-            std::fclose(f);
-            if (n == sizeof head && !std::memcmp(head, "\x7f" "ELF", 4) && head[16] == 3 && !head[17]) return true;
+        if (const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+            fd >= 0) {  // (not stdio: that reads all of a source file for these few bytes)
+            const isize n = ::read(fd, head, sizeof head);
+            ::close(fd);
+            if (n == isize(sizeof head)
+                && !std::memcmp(head,
+                    "\x7f"
+                    "ELF",
+                    4)
+                && head[16] == 3 && !head[17])
+                return true;
         }
     StringView base = StringView(path).substr(path.rfind('/') + 1);
     return base.ends_with(".so") || base.contains(".so.");
