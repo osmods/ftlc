@@ -11,14 +11,15 @@ struct PeSection {
 
 void write_pe(
     const char* path, const LinkImage& img, const IR::Module& m, u64 base, Vec<PeSection> sections,
-    const Vec<u64>& glob_addr, const Vec<Pair<const char*, String>>& debug
+    const Vec<u64>& glob_addr, const Vec<Pair<const char*, String>>& debug, Vec<u64>& words, const Plugin::PeImage& x
 ) {
     constexpr u32 file_align = 512, sect_align = 4096;
     auto round_up = [](u64 v, u64 a) { return (v + a - 1) / a * a; };
     auto next_addr = [&] { return round_up(sections.back().addr + sections.back().size, sect_align); };
     u64 tables_addr = next_addr();
     u32 tables_rva = u32(tables_addr - base);
-    String tables((img.imports.size() + 1) * 20, '\0');
+    const usize libraries = img.imports.size() + x.binds.size();
+    String tables((libraries + 1) * 20, '\0');
     auto here = [&] { return tables_rva + u32(tables.size()); };
     auto put32 = [](String& o, usize at, u32 v) { std::memcpy(o.data() + at, &v, 4); };
     auto text = [&](StringView s) {
@@ -48,9 +49,26 @@ void write_pe(
             if (at >= s.addr && at < s.addr + s.bytes.size())
                 std::memcpy(const_cast<char*>(s.bytes.data()) + (at - s.addr), names.data(), names.size() * 8);
     }
+    UnorderedMap<StringView, u32> dlls;
+    for (usize k = 0; k < x.binds.size(); ++k) {  // (each word is a table of its own, where it stands)
+        const auto& b = x.binds[k];
+        const usize entry = 20 * (img.imports.size() + k);
+        auto [dll, fresh] = dlls.emplace(b.library, 0);
+        if (fresh) dll->second = text(b.library);
+        tables.append(tables.size() % 2, '\0');
+        const u64 name = here();
+        tables.append(2, '\0'), text(b.symbol);
+        tables.append((8 - tables.size() % 8) % 8, '\0');
+        put32(tables, entry, here()), put32(tables, entry + 12, dll->second), put32(tables, entry + 16, u32(b.at - base));
+        put_le(tables, name), put_le(tables, u64{0});
+        for (const PeSection& s : sections)
+            if (b.at >= s.addr && b.at < s.addr + s.bytes.size())
+                std::memcpy(const_cast<char*>(s.bytes.data()) + (b.at - s.addr), &name, 8);
+    }
     u32 exports = 0, exports_size = 0;
-    if (!img.exports.empty()) {
+    if (!img.exports.empty() || !x.exports.empty()) {
         Vec<Pair<String, u32>> sorted = img.exports;
+        for (const auto& e : x.exports) sorted.push_back({e.symbol, u32(e.at - sections[0].addr)});
         sort(sorted);
         tables.append((4 - tables.size() % 4) % 4, '\0');
         u32 n = u32(sorted.size());
@@ -68,12 +86,42 @@ void write_pe(
             u16 ordinal = u16(k);
             std::memcpy(tables.data() + ordinals + 2 * k, &ordinal, 2);
         }
-        u32 at = text(StringView(path).substr(StringView(path).find_last_of("/\\") + 1));
+        u32 at = text(!x.name.empty() ? StringView(x.name) : StringView(path).substr(StringView(path).find_last_of("/\\") + 1));
         put32(tables, dir + 12, at);
         exports_size = here() - exports;
     }
-    u32 imports_size = u32(20 * (img.imports.size() + 1));
+    u32 imports_size = u32(20 * (libraries + 1));
     sections.push_back({".idata", tables_addr, tables, tables.size(), 0x40000040});
+    String unwind;  // for each part of the code its begin, its end and where its description is; then those
+    u32 unwind_rva = 0;
+    if (!x.unwind.empty()) {
+        unwind_rva = u32(next_addr() - base);
+        unwind.resize(12 * x.unwind.size());
+        for (usize k = 0; k < x.unwind.size(); ++k) {
+            const auto& u = x.unwind[k];
+            put32(unwind, 12 * k, u32(u.from - base)), put32(unwind, 12 * k + 4, u32(u.to - base));
+            put32(unwind, 12 * k + 8, unwind_rva + u32(unwind.size()));
+            unwind.append(reinterpret_cast<const char*>(u.info.data()), u.info.size());
+        }
+        sections.push_back({".pdata", next_addr(), unwind, unwind.size(), 0x40000040});
+    }
+    String fixups;  // for each page with such words: its address, the size, 2 bytes for each word
+    u32 fixups_rva = 0;
+    if (img.pie) {
+        sort(words);
+        words.erase(std::unique(words.begin(), words.end()), words.end());
+        for (usize k = 0; k < words.size();) {
+            const u64 page = words[k] & ~u64{sect_align - 1};
+            const usize start = fixups.size();
+            put_le(fixups, u32(page - base)), put_le(fixups, u32{0});
+            for (; k < words.size() && words[k] - page < sect_align; ++k) put_le(fixups, u16(0xA000 | (words[k] - page)));
+            if (fixups.size() % 4) put_le(fixups, u16{0});
+            put32(fixups, start + 4, u32(fixups.size() - start));
+        }
+        if (fixups.empty()) put_le(fixups, u32{0}), put_le(fixups, u32{8});
+        fixups_rva = u32(next_addr() - base);
+        sections.push_back({".reloc", next_addr(), fixups, fixups.size(), 0x42000040});
+    }
     String strings(4, '\0'), symbols;
     Vec<String> long_names;
     long_names.reserve(debug.size());
@@ -83,7 +131,7 @@ void write_pe(
         sections.push_back({long_names.back(), next_addr(), bytes, bytes.size(), 0x42000040});
     }
     u32 n_symbols = 0;
-    if (img.debug || img.symbols || debug_env().syms)
+    if ((img.debug && !(Plugin::shared.on && Plugin::shared.frame_rows)) || img.symbols || debug_env().syms)
         for (const Function* f : m.funcs) {
             if (f->text_pos < 0) continue;
             put_le(symbols, u32{0}), put_le(symbols, u32(strings.size()));
@@ -114,15 +162,18 @@ void write_pe(
     u32 data_size = 0;
     for (usize k = 1; k < sections.size(); ++k) data_size += u32(round_up(sections[k].bytes.size(), file_align));
     put(u16{0x8664}, u16(sections.size()), u32{0}, tail ? u32(end) : 0u, n_symbols, u16{240},
-        u16{0x23});
-    put(u16{0x20b}, u16{1}, u32(img.code_size), data_size, u32{0}, u32(sections[0].addr - base),
+        u16((img.pie ? 0x22 : 0x23) | (x.library ? 0x2000 : 0)));
+    put(u16{0x20b}, u16{1}, u32(img.code_size), data_size, u32{0}, x.library ? x.entry ? u32(x.entry - base) : 0u : u32(sections[0].addr - base),
         u32(sections[0].addr - base));
     put(base, sect_align, file_align, u16{6}, u16{2}, u16{0}, u16{0}, u16{6}, u16{2}, u32{0},
         u32(next_addr() - base), u32(headers), u32{0});
-    put(u16{windows_gui ? u16{2} : u16{3}}, u16{0x8100}, windows_stack_reserve, u64{65536}, u64{1} << 20, u64{4096}, u32{0},
+    put(u16{windows_gui ? u16{2} : u16{3}}, u16(img.pie ? 0x8160 : 0x8100), windows_stack_reserve, u64{65536}, u64{1} << 20, u64{4096}, u32{0},
         u32{16});
-    put(exports, exports_size, img.imports.empty() ? 0u : tables_rva, img.imports.empty() ? 0u : imports_size);
+    put(exports, exports_size, libraries ? tables_rva : 0u, libraries ? imports_size : 0u);
     head.resize(pe_at + 24 + 240, '\0');
+    if (unwind_rva) put32(head, pe_at + 24 + 112 + 8 * 3, unwind_rva), put32(head, pe_at + 24 + 116 + 8 * 3, u32(12 * x.unwind.size()));
+    if (fixups_rva) put32(head, pe_at + 24 + 112 + 8 * 5, fixups_rva), put32(head, pe_at + 24 + 116 + 8 * 5, u32(fixups.size()));
+    if (x.tls) put32(head, pe_at + 24 + 112 + 8 * 9, u32(x.tls - base)), put32(head, pe_at + 24 + 116 + 8 * 9, 40);
     if (iat_hi)
         put32(head, pe_at + 24 + 112 + 8 * 12, u32(iat_lo - base)),
             put32(head, pe_at + 24 + 116 + 8 * 12, u32(iat_hi - iat_lo));
