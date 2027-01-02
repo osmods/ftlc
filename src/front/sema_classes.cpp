@@ -2743,6 +2743,7 @@ Type* Parser::class_body(Type* st, u32 name) {
     auto layout_round = [&](u32 o, u64 a) -> u32 { return u32(layout_add(o, a - 1) & ~(a - 1)); };
     bool in_bits = false;
     u8 bit_group = 0;
+    u32 whole_unit = 0, whole_left = 0;  // with Plugin::c_types.whole_bit_units: the bytes of the last bit-field's type, and its free bits
     auto end_bits = [&] {
         if (!in_bits) return;
         off = layout_add(0, (bit_pos + 7) / 8);
@@ -4315,6 +4316,29 @@ Type* Parser::class_body(Type* st, u32 name) {
                     fatal(toks_[alignas_tok_].loc(), "'alignas' cannot be applied to a bit-field");
                 u32 unit = ft->size * 8;
                 if (!fname && cxx()) sd->unnamed_bits.push_back({u32(sd->fields.size()), w});
+                if (Plugin::c_types.on && Plugin::c_types.whole_bit_units && w <= unit) {
+                    const u32 unit_align = declarator_packed_ ? 1 : al(ft);
+                    if (!in_bits) whole_unit = 0;
+                    in_bits = true;
+                    if (w == 0) {
+                        if (whole_unit && sd->is_union) union_size = max(union_size, ft->size);
+                        else if (whole_unit) off = layout_round(off, unit_align), align = max(align, unit_align);
+                        whole_unit = 0, ++bit_group;
+                    } else {
+                        if (sd->is_union || whole_unit != ft->size || whole_left < w) {
+                            off = layout_add(sd->is_union ? 0 : layout_round(off, unit_align), ft->size);
+                            whole_unit = ft->size, whole_left = unit;
+                            if (!sd->is_union) align = max(align, unit_align);
+                        }
+                        Field fl{fname, ft, off - ft->size, bdflt};
+                        fl.bit_width = u8(w), fl.bit_offset = u8(unit - whole_left);
+                        if (fname) push_bit_field(sd, fl, ds.is_const, fvol, is_mutable || ds.is_mutable), sd->fields.back().bit_group = bit_group;
+                        whole_left -= w;
+                        if (sd->is_union) union_size = max(union_size, ft->size);
+                    }
+                    bit_pos = u64{off} * 8;
+                    continue;
+                }
                 if (!in_bits) bit_pos = u64{off} * 8;
                 in_bits = true;
                 if (sd->is_union) bit_pos = 0;
