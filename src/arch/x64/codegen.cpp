@@ -417,7 +417,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         if (!ssp_level_ || !ssp_fail_ || f_.name == "__ftl_ssp_init") return false;
 #if defined(FTL_OS_WINDOWS)
         if (f_.is_runtime
-            && (f_.name == target_start_hook || f_.name == "__ftl_win_set_tcb" || f_.name == "__ftl_host_thread"
+            && (f_.name == target_start_hook || f_.name == "__ftl_host_slots" || f_.name == "__ftl_win_set_tcb" || f_.name == "__ftl_host_thread"
                 || f_.name == "__ftl_host_attach"))
             return false;
 #endif
@@ -9014,10 +9014,18 @@ static void emit_relocate(Image& img) {
 static void emit_start(Image& img, const Module& m, bool stack_protector) {
     Function* exit_fn = find_function(m, "__ftl_exit");
     if constexpr (target_os_windows) {
-        for (u8 b : {0x48, 0x83, 0xEC, 0x28, 0xDB, 0xE3, 0xBF})
+        for (u8 b : {0x48, 0x83, 0xEC, 0x28, 0xDB, 0xE3})
             img.a.byte(b);
-        img.add_abs({u32(img.a.pos()), img.link.tcb, 0, false});
-        img.a.u32le(0);
+        if (img.link.pie) {
+            img.a.rip_rel = true;
+            img.a.lea(RDI, Mem{NoReg, NoReg, 1, 0});
+            img.a.rip_rel = false;
+            img.add_abs({u32(img.a.last_abs_disp), img.link.tcb, 0, false, false, false, false, false, true});
+        } else {
+            img.a.byte(0xBF);
+            img.add_abs({u32(img.a.pos()), img.link.tcb, 0, false});
+            img.a.u32le(0);
+        }
         img.add_call(img.a.call(), find_function(m, target_start_hook.data()));
         img.a.mov_rm(RDI, Mem{RAX, NoReg, 1, 0}, false);
         img.a.mov_rm(RSI, Mem{RAX, NoReg, 1, 8}, true);

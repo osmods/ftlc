@@ -1412,7 +1412,7 @@ Expr* e = expression();
                     if (t->is_enum)
                         for (Type* c :
                              {bool_type, char_type, uchar_type, short_type, ushort_type, int_type, uint_type,
-                              long_type, ulong_type, schar_type, llong_type, ullong_type, char8_type, char16_type,
+                              long_type, ulong_type, program_long, program_ulong, schar_type, llong_type, ullong_type, char8_type, char16_type,
                               char32_type, wchar_type})
                             if (c && c->kind == t->kind && c->alt == t->alt && c->chr == t->chr) base = c;
                     if (t->is_enum && unsigned_enums_.contains(Types::unqual(t))) base = t->size == 8 ? ulong_type : uint_type;
@@ -1446,7 +1446,8 @@ Expr* e = expression();
         if (saw_short)
             base = is_unsigned ? ushort_type : short_type;
         else if (longs)
-            base = longs > 1 ? (is_unsigned ? ullong_type : llong_type) : is_unsigned ? ulong_type : long_type;
+            base = longs > 1 ? (is_unsigned ? ullong_type : llong_type)
+                 : in_runtime() ? (is_unsigned ? ulong_type : long_type) : is_unsigned ? program_ulong : program_long;
         else if (ints || is_unsigned || is_signed)
             base = is_unsigned ? uint_type : int_type;
         else if (saw_complex)
@@ -2228,7 +2229,7 @@ Type* Parser::enum_spec(StructDef* owner) {
                 if (u->kind != prior->kind || u->alt != prior->alt || u->chr != prior->chr || u->bitw != prior->bitw) {
                     const Type* was = prior;
                     for (const Type* c : {bool_type, char_type, uchar_type, schar_type, short_type, ushort_type,
-                                          int_type, uint_type, long_type, ulong_type, llong_type, ullong_type,
+                                          int_type, uint_type, long_type, ulong_type, program_long, program_ulong, llong_type, ullong_type,
                                           char8_type, char16_type, char32_type, wchar_type})
                         if (c && c->kind == prior->kind && c->alt == prior->alt && c->chr == prior->chr) {
                             was = c;
@@ -2458,7 +2459,7 @@ Type* Parser::enum_spec(StructDef* owner) {
         if (Cuda::on() && !name && enum_at > 0 && toks_[enum_at - 1].kind == Tok::KwTypedef && is(Tok::Ident))
             enums_[enum_ty].typedef_name = scope_prefix().append(interner().name(peek().sym));
 #endif
-        if (!cxx() && !fixed && enum_ty == int_type && !any_negative) enum_ty = uint_type;
+        if (!cxx() && !fixed && enum_ty == int_type && !any_negative && !Plugin::c_types.int_enums) enum_ty = uint_type;
         if (!cxx() && !fixed && !in_runtime() && !consts.empty()) {
             Type* d = c_forward ? c_forward : arena().make<Type>();
             Type *pc = c_forward ? c_forward->ptr_cache : nullptr, *uq = c_forward ? c_forward->unq : nullptr;
