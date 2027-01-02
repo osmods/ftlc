@@ -42,6 +42,14 @@ Expr* PluginParser::gnu_exc_alloc(Var* p, Type* t, SrcLoc loc) {
             ptr(t)));
 }
 Expr* PluginParser::gnu_thrown(Var* p, Type* t, SrcLoc loc) {
+    // FTLC's own code has these two: the library throws its own.
+    if (t->is_struct() && !t->sd->user_class && !t->sd->tmpl && !t->sd->spec_of) {
+        const StringView n = interner().name(t->sd->name);
+        const char* const by = n == "bad_alloc" ? "_ZSt17__throw_bad_allocv"
+            : n == "bad_array_new_length"       ? "__cxa_throw_bad_array_new_length"
+                                                : nullptr;
+        if (by) return comma(gnu_call("__cxa_free_exception", void_type, {ptr(void_type)}, {cast(var_ref(p, loc), ptr(void_type))}, loc), gnu_bad(by, loc));
+    }
     Expr* drop = int_lit(0, ptr(void_type), loc);
     if (t->is_owning() || (t->is_struct() && full_dtor(t))) {
         Func*& known = ext().gnu_drops_[type_key(t)];

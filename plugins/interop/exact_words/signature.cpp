@@ -98,11 +98,16 @@ ExprPieces PluginParser::read_primary() {
     if (accept(Tok::KwNullptr)) return text_piece("LDnE");  // (clang: LDn0E)
     if (accept(Tok::LParen)) {
         if (is_type_start(0)) {  // (T)x
+            const usize at = pos_;
             Type* to = type_name();
-            if (!accept(Tok::RParen)) return not_understood();
-            r = text_piece("cv");
-            r.emplace_back().type = to;
-            return append_pieces(r, read_unary()), r;
+            // ((A<T>::value && ...) begins like one)
+            const bool value = toks_[at].kind != Tok::KwTypename && to->kind == TypeKind::Dep && to->dep() && to->dep()->op == DepOp::Member;
+            if (!value && accept(Tok::RParen)) {
+                r = text_piece("cv");
+                r.emplace_back().type = to;
+                return append_pieces(r, read_unary()), r;
+            }
+            pos_ = at;
         }
         Override gt(ext().no_gt_, false);
         r = read_comma();
@@ -156,7 +161,7 @@ ExprPieces PluginParser::read_primary() {
         pos_ = at;
     }
     // Through a namespace g++ writes the function's name alone (clang writes the namespace).
-    if (k && !in_std && peek(k + 1).kind == Tok::LParen) {
+    if (k && (peek(k + 1).kind == Tok::LParen || peek(k + 1).kind == Tok::Lt)) {
         u32 ns = 0;
         bool found = true;
         for (usize j = 0; j < k; j += 2) {
@@ -165,19 +170,20 @@ ExprPieces PluginParser::read_primary() {
             if (found) ns = u32(n->value);
         }
         e = found ? lookup_in(ns, peek(k).sym, false) : nullptr;
-        if (!e) return not_understood();
+        if (!e && !in_std && peek(k + 1).kind == Tok::LParen) return not_understood();
     }
     if (peek(k).kind == Tok::Ident
-        && (in_std ? interner().name(peek(2).sym) == "declval"
-                   : (!e || e->kind == EntryKind::Func
-                         || (e->kind == EntryKind::Template && !static_cast<TemplateDef*>(e->p)->is_class)))) {
+        && ((in_std && interner().name(peek(2).sym) == "declval")
+            || ((!k || e) && (!e || e->kind == EntryKind::Func
+                         || (e->kind == EntryKind::Template && !static_cast<TemplateDef*>(e->p)->is_class))))) {
         r = text_piece(sized_name(interner().name(peek(k).sym)));
         pos_ += k + 1;
-        if (is(Tok::Lt)) {
+        const bool with = is(Tok::Lt);
+        if (with) {
             auto& p = r.emplace_back();
             p.args = parse_template_arg_list(nullptr), p.with = true;
         }
-        return is(Tok::LParen) ? r : not_understood();
+        return with || is(Tok::LParen) ? r : not_understood();  // (without a call: a variable template's value)
     }
     const bool named = accept(Tok::KwTypename);
     if (!named && !is_type_start(0)) return not_understood();

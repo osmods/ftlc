@@ -133,7 +133,7 @@ static void module_data(Module& mod, Program& prog) {
     }
     if (Ftlx::dynamic_image) variables(mod, prog);
     ext(mod).start = x.start;
-    ext(mod).weak = x.weak, ext(mod).hidden = x.hidden;
+    ext(mod).weak = x.weak, ext(mod).hidden = x.hidden, ext(mod).two_in_one = x.two_in_one;
     if (Ftlx::dyn.unit) ext(mod).inside = compiled_in(prog);
     if (x.start >= 0 && seen.insert(x.fns[usize(x.start)]).second) roots.push_back(x.fns[usize(x.start)]);
     for (const auto& [name, k] : x.exports) {

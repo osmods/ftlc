@@ -38,16 +38,22 @@ struct ForeignLink {
     Vec<Input> inputs;
     Vec<u8> text;  // of all of them; stands behind the program's
     u32 text_align = 16;
+    i32 own_pair = -1;
     UnorderedMap<StringView, Definition> names;
     UnorderedMap<u64, usize> fn_at;  // place in the text -> its number in ext(m).fns
-    UnorderedMap<StringView, i32> got, got_tls, got_pair;
+    // The words that code reads an address from: one for each name, or place of a thing without one. (Code names such a
+    // word in two halves, its page and the place there, so both must mean the same one.)
+    using Word = std::tuple<StringView, u8, i64, u64>;
+    static Word word_of(const auto& n, const Target& t) {
+        return n.key.empty() ? Word({}, u8(t.kind), t.index, t.at) : Word(n.key, 0, 0, 0);
+    }
+    OrderedMap<Word, i32> got, got_offset, got_pair;
     UnorderedMap<StringView, u64> stubs;
     UnorderedMap<StringView, Vec<const Input*>> missing;
     UnorderedSet<StringView> groups;
-    i32 own_pair = -1;
 #if defined(FTL_ARCH_A64)
-    UnorderedMap<StringView, i32> descriptors;
-    UnorderedMap<StringView, u32> small_at;
+    OrderedMap<Word, i32> descriptors;
+    OrderedMap<Word, u32> small_at;
     i32 small = -1;
     // gcc's -fpic and -fpie (not -fPIC, -fPIE) want all such words in one table.
     i32 small_got() {
@@ -55,8 +61,8 @@ struct ForeignLink {
         return small;
     }
     u32 small_got_of(const auto& n, const Target& t) {
-        auto [it, fresh] = small_at.try_emplace(n.key, 0);
-        if (!fresh && !n.key.empty()) return it->second;
+        auto [it, fresh] = small_at.try_emplace(word_of(n, t), 0);
+        if (!fresh) return it->second;
         Global& g = m.globals[small_got()];
         const u32 at = g.size;  // (the first word stays empty)
         g.size += 8, g.data.resize(g.size, 0);
@@ -66,8 +72,8 @@ struct ForeignLink {
     }
     // {a function, its argument}: filled in by the loader
     i32 descriptor(const auto& n, const Target& t) {
-        auto [it, fresh] = descriptors.try_emplace(n.key, -1);
-        if (!fresh && !n.key.empty()) return it->second;
+        auto [it, fresh] = descriptors.try_emplace(word_of(n, t), -1);
+        if (!fresh) return it->second;
         const i32 g = it->second = words(".got.tls", 2);
         Ftlx::Slot s;
         s.symbol = n.out ? String(n.key) : String(), s.global = g, s.offset = 0, s.kind = s.TlsDescriptor;
@@ -427,15 +433,12 @@ struct ForeignLink {
         return {{}, false, nullptr, s.name};  // (null)
     }
     i32 got_of(const Named& n, const Target& t) {
-        auto fill = [&](i32 g) {
-            if (n.out) outside(g, 0, n.key, 0, Ftlx::Slot::Address);
-            else address(g, 0, t, 0);
-            return g;
-        };
-        if (n.key.empty()) return fill(words(".got", 1));
-        auto [it, fresh] = got.try_emplace(n.key, -1);
-        if (fresh) it->second = fill(words(".got", 1));
-        return got[n.key];
+        auto [it, fresh] = got.try_emplace(word_of(n, t), -1);
+        if (!fresh) return it->second;
+        const i32 g = it->second = words(".got", 1);
+        if (n.out) outside(g, 0, n.key, 0, Ftlx::Slot::Address);
+        else address(g, 0, t, 0);
+        return g;
     }
     // Code that calls or names a function of a library directly gets a jump to it. That one's address is the function's
     // in the whole program if the code may compare it.
@@ -513,13 +516,15 @@ struct ForeignLink {
         i32 offset_word() {  // has that distance
             own_tls(
                 "a thread-local variable of a library, or in one: compile it with -fPIC -ftls-model=global-dynamic");
-            const i32 g = l.words(".got.tls", 1);
+            auto [it, fresh] = l.got_offset.try_emplace(word_of(n, t), -1);
+            if (!fresh) return it->second;
+            const i32 g = it->second = l.words(".got.tls", 1);
             l.fix({Target::Data, g, 0}, Fix::TpOff64, t, 0, &e.path);
             return g;
         }
         i32 module_pair() {  // {module, offset}
-            auto [it, fresh] = l.got_pair.try_emplace(n.key.empty() ? StringView() : n.key, -1);
-            if (!fresh && !n.key.empty()) return it->second;
+            auto [it, fresh] = l.got_pair.try_emplace(word_of(n, t), -1);
+            if (!fresh) return it->second;
             const i32 g = it->second = l.words(".got.tls", 2);
             if (n.out) {
                 l.outside(g, 0, n.key, 0, Ftlx::Slot::TlsModule), l.outside(g, 8, n.key, 0, Ftlx::Slot::TlsOffset);

@@ -100,13 +100,14 @@ struct PluginParser : Parser {
     bool offers(StringView n);
     bool not_c_library(const Func* f, StringView n);
     bool replace_runtime();
-    static void visibility(const LexResult& lx, usize from);
+    static void visibility(const LexResult& lx, usize from, bool cxx);
     static bool is_replaced(StringView n);
     // The system's C library: calls/system.cpp. Its printf and the like: calls/stdio.cpp. --own: calls/own.cpp.
     bool system_variadic(const Func* f);  // a call of it needs the arguments' types
     void forward_to(Func* f, Func* to);
     bool system_entry();
     bool use_system();
+    Expr* thread_object(SrcLoc loc);
     void main_tls();
     bool thread_exit();
     bool no_libc();
@@ -228,7 +229,7 @@ struct PluginParser : Parser {
     Var* gnu_type(Type* c);
     Var* gnu_type_info(Type* t);
     Expr* gnu_typeid(Type* t, Type* as, SrcLoc loc);
-    Expr* gnu_bad_typeid(SrcLoc loc);
+    Expr* gnu_bad(const char* symbol, SrcLoc loc);
     Expr* gnu_cast(Type* from, Type* to, Var* p);
     void gnu_member_call(Expr* b, Type* mt);
     Expr* gnu_member_cast(Expr* e, Type* to, i64 delta);
@@ -413,7 +414,10 @@ struct PluginParser : Parser {
     Expr* std_handle(SrcLoc loc);
     void unit_inline();  // objects/unit.cpp
     Func* library_builtin(StringView name, SrcLoc loc) {
-        return name.starts_with("coro_") ? rt_func("__ftl_x_" + String(name)) : complex_function(name, loc);
+        if (name.starts_with("coro_")) return rt_func("__ftl_x_" + String(name));
+        // (the C function itself, also where the library's header put overloads beside it)
+        const auto c = ext().c_functions_.find(interner().intern(String(name)));
+        return c != ext().c_functions_.end() ? c->second : complex_function(name, loc);
     }
     Func* beside_library(Func* f, const Entry& was);
     Expr* std_ordering_out(Expr* e, Type* as = nullptr);
@@ -437,7 +441,7 @@ struct PluginParser : Parser {
         Func *main_ = nullptr, *begin_ = nullptr;
         UnorderedSet<const Func*> settled_;
         UnorderedSet<String> math_;
-        UnorderedMap<u32, Func*> complex_functions_;
+        UnorderedMap<u32, Func*> complex_functions_, c_functions_;
         UnorderedSet<const void*> exported_;
         UnorderedSet<String> wanted_, offered_;
         UnorderedMap<const Func*, Pair<usize, usize>>
@@ -480,7 +484,7 @@ struct PluginParser : Parser {
         Vec<Pair<Var*, String>> gnu_infos_named_;  // their symbols
         usize gnu_infos_done_ = 0;
         bool gnu_name_done_ = false;
-        Func* gnu_bad_typeid_ = nullptr;
+        UnorderedMap<StringView, Func*> gnu_bad_;
         UnorderedMap<u32, u32> ns_tags_;  // namespace, function -> abi_tag
         UnorderedMap<const Func*, u32> fn_tags_;
         UnorderedMap<const StructDef*, u32> class_tags_;

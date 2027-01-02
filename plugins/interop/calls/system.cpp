@@ -158,6 +158,11 @@ bool PluginParser::thread_exit() {
     return true;
 }
 
+// The same where a function's own thread_local is made.
+Expr* PluginParser::thread_object(SrcLoc loc) {
+    return Ftlx::dyn.system && !in_runtime() ? call(rt_func("__ftl_x_s_thread_tls"), {}, loc) : nullptr;
+}
+
 void PluginParser::main_tls() {
     if (none_of(static_objs_, [](const StaticObj& so) { return so.obj->tls; })) return;
     SrcLoc loc{};

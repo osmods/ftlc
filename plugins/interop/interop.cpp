@@ -129,7 +129,7 @@ constexpr Plugin::Hooks interop_hooks = {
     .source = {
         .on = true,
         .tokens = [](LexResult& lx, usize from, bool cxx) {
-            P::visibility(lx, from);
+            P::visibility(lx, from, cxx);
             if (Ftlx::other_std && cxx) P::rename_std(lx, from);
         },
         .attribute = [](const LexResult& lx, StringView name, usize at) -> u32 {
@@ -206,6 +206,7 @@ constexpr Plugin::Hooks interop_hooks = {
             local ? P::of(p).note_extern(v, ns) : P::of(p).note_global(v, is_inline);
         },
         .elsewhere = [](Parser& p, const Func* f, StringView n) { return P::of(p).not_c_library(f, n); },
+        .thread_object = [](Parser& p, SrcLoc loc) { return P::of(p).thread_object(loc); },
         .address = [](IR::Lowerer& l, i64 id) { return static_cast<IR::PluginLowerer&>(l).outside_addr(id); },
         .live = Backend::mark_kept,
         .thread_local_call = [](Backend::FuncGen& g, const IR::Inst* i) {
@@ -355,7 +356,8 @@ constexpr Plugin::Hooks interop_hooks = {
         .rethrow_held = [](Parser& p, Expr* held, Type* t, SrcLoc loc) {
             return P::of(p).gnu_rethrow_held(held, t, loc);
         },
-        .bad_typeid = [](Parser& p, SrcLoc loc) { return P::of(p).gnu_bad_typeid(loc); },
+        .bad_typeid = [](Parser& p, SrcLoc loc) { return P::of(p).gnu_bad("__cxa_bad_typeid", loc); },
+        .bad_cast = [](Parser& p, SrcLoc loc) { return P::of(p).gnu_bad("__cxa_bad_cast", loc); },
     },
     .complex_types = {
         .on = true,

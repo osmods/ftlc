@@ -66,7 +66,8 @@ static void add_reachable(IR::Module& m, Vec<Function*>& work, Vec<u8>& live, Ve
                 else if (r.string_index < 0 && r.addend >= 0) reach(ext(m).fns[usize(r.addend - Ftlx::first_fn)]);
             continue;
         }
-        references(work[i++], reach_global, reach);
+        if (const Function* f = work[i++]; f->code) references(work[i - 1], reach_global, reach);
+        else if (!target_host_function(f->name) && !m.host_imports.contains(f)) fatal("internal: no machine code for '{}'", f->name);
     }
     for (const Ftlx::Slot& s : ext(m).slots)
         if (s.own >= 0 && live[s.global]) live[s.own] = 1;  // (a thread-local has no relocations of its own)
