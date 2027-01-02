@@ -42,6 +42,7 @@ Expr* PluginParser::assigned_stdio(StringView name, Vec<Expr*>& args, SrcLoc loc
 // printf, scanf and fprintf, which FTLC takes apart: whether another function is called, or (with nothing made) this
 // one as it stands.
 bool PluginParser::stdio_call(StringView name, Vec<Expr*>& args, SrcLoc loc, Expr*& made) {
+    if (name == "sprintf" || name == "snprintf") return Ftlx::dyn.none || (Ftlx::dyn.system && !in_runtime() && !Ftlx::dyn.owns(name));
     if (name != "printf" && name != "scanf") return Ftlx::dyn.none || (name == "fprintf" && !Ftlx::files_apart());
     if (Ftlx::own_printf() || in_runtime()) return false;
     made = system_stdio(name, args, loc);

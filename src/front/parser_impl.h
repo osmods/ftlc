@@ -5131,7 +5131,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     // A template's types are kept as they are written, not only as far as deduction needs them.
     bool keeps_words() const { return tree_mode_ || Plugin::exact_words.on; }
     // FTLC's library and the program's don't see each other's functions.
-    bool of_other_library(const Entry& e) const { return Plugin::library.on && e.rt != in_runtime(); }
+    bool of_other_library(const Entry& e) const { return Plugin::library.on && !Plugin::library.c_only && e.rt != in_runtime(); }
     // f is a declaration of a C function of FTLC's by the other library's headers.
     static bool declares_runtime(const Func* f) { return Plugin::library.on && f->link && f->link->c_runtime; }
     const char* sf_name(const Type* t) const {
