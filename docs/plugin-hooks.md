@@ -166,7 +166,7 @@ The [reference](#reference) below describes each hook. Its parameters are in `sr
 | `whole` | The program or module as a whole, from the end of its parse to the file | Functions, data and parts of the executable that FTLC doesn't make | `finish`, `finished`, `start_code`, `globals`, `functions`, `link`, `code`, `image` |
 | `calls` | Calls of functions by their names | Calls that go elsewhere, or become other code | `target`, `make`, `builtin`, `stdio` |
 | `function_pointers` | A pointer to a function is its address. Normally it is a number that FTLC gives the function. | Callbacks between FTLC's code and that of other compilers | `put`, `variable`, `number`, `dispatcher`, `call_variadic`, `next_argument`, `address`, `constant_load`, `position` |
-| `shared` | The output is a shared library, or a program that uses some | Shared libraries, and programs that use them | `declared`, `elsewhere`, `thread_object`, `address`, `live`, `thread_local_call`, `stays_call`; for macOS `plan`, `section`, `fill` |
+| `shared` | The output is a shared library, or a program that uses some | Shared libraries, and programs that use them | `declared`, `elsewhere`, `thread_object`, `address`, `live`, `thread_local_call`, `stays_call`; for macOS `plan`, `section`, `fill`; for Windows `fill_pe` |
 | `objects` | `-c` writes machine code, not the source for a later link | `.o` files that any linker can link | `write` |
 | `object_link` | Linking such files | `.o` and `.a` files of other compilers in a program | `files` |
 | `names` | What the name of a class, function or variable says to other files | Functions and classes that other compilers' files find by name | `type`, `inline_member`, `static_member`, `function_instance`, `variable_instance`, `constant_instance`, `constant_object`, `specialized`, `late_value`, `type_info` |
@@ -181,9 +181,10 @@ The [reference](#reference) below describes each hook. Its parameters are in `sr
 | `library_exceptions` | That library throws, counts and frees the exceptions | Exceptions that libstdc++ and libc++ throw and catch | `thrown`, `rethrow`, `begin_catch`, `caught`, `end_catch`, `hold`, `release`, `held`, `rethrow_held`, `bad_typeid`, `bad_cast` |
 | `complex_types` | Complex types that FTLC doesn't have | Complex numbers passed to other C libraries | `is`, `type`, `make`, `convert`, `function` |
 | `float128` | `__float128` is another type than `_Float128` | Overloads and names with `__float128`, as in g++ | `type`, `retyped` |
+| `c_types` | The program's `long`, `wchar_t`, `long double`, bit-fields and enumerations are those of another compiler | C shared with code of Microsoft's compiler | none, only data |
 
 Some topics also have data: `whole.other_malloc`, `system_threads` and `image_headers`, `instantiation.reading`, `classes.overrider`, `exact_words.of`,
-`abi.cookie_start` and `cxx11_pod`, `library.std_ns`, `c_only` and `new_outside`, and `float128.own`. The plugin sets it; `hooks.h` says what it means.
+`abi.cookie_start` and `cxx11_pod`, `library.std_ns`, `c_only` and `new_outside`, `float128.own`, `shared.frame_rows`, and all of `c_types`. The plugin sets it; `hooks.h` says what it means.
 
 ### What changes without a hook
 
@@ -204,6 +205,7 @@ When a topic is on, FTLC also does a few things differently itself:
 | `library` | Names like `strlen` are the headers' functions. Without `c_only`, FTLC's own `std` is not visible in the program either. Declarations in classes are read when they are needed. |
 | `library_exceptions` | The functions for exceptions are taken from the program's declarations. |
 | `complex_types` | `long double _Complex` is a type of its own. |
+| `c_types` | The program's own types change, as its data says. FTLC's library keeps its types, so the program needs another C library or none. |
 
 Some topics are meant to be used together: `abi` with `classes`, and `library_exceptions` with `library` and `exceptions`.
 ## When the hooks are called
@@ -221,8 +223,8 @@ For one command, in this order:
 7. `whole.link` before the executable is laid out, `code` when its code stands, `image` before it is written. With `objects` on,
    `objects.write` comes in place of these three.
 
-`whole.image` is asked only for Linux, and `shared.plan`, `shared.section` and `shared.fill` only for macOS. The topics `shared`, `objects` and
-`function_pointers` need one of the two.
+`whole.image` is asked only for Linux, `shared.plan`, `shared.section` and `shared.fill` only for macOS, and `shared.fill_pe` only for Windows.
+The topics `shared`, `objects` and `function_pointers` need one of the three.
 
 ## Words used in the reference
 
@@ -329,6 +331,7 @@ May all be left out.
 | `plan` | macOS, before the file is laid out | Fill in the `MachImage`: what it is (a program, a library or a bundle) and its name, the system it is for (`platform`: macOS, or iOS with its simulator) and that one's `oldest` version, the libraries it needs, and `sections`. Needed when the topic is on. |
 | `section` | macOS, for each global variable, if `plan` has given sections | The number of the section the variable stands in, from 1, or 0 for the place FTLC chooses. In a section the variables stand in their order, without gaps if their sizes are multiples of their alignment. One in `__TEXT` can't hold an address. Variables that are all zeros stay in `__bss`. |
 | `fill` | macOS, when everything has its address and before the file is signed | The same `MachImage`, now with the addresses. Write into the file through `bytes(address)`, and add to `binds` what the loader has to fill in and to `exports` what others may use. Needed when the topic is on. |
+| `fill_pe` | Windows, when everything has its address | Fill in the `PeImage`: whether it is a DLL, with its name and the address of its `DllMain`, what the loader has to fill in (`binds`), what others may use (`exports`), and the unwind tables (`unwind`). With `shared.frame_rows`, `frames` says where each function keeps what. Write into the file through `bytes(address)`. Needed when the topic is on. |
 
 ### `objects`
 

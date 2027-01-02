@@ -55,6 +55,8 @@ int main() {
     thread_local Last last;
     printf("%d\n", last.n);
 }
+//: ONLY=windows --on=shared --stop=shared.fill_pe
+//= shared.fill_pe
 //: ONLY=macos --on=shared --hook=shared.plan --hook=shared.section --hook=shared.fill
 //= shared.plan
 //= shared.section
