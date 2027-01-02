@@ -15,14 +15,22 @@ unsigned long __ftl_x_g___ctype_get_mb_cur_max(void);
 unsigned long __ftl_x_g_getauxval(unsigned long type);
 int __ftl_x_g_pthread_create(unsigned long* t, const void* attr, void* (*f)(void*), void* arg);
 void __ftl_x_g_pthread_exit(void* r);
-int __ftl_x_g_pthread_rwlock_init(void* l, const void* attr);
-int __ftl_x_g_pthread_rwlockattr_init(void* attr);
-int __ftl_x_g_pthread_rwlockattr_setpshared(void* attr, int v);
 int __ftl_x_g_vfprintf(FILE* fp, const char* f, void* list);
 int __ftl_x_g_vfscanf(FILE* fp, const char* f, void* list);
 int __ftl_x_g_vfwprintf(FILE* fp, const wchar_t* f, void* list);
 int __ftl_x_g_vfwscanf(FILE* fp, const wchar_t* f, void* list);
 void __ftl_x_g_vsyslog(int priority, const char* f, void* list);
+int __ftl_x_g_vdprintf(int fd, const char* f, void* list);
+int __ftl_x_g_vsprintf(char* s, const char* f, void* list);
+int __ftl_x_g_vsnprintf(char* s, unsigned long n, const char* f, void* list);
+int __ftl_x_g_vasprintf(char** s, const char* f, void* list);
+int __ftl_x_g_vsscanf(const char* s, const char* f, void* list);
+int __ftl_x_g_vswprintf(wchar_t* s, unsigned long n, const wchar_t* f, void* list);
+int __ftl_x_g_vswscanf(const wchar_t* s, const wchar_t* f, void* list);
+void __ftl_x_g_vwarn(const char* f, void* list);
+void __ftl_x_g_vwarnx(const char* f, void* list);
+void __ftl_x_g_verr(int code, const char* f, void* list);
+void __ftl_x_g_verrx(int code, const char* f, void* list);
 
 // Start and end.
 void __ftl_x_s_begin(void* main, long* sp, void* rtld_fini) {
@@ -119,16 +127,6 @@ void __ftl_x_s_pthread_exit(void* r) {
   __ftl_cleanup_unwind();
   __ftl_x_g_pthread_exit(r);
 }
-// (the runtime's pthread_rwlockattr_t is smaller than the system's)
-int __ftl_x_s_pthread_rwlock_init(pthread_rwlock_t* l, const pthread_rwlockattr_t* a) {
-  int shared = 0;
-  long attr[4];
-  if (!a) return __ftl_x_g_pthread_rwlock_init(l, 0);
-  pthread_rwlockattr_getpshared(a, &shared);
-  __ftl_x_g_pthread_rwlockattr_init(attr);
-  __ftl_x_g_pthread_rwlockattr_setpshared(attr, shared);
-  return __ftl_x_g_pthread_rwlock_init(l, attr);
-}
 
 #endif
 
@@ -174,6 +172,7 @@ int __ftl_x_s___ftl_getc(void) {
   }
   return (unsigned char)(__ftl_isrc ? __ftl_isrc : __ftl_ibuf)[__ftl_ipos++];
 }
+// (std::fpos_t of FTLC's <cstdio> is a number)
 int __ftl_x_s_fgetpos(FILE* fp, void* pos) {
   long at = ftell(fp);
   if (at < 0) return -1;
@@ -285,5 +284,50 @@ int __ftl_x_s_wscanf(const wchar_t* f, ...) {
 void __ftl_x_s_vsyslog(int priority, const char* f, va_list ap) {
     __FTL_X_ROOM;
     __ftl_x_g_vsyslog(priority, f, __ftl_x_sysv(&l, f, ap, 0, room));
+}
+int __ftl_x_s_vdprintf(int fd, const char* f, va_list ap) {
+    __FTL_X_ROOM;
+    return __ftl_x_g_vdprintf(fd, f, __ftl_x_sysv(&l, f, ap, 0, room));
+}
+int __ftl_x_s_vsprintf(char* s, const char* f, va_list ap) {
+    __FTL_X_ROOM;
+    return __ftl_x_g_vsprintf(s, f, __ftl_x_sysv(&l, f, ap, 0, room));
+}
+int __ftl_x_s_vsnprintf(char* s, unsigned long n, const char* f, va_list ap) {
+    __FTL_X_ROOM;
+    return __ftl_x_g_vsnprintf(s, n, f, __ftl_x_sysv(&l, f, ap, 0, room));
+}
+int __ftl_x_s_vasprintf(char** s, const char* f, va_list ap) {
+    __FTL_X_ROOM;
+    return __ftl_x_g_vasprintf(s, f, __ftl_x_sysv(&l, f, ap, 0, room));
+}
+int __ftl_x_s_vsscanf(const char* s, const char* f, va_list ap) {
+    __FTL_X_ROOM;
+    __FTL_X_SCANNED(__ftl_x_g_vsscanf(s, f, __ftl_x_sysv(&l, f, ap, 1, room)));
+}
+int __ftl_x_s_vswprintf(wchar_t* s, unsigned long n, const wchar_t* f, va_list ap) {
+    __FTL_X_ROOM;
+    return __ftl_x_g_vswprintf(s, n, f, __ftl_x_sysv_wide(&l, f, ap, 0, room));
+}
+int __ftl_x_s_vswscanf(const wchar_t* s, const wchar_t* f, va_list ap) {
+    __FTL_X_ROOM;
+    __FTL_X_SCANNED(__ftl_x_g_vswscanf(s, f, __ftl_x_sysv_wide(&l, f, ap, 1, room)));
+}
+// (<err.h>: without a format only the error is named)
+void __ftl_x_s_vwarn(const char* f, va_list ap) {
+    __FTL_X_ROOM;
+    __ftl_x_g_vwarn(f, f ? __ftl_x_sysv(&l, f, ap, 0, room) : 0);
+}
+void __ftl_x_s_vwarnx(const char* f, va_list ap) {
+    __FTL_X_ROOM;
+    __ftl_x_g_vwarnx(f, f ? __ftl_x_sysv(&l, f, ap, 0, room) : 0);
+}
+void __ftl_x_s_verr(int code, const char* f, va_list ap) {
+    __FTL_X_ROOM;
+    __ftl_x_g_verr(code, f, f ? __ftl_x_sysv(&l, f, ap, 0, room) : 0);
+}
+void __ftl_x_s_verrx(int code, const char* f, va_list ap) {
+    __FTL_X_ROOM;
+    __ftl_x_g_verrx(code, f, f ? __ftl_x_sysv(&l, f, ap, 0, room) : 0);
 }
 #endif

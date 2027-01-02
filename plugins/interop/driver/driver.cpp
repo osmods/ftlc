@@ -28,6 +28,7 @@ struct LinkArgs {
     Optional<bool> std;    // -stdlib: another library than FTLC's
     bool own_abi = false;  // -fabi=ftlc stands there
     Vec<String> cxx_dirs;  // that one's headers
+    Vec<String> c_dirs;    // --libc=system: the system's
 };
 LinkArgs link_args;
 
@@ -74,13 +75,12 @@ void link_inputs(Options& o) {
         if (d.shared && d.soname.empty()) d.soname = o.output_set ? o.output : "a.out";
     }
     if (Ftl::Ftlx::other_std && !Ftl::Ftlx::apple) gnu_std(o);
+    if (d.system && !Ftl::Ftlx::apple) system_headers(o);
     if (o.compile_only || o.preprocess || o.syntax_only) {
         if (Ftl::Ftlx::apple && d.system) apple_system(o);
-        // (as gcc does: libraries and -shared matter when linking. The .o has the source: whose C library it is, the
-        // link says.)
+        // (as gcc does: libraries and -shared matter when linking)
         d.shared = false;
         if (o.compile_only && link_args.object_code) return unit_mode(o);
-        d.system = false;
         return;
     }
     settle_own(d);

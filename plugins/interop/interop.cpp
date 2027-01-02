@@ -17,6 +17,7 @@
 //   shared/dylib.cpp                         Reads macOS's libraries, and where Apple's SDK is.
 //   shared/public_names.inc                  The names of FTLC's C runtime that a program offers to its libraries.
 //   calls/system.cpp                         The system's C library (--libc=system), or none (-nostdlib).
+//   calls/headers.cpp                        Its headers: a function they declare is the system's.
 //   calls/own.cpp                            Functions that stay FTLC's with the system's C library (--own).
 //   calls/stdio.cpp                          printf and the like when stdin, stdout or stderr may be assigned.
 //   calls/options.cpp                        The options --libc=system and --own.
@@ -69,6 +70,7 @@
 #include "interop/function_pointers/function_pointers.cpp"
 #include "interop/shared/imports_exports.cpp"
 #include "interop/calls/system.cpp"
+#include "interop/calls/headers.cpp"
 #include "interop/calls/own.cpp"
 #include "interop/calls/stdio.cpp"
 #include "interop/complex_types/complex.cpp"
@@ -114,9 +116,9 @@ void topics() {
     Plugin::abi.on = Plugin::member_pointers.on = Plugin::float128.on = Ftlx::itanium;
     Plugin::abi.cookie_start = Plugin::abi.cxx11_pod = Ftlx::itanium && Ftlx::apple;
     Plugin::library_exceptions.on = Ftlx::other_std;
-    Plugin::library.on = Ftlx::other_std || (Ftlx::apple && Ftlx::dyn.system);
+    Plugin::library.on = Ftlx::other_std || Ftlx::dyn.system;
     Plugin::library.c_only = !Ftlx::other_std;
-    Plugin::library.new_outside = Ftlx::other_std && Ftlx::apple;
+    Plugin::library.new_outside = Ftlx::other_std;
 }
 
 constexpr Plugin::Hooks interop_hooks = {
@@ -138,6 +140,7 @@ constexpr Plugin::Hooks interop_hooks = {
         .on = true,
         .tokens = [](LexResult& lx, usize from, bool cxx) {
             P::visibility(lx, from, cxx);
+            one_c_library(lx);
             if (Ftlx::other_std && cxx) P::rename_std(lx, from);
         },
         .attribute = [](const LexResult& lx, StringView name, usize at) -> u32 {

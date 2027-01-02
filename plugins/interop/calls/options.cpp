@@ -20,6 +20,55 @@ void settle_own(Ftl::Ftlx::Dynamic& d) {
         Ftl::fatal("--own=memory is for programs: a library uses the allocator of the program it is loaded into");
 }
 
+// The system's headers, which are its C library's: what they declare is the system's.
+void system_headers(Options& o) {
+    Vec<String>& dirs = link_args.c_dirs;
+    if (Ftl::Ftlx::apple) {
+        dirs = {sdk() + "/usr/include"};
+        o.predefs += "#define __LITTLE_ENDIAN__ 1\n";
+        return o.system_dirs.push_back(dirs[0]);
+    }
+    const String root = "/usr/include", target = root + "/" + Ftl::Ftlx::machine_dir;
+    if (!file_exists(root + "/features.h"))
+        Ftl::fatal("--libc=system: the C library's headers are not installed (there is no %s/features.h)", root.c_str());
+    dirs = {root};
+    if (file_exists(target + "/bits/types.h")) dirs.insert(dirs.begin(), target);  // (Debian's place for some)
+    o.system_dirs.insert(o.system_dirs.end(), dirs.begin(), dirs.end());
+}
+// What gcc and g++ have in every file, and the system's headers need.
+void system_unit(bool cxx, String& predefs) {
+    predefs += "typedef int __ftlx_system_headers;\n";  // (for one_c_library)
+    if (Ftl::Ftlx::apple) return;
+    if (cxx) predefs += "#define _GNU_SOURCE 1\n";
+    // (of the compiler's <stdarg.h>; g++'s library includes that first)
+    if (!cxx || !Ftl::Ftlx::other_std) predefs += "#define __gnuc_va_list __builtin_va_list\n";
+    // (types of <math.h>, in declarations only)
+    if (Ftl::Ftlx::arm64)
+        predefs += "#define __Float32x4_t __attribute__((__vector_size__(16))) float\n"
+                   "#define __Float64x2_t __attribute__((__vector_size__(16))) double\n"
+                   "#define __SVFloat32_t struct __ftlx_sve_f32\n#define __SVFloat64_t struct __ftlx_sve_f64\n"
+                   "#define __SVBool_t struct __ftlx_sve_bool\n";
+}
+// All files of a program have one C library: a jmp_buf or a FILE of FTLC's is another one than the system's. A .o file
+// has its source and the directories it was compiled with.
+void one_c_library(const Ftl::LexResult& lx) {
+    if (!Ftl::Ftlx::dyn.system) {
+        if (Ftl::interner().find("__ftlx_system_headers") >= 0)
+            Ftl::fatal("a .o file here was compiled with --libc=system: link with --libc=system too");
+        return;
+    }
+    if (Ftl::Ftlx::apple && !Ftl::Ftlx::other_std)
+        for (const String& h : lx.includes)
+            if (h == "cerrno" || h == "cfenv" || h == "clocale" || h == "csignal")
+                Ftl::fatal("-stdlib=ftlc: the numbers in FTLC's <%s> are Linux's, and macOS has others: include <%s.h>",
+                           h.c_str(), h.c_str() + 1);
+    for (const String& h : lx.includes)
+        if (h.ends_with(".h") && h != "limits.h" && h != "tgmath.h"  // (the compiler's in both cases)
+            && any_of(link_args.c_dirs, [&](const String& d) { return file_exists(d + "/" + h); }))
+            Ftl::fatal("a .o file here was compiled with FTLC's <%s>, and this program is linked with the system's C library: "
+                       "compile it with --libc=system too", h.c_str());
+}
+
 void system_libraries(Ftl::Ftlx::Dynamic& d) {
     if (Ftl::Ftlx::apple) return d.system ? system_dylib() : void();
     if (d.system)

@@ -383,7 +383,9 @@ bool PluginParser::prepare_module() {
     changed |= formats() | assigned;
     for (usize k = 0; k < func_by_id_.size(); ++k) {
         Func* f = func_by_id_[k];
-        if (k < ext().types_.size() && ext().types_[k] == f->ty) continue;
+        while (f->link) f = f->link;  // (a C and a C++ file declared it, each with its own types)
+        if (k < ext().types_.size() && ext().types_[k] == f->ty && (ext().fns[k] == f || !ext().imports.contains(f)))
+            continue;
         use(f);
         deduce_ret_now(f);
         if (k >= ext().types_.size()) ext().types_.resize(k + 1, nullptr), ext().fns.resize(k + 1, nullptr);

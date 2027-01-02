@@ -177,7 +177,7 @@ The [reference](#reference) below describes each hook. Its parameters are in `sr
 | `abi` | The layout of classes of g++ and clang (the Itanium C++ ABI), and what goes with it | Classes shared with code of g++ or clang | `place_virtual_bases`, `primary_base`, `new_slot`, `virtual_base`, `pass_tables`, `enter_tables`, `part`, `adjusted_this`, `caught_base`, `type_id`, `delete_object`, `static_guard`, `labelled` |
 | `member_pointers` | Pointers to members as g++ and clang have them | Pointers to members shared with such code | `inside`, `nulls`, `put`, `call`, `cast`, `load`, `store`, `set_null` |
 | `exact_words` | The exact words of a template's declaration, for the names of its instances | The names g++ gives to instances, which repeat the template's declaration | `lost`, `decltype_`, `array_size`, `argument`, `auto_`, `constraints` |
-| `library` | The C++ library is in the program's own headers, not FTLC's | libstdc++ or libc++ instead of FTLC's library | `opened`, `unit`, `predefined`, `unseen`, `builtin_function`, `owns`, `beside`, `ordering_kind`, `ordering_in`, `ordering_out` |
+| `library` | The C library, or that and the C++ library, is in the program's own headers, not FTLC's | glibc, libstdc++ or libc++ instead of FTLC's library | `opened`, `unit`, `predefined`, `unseen`, `builtin_function`, `owns`, `beside`, `ordering_kind`, `ordering_in`, `ordering_out` |
 | `library_exceptions` | That library throws, counts and frees the exceptions | Exceptions that libstdc++ and libc++ throw and catch | `thrown`, `rethrow`, `begin_catch`, `caught`, `end_catch`, `hold`, `release`, `held`, `rethrow_held`, `bad_typeid`, `bad_cast` |
 | `complex_types` | Complex types that FTLC doesn't have | Complex numbers passed to other C libraries | `is`, `type`, `make`, `convert`, `function` |
 | `float128` | `__float128` is another type than `_Float128` | Overloads and names with `__float128`, as in g++ | `type`, `retyped` |
@@ -201,7 +201,7 @@ When a topic is on, FTLC also does a few things differently itself:
 | `abi` | The first base with virtual functions is at offset 0. Virtual bases are found through the class's table. Differences of addresses, and an object that points into itself, are constants. |
 | `member_pointers` | A pointer to a member function has 16 bytes. |
 | `exact_words` | Expressions in the template's declaration are kept as they are written. |
-| `library` | FTLC's own `std` is not visible in the program, and names like `strlen` are the headers' functions. Declarations in classes are read when they are needed. |
+| `library` | Names like `strlen` are the headers' functions. Without `c_only`, FTLC's own `std` is not visible in the program either. Declarations in classes are read when they are needed. |
 | `library_exceptions` | The functions for exceptions are taken from the program's declarations. |
 | `complex_types` | `long double _Complex` is a type of its own. |
 
@@ -325,7 +325,7 @@ May all be left out.
 | `thread_local_call` | The machine code of a call is written | True if it wrote the code itself. The register arguments are not in their registers yet; the result has to be in `rax` (ARM64: `x0`). `stays_call` has to be true for such a call. |
 | `stays_call` | A call at the end of a function could become a jump | True: it has to stay a call. Asked several times for one call, so the answer must always be the same. |
 | `thread_object` | A function's `thread_local` object has been made, in C++ | What else the thread does then, as an expression, or null. |
-| `plan` | macOS, before the file is laid out | Fill in the `MachImage`: what it is (a program, a library or a bundle) and its name, the libraries it needs, and `sections`. Needed when the topic is on. |
+| `plan` | macOS, before the file is laid out | Fill in the `MachImage`: what it is (a program, a library or a bundle) and its name, the system it is for (`platform`: macOS, or iOS with its simulator) and that one's `oldest` version, the libraries it needs, and `sections`. Needed when the topic is on. |
 | `section` | macOS, for each global variable, if `plan` has given sections | The number of the section the variable stands in, from 1, or 0 for the place FTLC chooses. In a section the variables stand in their order, without gaps if their sizes are multiples of their alignment. One in `__TEXT` can't hold an address. Variables that are all zeros stay in `__bss`. |
 | `fill` | macOS, when everything has its address and before the file is signed | The same `MachImage`, now with the addresses. Write into the file through `bytes(address)`, and add to `binds` what the loader has to fill in and to `exports` what others may use. Needed when the topic is on. |
 
@@ -453,6 +453,8 @@ FTLC keeps a template's declaration only as far as it needs it. To get all of it
 
 ### `library`
 
+With `c_only` the C library is another one and the C++ library stays FTLC's: then `ordering_kind`, `ordering_in` and `ordering_out` give what
+they get (for the first, FTLC's `Parser::ordering_kind`), and the rest of this paragraph is not needed. Otherwise:
 FTLC takes a namespace called `std` as its own library's. So in `source.tokens` the plugin gives the program's `std` another word with the
 same spelling, `interner().twin("std")`. When `opened` tells of the namespace with that word, the plugin
 sets `std_ns` to its number. `opened` may be left out.

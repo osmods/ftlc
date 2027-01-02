@@ -73,8 +73,10 @@ struct Image {
 struct MachImage {
     enum Type : u8 { Program = 2, Library = 6, Bundle = 8 };  // Bundle: a library that is only opened by dlopen
     Type type = Program;
+    u32 platform = 1;                             // what it is for: macOS, 2 iOS, 7 its simulator
     String name = {};                             // a Library's
     u32 version = 0x10000, compatible = 0x10000;  // its own, and the oldest whose programs can use it: 1.2.3 is 0x10203
+    u32 oldest = 11 << 16, sdk = 14 << 16;        // the first version of that system it runs on, and the one it is made for
     // Loaded with it. command: LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB (it may be missing), LC_REEXPORT_DYLIB (its symbols count as
     // this library's) and so on
     struct Needed { String name; u32 command = 0xc; };
@@ -338,13 +340,13 @@ struct ExactWords {
 };
 FTLC_TOPIC ExactWords exact_words;
 
-// ---- Another C++ library ----
+// ---- Another library ----
 
-// std is a namespace of the program's own headers; FTLC's library is still there for FTLC's own code.
+// The program's own headers have the C library's functions, and std as a namespace; FTLC's library is still there for FTLC's own code.
 struct Library {
     bool on = false;
     bool new_outside = false;                                          // operator new and delete are the library's
-    bool c_only = false;                                               // no: only the C library is another one
+    bool c_only = false;                                               // the C++ library is FTLC's: only the C library is another one
     u32 std_ns = ~0u;                                                  // its namespace, once it was opened
     Hook<void(Parser&, u32 name, u32 ns)> opened;                      // a namespace at the top
     Must<void(bool cxx, bool strict, Vec<String>* dirs, String& macros)> unit;  // for a file; strict: -std=c++NN; dirs: or null

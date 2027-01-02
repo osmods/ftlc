@@ -56,7 +56,6 @@ String dir_with(const char* file, InitList<String> dirs) {
 // (std::is_integral<__int128> and the like).
 const char* const gnu_mode_macros =
     "#define __GLIBCXX_TYPE_INT_N_0 __int128\n#define __GLIBCXX_BITSIZE_INT_N_0 128\n#define linux 1\n#define unix 1\n";
-const char* const gnu_source_macro = "#define _GNU_SOURCE 1\n";
 // What both of the other C++ libraries need: their classes and names, on top of the system's C library.
 void other_std_modes() {
     if (const i64 y = Ftl::Ftlx::cxx_year)
@@ -116,18 +115,7 @@ void gnu_std(Options& o) {
         Ftl::fatal("-stdlib=libstdc++: no bits/c++config.h for %s in %s", gcc.triple.c_str(), headers.c_str());
     if (major >= 16) Ftl::Ftlx::std_unordered = -128;
     link_args.cxx_dirs = {headers, target, headers + "/backward", gcc.dir + "/include", "/usr/local/include"};
-    if (const String own = "/usr/include/" + gcc.triple; file_exists(own + "/bits/types.h"))
-        link_args.cxx_dirs.push_back(own);
-    link_args.cxx_dirs.push_back("/usr/include");
-    if (!has_cxx(o)) return;
-    for (const String& d : link_args.cxx_dirs) o.system_dirs.push_back(d);
-    o.predefs += gnu_source_macro;
-}
-// A C file beside C++ files: without what is only for those.
-void c_unit(Vec<String>& dirs, String& predefs) {
-    for (const String& d : link_args.cxx_dirs) std::erase(dirs, d);
-    if (const usize at = predefs.find(gnu_source_macro); at != String::npos)
-        predefs.erase(at, StringView(gnu_source_macro).size());
+    if (has_cxx(o)) o.system_dirs.insert(o.system_dirs.end(), link_args.cxx_dirs.begin(), link_args.cxx_dirs.end());
 }
 
 // The macros and directories of one file.
@@ -138,7 +126,10 @@ void std_unit(bool cxx, bool strict, Vec<String>* dirs, String& predefs) {
         predefs += "void* operator new(__SIZE_TYPE__); void* operator new[](__SIZE_TYPE__); void operator delete(void*) "
                    "noexcept; void operator delete[](void*) noexcept; void operator delete(void*, __SIZE_TYPE__) noexcept; "
                    "void operator delete[](void*, __SIZE_TYPE__) noexcept;\n";
-    if (!cxx && dirs) c_unit(*dirs, predefs);
+    // (a C file beside C++ files: without their directories)
+    if (!cxx && dirs)
+        for (const String& d : link_args.cxx_dirs) std::erase(*dirs, d);
+    if (Ftl::Ftlx::dyn.system) system_unit(cxx, predefs);
 }
 
 // The options of this file: true if A was one.

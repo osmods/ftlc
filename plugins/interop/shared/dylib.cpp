@@ -110,8 +110,3 @@ void system_dylib() {
     Ftl::Ftlx::dyn.libs.back().of_the_system = true;
     if (Ftl::Ftlx::other_std) read_dylib(sdk() + "/usr/lib/libc++.tbd");
 }
-// What of the system a file is compiled with.
-void system_headers(Options& o) {
-    o.system_dirs.push_back(sdk() + "/usr/include");
-    o.predefs += "#define __LITTLE_ENDIAN__ 1\n";
-}
