@@ -350,6 +350,8 @@ static void finish_tokens(
         auto it = relexed.find(at.str);
         if (it == relexed.end()) {
             String spelling = out.strings[at.str];
+            if (Plugin::source.on)
+                if (String other = Plugin::source.number(spelling); !other.empty()) spelling = std::move(other);
             StringView sv(spelling);
             Vec<Token> tk;
             RawLexer rl(sv, out, tk);

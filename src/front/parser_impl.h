@@ -6426,9 +6426,9 @@ class Parser : TokenCursor, ParseState, SoftState {
         if (sym >= builtin_class_.size()) builtin_class_.resize(usize(sym) + 1 + sym / 4, 0);
         u8& c = builtin_class_[sym];
         if (!c) c = NameBuiltinKnown | (builtin_call_name(interner().name(sym)) ? NameBuiltin : 0);
-        // (with another library, names like strlen are its headers' functions, not builtins)
+        // (with another library, names like strlen are its headers' functions, not builtins; macros of the compiler's headers stay)
         if (Plugin::library.on && cxx() && !Plugin::library.c_only && (c & NameBuiltin) && interner().name(sym)[0] != '_' && !in_runtime())
-            return false;
+            return interner().name(sym).starts_with("va_") || interner().name(sym) == "offsetof";
         return c & NameBuiltin;
     }
     bool expr_name_at0() const { return peek().kind == Tok::Ident && (name_class(peek().sym) & NameExpr); }
