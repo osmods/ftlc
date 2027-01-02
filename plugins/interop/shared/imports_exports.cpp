@@ -524,7 +524,9 @@ bool PluginParser::defined_outside(const Func* f) {
     if (f->ty->variadic && f->c_runtime && !f->user_def && !f->cls && !in_runtime() && !Ftlx::dyn.libs.empty()
         && is_replaced(interner().name(f->name)))
         return true;
-    return Ftlx::dynamic_image && f->ty->variadic && !f->runtime && !f->body && !f->lazy && (Ftlx::tables || !f->cls);
+    // (what is compiled last, as destructors of thread_locals, finds the import's stub as its body)
+    return Ftlx::dynamic_image && f->ty->variadic && !f->runtime && ((!f->body && !f->lazy) || ext().imports.contains(f))
+        && (Ftlx::tables || !f->cls);
 }
 
 }

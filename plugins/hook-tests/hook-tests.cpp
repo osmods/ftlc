@@ -236,6 +236,10 @@ template <> constexpr Plugin::ObjectLink effects<Plugin::ObjectLink> = {
         return status = 5, true;
     },
 };
+template <> constexpr Plugin::Shared effects<Plugin::Shared> = {
+    .plan = [](const IR::Module&, Plugin::MachImage& x) { x.sections = {{"__mine", x.Data, 0}}; },
+    .section = [](const IR::Module& m, i32 global) { return u32(m.globals[global].name == "mine"); },
+};
 template <> constexpr Plugin::Classes effects<Plugin::Classes> = {
     .store = [](Parser& p, Ftl::Type* cls, Expr* obj) { return PluginParser::of(p).store_tables(cls, obj); },
     .place = [](Parser& p, Ftl::Type* from, Var* v, SrcLoc) { return PluginParser::of(p).place_from(from, v); },
@@ -294,6 +298,7 @@ template <> constexpr Plugin::Abi effects<Plugin::Abi> = {
 };
 template <> constexpr Plugin::Library effects<Plugin::Library> = {
     .unit = [](bool, bool, Vec<String>*, String& macros) { macros += "#define HOOKED 1\n"; },
+    .unseen = [](const Preprocessor&, u32 name) { return interner().name(name) == "HOOKED"; },
     .builtin_function = [](Parser& p, StringView name, SrcLoc) {
         return name == "strlen" ? static_cast<Func*>(PluginParser::of(p).named("length", EntryKind::Func)) : nullptr;
     },
@@ -344,6 +349,8 @@ bool hook_option(Options&, int, char** argv, int& i) {
         {"callables", &Plugin::callables.on}, {"exceptions", &Plugin::exceptions.on}, {"abi", &Plugin::abi.on},
         {"member_pointers", &Plugin::member_pointers.on}, {"library", &Plugin::library.on}, {"library_exceptions", &Plugin::library_exceptions.on},
         {"float128", &Plugin::float128.on},
+        {"abi.cookie_start", &Plugin::abi.cookie_start}, {"abi.cxx11_pod", &Plugin::abi.cxx11_pod},
+        {"library.new_outside", &Plugin::library.new_outside}, {"library.c_only", &Plugin::library.c_only},
         {"whole.other_malloc", &Plugin::whole.other_malloc}, {"whole.system_threads", &Plugin::whole.system_threads},
     };
     for (const auto& [name, on] : topics)
@@ -409,6 +416,10 @@ Plugin::Hooks watched_hooks() {
         HOOK(live)
         HOOK(thread_local_call)
         HOOK(stays_call)
+        HOOK(thread_object)
+        HOOK(plan)
+        HOOK(section)
+        HOOK(fill)
     }
     {
         TOPIC(objects, Objects)
@@ -501,6 +512,7 @@ Plugin::Hooks watched_hooks() {
         HOOK(opened)
         HOOK(unit)
         HOOK(predefined)
+        HOOK(unseen)
         HOOK(builtin_function)
         HOOK(owns)
         HOOK(beside)
@@ -520,6 +532,7 @@ Plugin::Hooks watched_hooks() {
         HOOK(held)
         HOOK(rethrow_held)
         HOOK(bad_typeid)
+        HOOK(bad_cast)
     }
     {
         TOPIC(complex_types, ComplexTypes)

@@ -119,6 +119,7 @@ constexpr Plugin::Hooks interop_hooks = {
             local ? P::of(p).note_extern(v, ns) : P::of(p).note_global(v);
         },
         .elsewhere = [](Parser& p, const Func* f, StringView n) { return P::of(p).not_c_library(f, n); },
+        .thread_object = [](Parser& p, SrcLoc loc) { return P::of(p).thread_object(loc); },
         .address = [](IR::Lowerer& l, i64 id) { return static_cast<IR::PluginLowerer&>(l).outside_addr(id); },
         .live = Backend::mark_kept,
     },

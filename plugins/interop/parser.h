@@ -84,6 +84,7 @@ struct PluginParser : Parser {
     void forward_to(Func* f, Func* to);
     bool system_entry();
     bool use_system();
+    Expr* thread_object(SrcLoc loc);
     void main_tls();
     bool thread_exit();
     bool no_libc();

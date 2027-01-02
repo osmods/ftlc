@@ -73,7 +73,8 @@ ftlc-plugins greeting.c -L. -lgreet -Wl,-rpath,. -o greeting && ./greeting     #
 - To open libraries only with `dlopen`, build the program with `-freal-function-pointers -rdynamic`.
 - A library has no C library of its own; it uses the program's, so both share one `malloc` and one `stdout`. Both must come from the same
   version of FTLC, unless the library uses no function of the C library.
-- `dlclose` unloads nothing. `#pragma GCC visibility` has no effect; the attribute does.
+- `dlclose` unloads nothing. `#pragma GCC visibility` has no effect; the attribute does, except on
+  members of classes.
 - A library can replace most functions of the C library for the program, but not `malloc` and its family.
 
 ## The C library
