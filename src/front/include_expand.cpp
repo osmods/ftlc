@@ -290,6 +290,12 @@ struct IncludeFiles {
         if (library && Ftl::Cuda::lacks(name).empty())
             if (String path = Ftl::Cuda::toolkit + "/include/" + n; exists(path)) return path;
 #endif
+        if (Ftl::Plugin::library.on)
+            for (usize k = max(usize(max(from, 0)), angle ? quote_dirs : 0); k < dirs.size(); ++k)
+                if (String path = Ftl::Plugin::library.header(dirs[k], n); !path.empty() && exists(path)) {
+                    if (at) *at = int(k);
+                    return path;
+                }
         return "";
     }
     struct Probe {

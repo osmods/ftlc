@@ -1238,6 +1238,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool has_member_templates_in(Type* cls);
     Type* conversion_type_id(DeclSpec* out = nullptr);
     Type* ptr_operators(Type* t, u8* cv);
+    Type* starred(usize star, Type* to) { return Plugin::source.on && toks_[star].suffix ? Plugin::source.pointer(*this, to) : ptr(to); }
     bool auto_trailing_return(usize k) const;
     Expr* ref_user_conversion(Expr* e, Type* rt, bool direct);
 #if FTLC_CUDA

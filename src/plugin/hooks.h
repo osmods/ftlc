@@ -152,6 +152,7 @@ struct Source {
     Hook<void(LexResult&, usize from, bool cxx)> tokens;                           // before attributes are taken out
     Hook<u32(const LexResult&, StringView name, usize at)> attribute;              // a word in an attribute: its value, or 0
     Hook<void(Parser&, const Func*, const StructDef*, u32 ns, u32 value)> attributed;  // what has it: one of the three
+    Must<Ftl::Type*(Parser&, Ftl::Type* to)> pointer;  // what a '*' in a declaration makes of 'to', if 'tokens' set its suffix
 };
 FTLC_TOPIC Source source;
 
@@ -352,6 +353,7 @@ struct Library {
     Must<void(bool cxx, bool strict, Vec<String>* dirs, String& macros)> unit;  // for a file; strict: -std=c++NN; dirs: or null
     Must<void(Preprocessor&)> predefined;                              // its predefined macros
     Hook<bool(const Preprocessor&, u32 name)> unseen;                  // #ifdef finds no such macro here, though there is one
+    Hook<String(const String& dir, StringView name)> header;           // another path in dir where <name> can be, or ""
     Must<Func*(Parser&, StringView name, SrcLoc)> builtin_function;    // what a builtin calls, or null
     Must<bool(const Parser&, const Entry*)> owns;                      // a name is FTLC's library's
     Must<Func*(Parser&, Func*, const Entry& was)> beside;              // the program has a function of that name too
