@@ -41,6 +41,10 @@ GccPlace find_gcc(const String& wanted) {
         }
     return best;
 }
+String libgcc() {
+    const GccPlace gcc = find_gcc("");
+    return gcc.dir.empty() ? String() : gcc.dir + "/libgcc.a";
+}
 // The first of DIRS with FILE in it, or empty.
 String dir_with(const char* file, InitList<String> dirs) {
     for (const String& d : dirs)

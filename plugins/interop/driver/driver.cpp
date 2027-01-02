@@ -7,6 +7,7 @@
 //   -fclass-tables            C++ classes, exceptions and names across files (on where libraries need it)
 //   -fabi=gnu                 classes and names as g++ and clang have them
 //   -stdlib=libstdc++         g++'s C++ library, its headers and libraries
+//   FILE.o, FILE.a            files of other compilers can be linked too
 //   -rdynamic                 with one of the above: export the program's functions and the C runtime's
 #include "interop/shared/elf.cpp"
 
@@ -16,7 +17,7 @@ constexpr const char* system_lib_dirs[] = {
     "/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64", "/lib", "/usr/lib"};
 
 struct LinkArgs {
-    Vec<String> files;
+    Vec<Pair<String, usize>> files;  // and how many sources stand before it
     bool export_all = false;
     Optional<bool> tables;
     bool own_abi = false;  // -fabi=ftlc stands there
@@ -25,17 +26,25 @@ struct LinkArgs {
 };
 LinkArgs link_args;
 
+#include "interop/object_link/options.cpp"
 #include "interop/shared/libraries.cpp"
 #include "interop/calls/options.cpp"
 #include "interop/library/options.cpp"
+
+// What FTLC does differently when it links with other files.
+void set_switches(const Ftl::Ftlx::Dynamic& d) {
+    Ftl::Plugin::whole.other_malloc =
+        d.system && !d.own_memory;  // the system's calloc knows which memory is zero already
+    if (d.active()) Ftl::Ftlx::dynamic_image = true, Ftl::Plugin::whole.image_headers = Ftl::Backend::header_count;
+}
 
 // Takes argv[i] (and what follows it) if it is one of ours.
 bool interop_option(Options& o, int, char** argv, int& i) {
     if (!Ftl::target_os_linux) return false;
     const StringView a = argv[i];
     if (!a.starts_with("-")) {
-        if (o.lang != Options::Lang::ByExtension || !is_library(argv[i])) return false;
-        link_args.files.push_back(argv[i]);
+        if (o.lang != Options::Lang::ByExtension || !(is_library(argv[i]) || is_foreign(argv[i]))) return false;
+        link_args.files.push_back({argv[i], o.inputs.size()});
         return true;
     }
     if (a == "-freal-function-pointers" || a == "-fno-real-function-pointers")
@@ -59,7 +68,7 @@ void link_inputs(Options& o) {
         return;
     }
     settle_own(d);
-    for (const String& f : link_args.files) read_library(f);
+    for (const auto& [f, place] : link_args.files) read_library(f), foreign_place(place);
     find_libraries(o);
     if (d.none) {
         // (-lgcc is usual here: its functions are built in)
@@ -71,12 +80,15 @@ void link_inputs(Options& o) {
         o.reactor = true;  // (FTLC's word for: main may be missing)
     }
     system_libraries(d);
-    Ftl::Plugin::whole.other_malloc =
-        d.system && !d.own_memory;  // the system's calloc knows which memory is zero already
+    if (d.system && !d.objects_of_others.empty()) {
+        for (const char* dir : system_lib_dirs)
+            if (String a = String(dir) + "/libc_nonshared.a"; d.objects_of_others_last.empty() && file_exists(a))
+                d.objects_of_others_last.push_back(a);
+        if (String a = libgcc(); !a.empty()) d.objects_of_others_last.push_back(a);
+    }
     d.export_all = link_args.export_all && (o.link.fn_addresses || d.active());
-    if (d.active())
-        o.link.fn_addresses = Ftl::Ftlx::dynamic_image = true,
-        Ftl::Plugin::whole.image_headers = Ftl::Backend::header_count;
+    set_switches(d);
+    if (d.active()) o.link.fn_addresses = true;
     // (a library made from C++ exports this one)
     const String version = "@" + String(ftlc_public_version);
     const bool cxx_library = any_of(d.libs, [&](const auto& l) {

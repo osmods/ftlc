@@ -18,6 +18,7 @@ static void mark_kept(const IR::Module& m, Vec<u8>& live, Vec<i32>& work) {
     };
     if (ext(m).keep >= 0) mark(ext(m).keep);
     for (i32 g : ext(m).foreign.keep) mark(g);
+    for (const auto& v : ext(m).foreign.vars) mark(v.global);
     for (i32 g : ext(m).frames) mark(g);
     for (const auto& [name, g] : ext(m).var_exports) mark(g);
     // A library's own thread-local is named by its slot only.
@@ -46,6 +47,7 @@ static void foreign_fixes(const LinkImage& img, const IR::Module& m, const Dynam
         }
     };
     for (const Fix& f : ext(m).foreign.fixes) {
+        if (f.at.kind == Target::Data && !x.at[f.at.index]) continue;  // (a word nothing uses: it is not in the image)
         const u64 at = address(f.at), s = address(f.to) + u64(f.addend);
         u8* to =
             f.at.kind == Target::Text ? img.code + ext(m).foreign.text + f.at.at : reinterpret_cast<u8*>(image_at(at));
@@ -105,6 +107,7 @@ static u64 frame_header(const IR::Module& m, const DynamicImage& x, auto image_a
                     case 0: pc = read(at + 8, u64{}); break;
                     case 0x03: pc = read(at + 8, u32{}); break;
                     case 0x1b: pc = u64(i64(read(at + 8, i32{}))); if (pc) pc += at + 8; break;
+                    case 0x1c: pc = read(at + 8, u64{}); if (pc) pc += at + 8; break;
                     default: fatal("a .eh_frame with addresses of kind %d: not supported", int(how));
                 }
                 if (pc) all.push_back({pc, at});  // (0: a function that another file has too)
@@ -233,6 +236,11 @@ template <class ImageAt> struct DynamicSegment {
             bool tls = m.globals[g].tls;
             syms.push_back(
                 {name, global(tls ? 6 : 1), 2, tls ? x.at[g] - x.tls_start : x.at[g], 1, u64(m.globals[g].size)});
+        }
+        for (const auto& v : ext(m).foreign.vars) {
+            const bool tls = m.globals[v.global].tls;
+            const u64 at = x.at[v.global] + v.at;
+            syms.push_back({v.name, global(tls ? 6 : 1), 2, tls ? at - x.tls_start : at, 1, v.size});
         }
         for (const auto& c : ext(m).foreign.copies) {
             relas.push_back({x.at[c.global], u64(syms.size()) << 32 | RelCopy, 0});

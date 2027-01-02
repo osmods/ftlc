@@ -27,6 +27,7 @@ The examples below call it `ftlc-plugins`. Without the options on this page it c
 | `-fclass-tables` | C++ classes and exceptions that other files of FTLC's can use; on by itself where needed |
 | `-fabi=gnu` | C++ classes and names as g++ and clang have them |
 | `-stdlib=libstdc++` | The C++ library of the installed g++ |
+| `X.o`, `libX.a` | Links files made by other compilers |
 
 ## Function pointers
 
@@ -248,3 +249,29 @@ ftlc-plugins -stdlib=libstdc++ count.cpp ./libwords.so -o count && ./count     #
 - Exceptions of types aligned to more than 16 bytes aren't supported. `pthread_cancel` and `pthread_exit` run no destructors of FTLC's functions.
 - A virtual call takes about twice as long as in g++'s own code, as an exception may come out of it from either side.
 - `std::uncaught_exceptions()` is 1 while a suspended coroutine is destroyed.
+
+## .o and .a files of other compilers
+
+Files of gcc, g++ and clang can be given on the command line beside FTLC's sources. C++ files need `-fabi=gnu` or `-stdlib=libstdc++`, as
+above.
+
+```c
+// hypot3.c
+#include <math.h>
+double hypot3(double a, double b, double c) { return sqrt(a * a + b * b + c * c); }
+```
+
+```c
+// length.c
+#include <stdio.h>
+double hypot3(double, double, double);
+int main(void) { printf("%g\n", hypot3(2, 3, 6)); }
+```
+
+```sh
+gcc -O2 -c hypot3.c -o hypot3.o
+ftlc-plugins length.c hypot3.o -o length && ./length     # 7
+```
+
+- `main` has to be in a source file that FTLC compiles.
+- Files compiled with `-flto` and 32-bit files are refused. For `-pie`, the files must be compiled for it too.

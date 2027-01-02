@@ -76,6 +76,7 @@ bool runtime_library(StringView n);
 void read_library(const String& path) {
     for (const Ftl::Ftlx::Library& l : Ftl::Ftlx::dyn.libs)
         if (l.path == path) return;
+    if (is_object_path(path) && read_object(path)) return;
     String f;
     if (!Ftl::read_regular_file(path, f)) Ftl::fatal("cannot read '%s'", path.c_str());
     auto bad = [&](const char* why) { Ftl::fatal("'%s': %s", path.c_str(), why); };
@@ -186,6 +187,7 @@ void read_library(const String& path) {
 void key_libraries(Ftl::Hasher& h) {
     for (const Ftl::Ftlx::Library& l : Ftl::Ftlx::dyn.libs)
         if (!l.object) h.field(l.path).field(Ftl::Track::stat_sig(l.path.c_str(), false));
+    for (const Ftl::Ftlx::ForeignObject& o : Ftl::Ftlx::dyn.objects_of_others) h.field(o.path).field(o.bytes);
 }
 
 // The options of this file: true if A was one.
@@ -236,6 +238,9 @@ void find_libraries(Options& o) {
             String so = dir + "/" + (name.starts_with(':') ? name.substr(1) : "lib" + name + ".so");
             bool archive = !name.starts_with(':') && file_exists(dir + "/lib" + name + ".a");
             if (is_library(so) && file_exists(so) && (prefer || !archive)) found = so;
+            if (const String a = dir + "/" + (name.starts_with(':') ? name.substr(1) : "lib" + name + ".a");
+                found.empty() && is_foreign(a))
+                found = a;
             if (!found.empty() || archive) break;
         }
         if (found.empty()) {

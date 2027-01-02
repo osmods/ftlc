@@ -39,6 +39,11 @@
 //   library/features.inc                     The values of __cpp_* by standard.
 //   library/options.cpp                      Where g++'s headers and libraries are.
 //   library_exceptions/throw.cpp             Exceptions that are g++'s own objects, through frames of both compilers.
+//   objects/object.h                         The encoding of .o files with machine code.
+//   objects/executable.cpp                   With all machine code made: the .o file, or the link with those of others.
+//   object_link/foreign.h                    Reads .o and .a files of other compilers.
+//   object_link/foreign.cpp                  Links them: their data and code become parts of the program.
+//   object_link/options.cpp                  .o and .a files on the command line.
 //   rt/                                      What is added to FTLC's C runtime.
 
 #include "interop/interop.h"
@@ -72,6 +77,7 @@
 #include "interop/shared/lower.cpp"
 #include "interop/shared/elf.cpp"
 #include "interop/driver/driver.cpp"
+#include "interop/objects/executable.cpp"
 
 namespace Ftl {
 namespace {
@@ -132,6 +138,8 @@ constexpr Plugin::Hooks interop_hooks = {
         },
         .globals = IR::module_data,
         .functions = IR::entries,
+        .link = Backend::PluginExecutable::link,
+        .code = Backend::PluginExecutable::code,
         .image = Backend::dynamic_segment,
     },
     .calls = {

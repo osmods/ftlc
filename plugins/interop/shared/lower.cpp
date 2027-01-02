@@ -19,8 +19,8 @@ u32 sysv_classes(const Type* t) {
 }
 namespace {
 // A slot global per function whose address is taken holds that address. Slots and functions' addresses in static data
-// get a relocation with neither string nor global: its addend is the index in ModuleExt::fns, or -1 for a word
-// described by ModuleExt::slots. The optimizer does not fold loads of such words.
+// get a relocation with neither string nor global: its addend is Ftlx::first_fn + the index in ModuleExt::fns, or -1
+// for a word described by ModuleExt::slots. The optimizer does not fold loads of such words.
 
 static i32 add_slot(Module& mod, String name, u32 size) {
     Global& g = mod.globals.emplace_back();

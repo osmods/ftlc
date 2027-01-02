@@ -53,11 +53,27 @@ struct Library {
     bool of_the_system = false;  // a part of the system's C or C++ library
     UnorderedMap<String, LibraryData> data;  // its variables
 };
+// A .o file of another compiler: object_link/foreign.h.
+struct ForeignObject {
+    String path;
+    StringView bytes;
+    bool member;  // of an archive: only linked if needed
+    int number =
+        -1;  // of a file by ftlc (-fobject-code): the link's main calls its start functions, which are named after it
+    usize place = 0;  // in the command
+};
+// What ObjectIn reads (objects/object.h).
+constexpr StringView object_magic = "FTLXOBJ1\n";
+struct Object {
+    String path, bytes;
+};
 struct Dynamic {
+    Vec<ForeignObject> objects_of_others;
+    Vec<String> objects_of_others_last;  // archives that are read if a name is missing at the end
     bool unit = false;  // -c -fobject-code: one file, compiled as a library is, written as such a .o
     int unit_level = 0;
     bool meets() const {
-        return unit;
+        return unit || !objects_of_others.empty();
     }  // another file may have the same definitions: which of them are shared must be known
     String soname, runpath;
     Vec<Library> libs;
@@ -78,6 +94,8 @@ struct Dynamic {
     }
     bool foreign() const { return system || none; }  // printf is not the runtime's
     bool active() const { return shared || export_all || system || !libs.empty(); }
+    bool from_ftlc = false;       // one of them is by ftlc
+    u64 objects_isa = 0;
 };
 inline Dynamic dyn;
 // --own=memory: what one of these hands out, the others take back.
@@ -115,7 +133,7 @@ struct ProgramExt {
     const Var* frames = nullptr;  // how the unwinder gets through this file's frames
     UnorderedSet<const Var*> shared_tls;  // exported thread-locals that several modules define
     UnorderedSet<const Var*>
-        plain_tls;   // those of them without a constructor: nothing has to run before a thread's first use
+        plain_tls;  // those of them without a constructor: nothing has to run before a thread's first use
     UnorderedSet<String> weak,
         hidden;  // exports of a .o file: others may define it too; stays in the program or library
     Vec<String> inside;  // of a .o file: functions of the C library that it calls and has compiled in
@@ -129,6 +147,8 @@ struct ProgramExt {
     UnorderedSet<const Type*> local_enums;  // declared in a function: the name doesn't say which
 };
 
+// Where a frame table (library_exceptions/throw.cpp) has the address of the personality. Its head is 48 bytes long.
+constexpr u32 frame_personality = 24;
 // A word in static data that the ELF writer or the loader fills in.
 struct Slot {
     enum Kind : u8 { Address, TlsModule, TlsOffset, Jump, SelfDynamic, SelfAddress, SelfTls };
@@ -140,7 +160,7 @@ struct Slot {
     Kind kind;
     bool optional = false;
 };
-// What the link leaves to the ELF writer.
+// What the link of other compilers' object files leaves to the ELF writer: object_link/foreign.cpp.
 struct ForeignTarget {
     enum Kind : u8 { Null, Text, Data, Fn, Absolute };
     Kind kind = Null;
@@ -158,7 +178,13 @@ struct ForeignCopy {
     i32 global;
     Vec<String> names;
 };
+struct ForeignVar {  // one of theirs that the loader has to find
+    String name;
+    i32 global;
+    u64 at, size;
+};
 struct Foreign {
+    Vec<ForeignVar> vars;
     usize text = 0;
     Vec<ForeignFix> fixes;
     Vec<i32> keep;
@@ -190,6 +216,9 @@ struct ModuleExt {
 };
 
 }
+
+#include "interop/objects/object.h"
+#include "interop/object_link/foreign.h"
 
 
 // which constants name a function. With real function pointers the front end still folds a function's address to

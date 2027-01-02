@@ -148,6 +148,7 @@ Func* PluginParser::adjuster(const String& name, Func* f, const SlotTarget& one)
 void PluginParser::data_words(Var* g, const Vec<TableWord>& w) {
     g->ty = array(long_type, i64(w.size()));
     g->data().assign(w.size() * 8, 0);
+    g->relocs().clear();  // (the frame table is filled again when more functions have come)
     for (usize i = 0; i < w.size(); ++i)
         if (w[i].g) g->relocs().push_back({u32(8 * i), -1, w[i].g, 0});
         else if (w[i].f) put_fn(g, u32(8 * i), func_id(w[i].f, id_type(w[i].f)));
