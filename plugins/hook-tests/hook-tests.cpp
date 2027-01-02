@@ -183,7 +183,10 @@ template <> constexpr Plugin::Driver effects<Plugin::Driver> = {
     .key = [](Hasher& h) { h.field(String(std::getenv("HOOK_KEY") ? std::getenv("HOOK_KEY") : "")); },
 };
 template <> constexpr Plugin::Source effects<Plugin::Source> = {
-    .tokens = [](LexResult& lx, usize from, bool) {  // a function in front of the program
+    .tokens = [](LexResult& lx, usize from, bool) {  // a function in front of the program; '* hooked' is marked
+        for (usize k = from + 1; k < lx.tokens.size(); ++k)
+            if (const Token& t = lx.tokens[k]; t.kind == Tok::Ident && lx.tokens[k - 1].kind == Tok::Star && interner().name(t.sym) == "hooked")
+                lx.tokens[k - 1].suffix = 1;
         LexResult own;
         lex("static inline int from_hook_tests() { return 71; }", own);
         own.tokens.pop_back();  // (the end)
@@ -195,6 +198,7 @@ template <> constexpr Plugin::Source effects<Plugin::Source> = {
     },
     .attribute = [](const LexResult&, StringView name, usize) -> u32 { return name == "hooked" ? 7 : 0; },
     .attributed = [](Parser&, const Func*, const StructDef*, u32, u32 v) { hook_test.say("value " + std::to_string(v)); },
+    .pointer = [](Parser&, Ftl::Type* to) { return to; },
 };
 template <> constexpr Plugin::Whole effects<Plugin::Whole> = {
     .finish = [](Parser& p) { return PluginParser::of(p).read_again(), false; },
@@ -299,6 +303,7 @@ template <> constexpr Plugin::Abi effects<Plugin::Abi> = {
 template <> constexpr Plugin::Library effects<Plugin::Library> = {
     .unit = [](bool, bool, Vec<String>*, String& macros) { macros += "#define HOOKED 1\n"; },
     .unseen = [](const Preprocessor&, u32 name) { return interner().name(name) == "HOOKED"; },
+    .header = [](const String& dir, StringView name) { return name.starts_with("hooked/") ? dir + String(name.substr(6)) : String(); },
     .builtin_function = [](Parser& p, StringView name, SrcLoc) {
         return name == "strlen" ? static_cast<Func*>(PluginParser::of(p).named("length", EntryKind::Func)) : nullptr;
     },
@@ -375,6 +380,7 @@ Plugin::Hooks watched_hooks() {
         HOOK(tokens)
         HOOK(attribute)
         HOOK(attributed)
+        HOOK(pointer)
     }
     {
         TOPIC(whole, Whole)
@@ -513,6 +519,7 @@ Plugin::Hooks watched_hooks() {
         HOOK(unit)
         HOOK(predefined)
         HOOK(unseen)
+        HOOK(header)
         HOOK(builtin_function)
         HOOK(owns)
         HOOK(beside)

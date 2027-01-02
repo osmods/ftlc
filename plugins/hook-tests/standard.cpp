@@ -100,6 +100,15 @@ int main() { return 1; }
 #else
 int main() {}
 #endif
+//: --on=library --hook=library.header -I.
+//= library.header . hooked/case.cpp
+#ifndef ONCE
+#define ONCE
+#include <hooked/case.cpp>
+int main() { return from_itself; }
+#else
+const int from_itself = 0;
+#endif
 //: --on=library --on=library.c_only
 #include <cstdlib>
 int main() { return std::abs(-3) - 3; }
