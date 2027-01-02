@@ -1,6 +1,7 @@
 # Working with other compilers' code
 
-The plugin `plugins/interop` lets programs built with FTLC work together with code from gcc, g++ and clang. It is for x86-64 Linux.
+The plugin `plugins/interop` lets programs built with FTLC work together with code from gcc, g++ and clang. It is for Linux on x86-64 and
+ARM64; what differs [on ARM64](#arm64) is at the end.
 FTLC's own way to open a library while a program runs, `-fdlopen`, is described in [shared libraries](shared-libraries.md). It can't be
 combined with the options here; the compiler says so.
 
@@ -309,3 +310,16 @@ gcc use_sum.c sum.o -o use_sum && ./use_sum     # sum 6
 - All files made by FTLC must come from the same version.
 - Nothing is inlined across files, so a program can be slower than one built whole.
 - Not together with `-nostdlib` or with a program's own `malloc` in a `.o` file. The files have no debug information.
+
+## ARM64
+
+All of the above works on ARM64 Linux too. The differences:
+
+- **long double** has 128 bits in other compilers' code there, and double's 64 in FTLC's. One that is passed to or returned from the other
+  side's functions is converted, also by printf, scanf and C++'s streams. One that both sides would have in memory (behind a pointer or a
+  reference, in an array or a class, or thrown) is refused by the compiler. Where only the run can tell, in a call through a pointer
+  or a virtual function, the program stops with a message. Inside FTLC's own code there is no such limit.
+- `scanf` reads a `long double` only if FTLC's code calls it directly.
+- A `long double _Complex` or `std::complex<long double>` can't be passed to other compilers' functions by value.
+- An object can't be given to other compilers' functions if a virtual function of its class takes a `long double` by reference.
+- FTLC has no inline assembly for ARM64, so a program with `-nostdlib` can't make system calls by itself. Libraries work.

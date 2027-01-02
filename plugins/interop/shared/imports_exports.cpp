@@ -196,7 +196,79 @@ void PluginParser::import_address(Func* f, String symbol) {
 }
 
 // f's body becomes a call of the symbol's address.
+// ARM64: other compilers' long double has 128 bits, FTLC's the precision of double. One that is passed or returned is
+// converted; for one in memory that both sides see nobody could do it. (x86-64: both have x87's.)
+// Whether a 't' in memory has one, or leads to one.
+bool PluginParser::long_double_in(const Type* t) {
+    Vec<const StructDef*> seen;
+    auto in = [&](auto& self, const Type* x) -> bool {
+        if (!x) return false;
+        if (x->is_float()) return x->size == 16;
+        auto called = [&](const Type* fn) {
+            auto shared = [&](const Type* p) { return p && !p->is_float() && self(self, p); };
+            return shared(fn->base) || any_of(fn->params, shared);
+        };
+        if (x->kind == TypeKind::Ptr || x->kind == TypeKind::Ref || x->kind == TypeKind::Array)
+            return x->base && (x->base->kind == TypeKind::Func ? called(x->base) : self(self, x->base));
+        if (!x->is_struct() || !x->sd || !x->sd->complete || ext().no_long_double_.contains(x->sd)
+            || contains(seen, x->sd))
+            return false;
+        seen.push_back(x->sd);
+        if (any_of(x->sd->bases, [&](const BaseSpec& b) { return self(self, b.ty); })
+            || any_of(x->sd->fields, [&](const Field& m) { return self(self, m.ty); }))
+            return true;
+        if (x->sd->ns == Plugin::library.std_ns) return false;  // (its virtual functions are its own matter)
+        for (const Func* f : x->sd->methods)
+            if (f->is_virtual && called(f->ty)) return true;
+        return false;
+    };
+    if (!Ftlx::arm64) return false;
+    if (in(in, t)) return true;
+    ext().no_long_double_.insert(seen.begin(), seen.end());
+    return false;
+}
+bool PluginParser::shares_long_double(const Type* fn) {
+    auto shared = [&](const Type* t) { return t && !t->is_float() && long_double_in(t); };
+    return Ftlx::arm64 && (shared(fn->base) || any_of(fn->params, shared));
+}
+// cin >> x calls std::num_get's virtual do_get(..., long double&): for an f like that the one for double, as FTLC's
+// long double is in memory. All others are themselves.
+Func* PluginParser::reads_double(Func* f) {
+    auto last = [&](const Func* g, u32 size) {
+        const Type* t = g->name != f->name || g->ty->params.empty() ? nullptr : g->ty->params.back();
+        return t && t->kind == TypeKind::Ref && t->base->is_float() && t->base->size == size;
+    };
+    if (f->cls->sd->ns == Plugin::library.std_ns && last(f, 16))
+        for (Func* g : f->cls->sd->methods)
+            if (g->is_virtual && last(g, 8)) return g;
+    return f;
+}
+// d calls 'target', a function of type 'fn' that only the run knows. If they share a long double, it has to be one of
+// this file: the program stops if it isn't.
+void PluginParser::check_long_double(Func* d, const Type* fn, Expr* target) {
+    if (!Ftlx::arm64 || Ftlx::dyn.none || !shares_long_double(fn)) return;
+    SrcLoc loc{};
+    Override in_d(fn_, d);
+    Func* check = rt_func(Ftlx::dyn.system ? "__ftl_x_s_same_long_double" : "__ftl_x_same_long_double");
+    d->body = block_of({expr_stmt(call(check, {cast(target, ptr(void_type))}, loc), loc), d->body}, loc);
+}
+void PluginParser::refuse_long_double(SrcLoc loc, StringView name) {
+    fatal(loc,
+        "'{}' shares a long double in memory with other files: on arm64 other compilers' has 128 bits, FTLC's has "
+        "double's 64. Only one that is passed or returned by value is converted (static or hidden: not shared)",
+        name);
+}
+
 void PluginParser::import_function(Func* f, String symbol) {
+    if (shares_long_double(f->ty)) {
+        // What g++'s library has to read one (cin >> x): in its place the same for a double, as FTLC's is in memory.
+        bool known = false;
+        for (const char* name :
+            {"_ZSt14__convert_to_vIeE", "_ZNSirsERe", "_ZNSt13basic_istreamIwSt11char_traitsIwEErsERe",
+                "_ZNSi10_M_extractIeE", "_ZNSt13basic_istreamIwSt11char_traitsIwEE10_M_extractIeE"})
+            if (symbol.starts_with(name)) symbol[StringView(name).rfind('e')] = 'd', known = true;
+        if (!known) refuse_long_double(f->loc, interner().name(f->name));
+    }
     if (!ext().imports.emplace(f, std::move(symbol)).second) return;
     usize k = fn_id(f);
     if (k < ext().fns.size()) ext().fns[k] = f;  // (it may have got an entry before it was known to be an import)
@@ -322,7 +394,7 @@ void PluginParser::dynamic_start() {
             ext().exports.push_back({"__ftl_x_std_init", fn_id(init_std())});
         if (!system) return;
     }
-    ld_used_ = true;  // libraries may print long doubles
+    if (x87_long_double) ld_used_ = true;  // libraries may print long doubles
     {
         Override in_init(fn_, global_init_func());
         usize at = global_init_->body->list().size();
@@ -337,6 +409,7 @@ void PluginParser::dynamic_start() {
     }
     if (Ftlx::dyn.own_memory) use_own_memory();
     if (system) return;
+    tls_descriptor();
     for (const char* name : {"dlopen", "dlsym", "dlclose", "dlerror", "dladdr"}) {
         Func* f = runtime_func(name);
         if (!f || f->user_def) continue;
@@ -413,6 +486,9 @@ bool PluginParser::dynamic() {
                 continue;
             Func* f = n == name ? find_runtime("__ftl_x_c_" + n) : nullptr;
             if (!f) f = find_runtime(n);
+            // (the runtime declares a few that it has for x86-64 only)
+            if (f && f->c_runtime && !f->body && !f->lazy) continue;
+            if (f && shares_long_double(f->ty)) continue;  // (modfl)
             if (f && f->c_runtime) {
                 use(f);
                 x.exports.push_back({name, fn_id(f)});
@@ -467,6 +543,10 @@ bool PluginParser::dynamic() {
             const String twin = c_named(f) ? String() : gnu_twin(f);
             if (!Ftlx::dyn.shared && !Ftlx::dyn.export_all && !asked(n) && (twin.empty() || !asked(twin))) continue;
             ext().exported_.insert(f);
+            if (shares_long_double(f->ty)) {
+                if (c_inline || for_others(f) || Ftlx::dyn.hidden(f->name)) continue;  // (each file keeps its own)
+                refuse_long_double(f->loc, n);
+            }
             if (Ftlx::dyn.unit && (f->attrs & FnAttr::Weak)) {
                 // Another file's definition may win: the body moves to a function of its own, and calls go through the
                 // name.
@@ -491,7 +571,12 @@ bool PluginParser::dynamic() {
                 x.exports.push_back({twin, fn_id(is_split(f) ? gnu_part(f) : f)});
             }
             changed = true;
-        } else if (!f->lazy && f->referenced && (Ftlx::dyn.shared || ext().offered_.contains(n))) {
+        } else if (!f->lazy && f->referenced) {
+            // g++'s library for ARM64 has these for long double only, which has _Float128's format there.
+            if (Ftlx::arm64)
+                for (StringView name : {"_ZSt8to_charsPcS_DF128_", "_ZSt10from_charsPKcS0_RDF128_"})
+                    if (n.starts_with(name)) n.replace(name.size() - 6, 6, "e");
+            if (!Ftlx::dyn.shared && !ext().offered_.contains(n)) continue;
             if (f->attrs & FnAttr::Weak) x.optional.insert(n);
             if (is_split(f)) gnu_import_split(f);
             else import_function(f, n);
@@ -512,20 +597,23 @@ bool PluginParser::dynamic() {
             continue;
         String n(interner().name(v->name));
         // (std::string s; is _Z1sB5cxx11)
-        // (std::string s; is _Z1sB5cxx11)
         if (Ftlx::itanium && !ext().ns_tags_.empty() && !extern_c_vars_.contains(v->name))
             if (const String tags = gnu_tags(v->ty, nullptr, 0, nullptr); !tags.empty())
                 n = "_Z" + std::to_string(n.size()) + n + tags;
         if (v->weak_undef && Ftlx::dyn.shared && v->referenced)
             v->weak_undef = false, v->undefined = true, x.optional.insert(n);
+        const bool refused = long_double_in(v->ty);
         if (v->undefined) {
             if (!v->referenced || !(Ftlx::dyn.shared || ext().offered_.contains(n))) continue;
+            if (refused) refuse_long_double(v->loc, n);
             if (v->tls_undef && Ftlx::class_tables) touch_import(n);
             v->undefined = v->tls_undef = false;
             x.var_imports[v] = n;
         } else {
             if (v->weak_undef || (!Ftlx::dyn.shared && !Ftlx::dyn.export_all && !asked(n))) continue;
             ext().exported_.insert(v);
+            if (refused && ext().weak_vars_.contains(v)) continue;
+            if (refused && !Ftlx::dyn.hidden(v->name)) refuse_long_double(v->loc, n);
             if (Ftlx::dyn.meets()) unit_name(n, ext().weak_vars_.contains(v), Ftlx::dyn.hidden(v->name));
             if (!Ftlx::dyn.unit && Ftlx::dyn.shared && Ftlx::dyn.hidden(v->name)) continue;
             x.var_exports.push_back({n, v});
@@ -576,8 +664,13 @@ Expr* PluginParser::call_returning_twice(Func* f, Vec<Expr*>& args, SrcLoc loc) 
     Vec<Type*> types(f->ty->params.begin(), f->ty->params.end());
     types.push_back(long_type);
     static constexpr const char* names[] = {"__ftlx_vfork", "__ftlx_setjmp", "__ftlx_sigsetjmp"};
+#if defined(FTL_ARCH_A64)
+    // mov x16, xN; br x16 (a function's first instruction may allow only x16 and x17)
+    Func* jump = naked(names[n], f->ty->base, types, {0xAA0003F0u | n << 16, 0xD61F0200u}, true);
+#else
     static constexpr const char* text[] = {"jmp *%rdi", "jmp *%rsi", "jmp *%rdx"};
     Func* jump = naked(names[n], f->ty->base, types, text[n], true);
+#endif
     jump->name = interner().intern(n == 0 ? "vfork" : n == 1 ? "setjmp" : "sigsetjmp");
     jump->attrs |= FnAttr::Internal;  // (the name isn't the program's: others don't get it)
     args.push_back(fn_word(f));

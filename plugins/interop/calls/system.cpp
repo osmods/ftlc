@@ -25,6 +25,8 @@ bool PluginParser::has_wrapper(StringView n) {
     static const UnorderedSet<StringView> names = {"atexit", "at_quick_exit", "pthread_atfork", "pthread_create", "thrd_create",
         "vprintf", "vfprintf", "vdprintf", "vsprintf", "vsnprintf", "vasprintf", "vscanf", "vfscanf", "vsscanf", "vwprintf",
         "vfwprintf", "vswprintf", "vwscanf", "vfwscanf", "vswscanf", "vsyslog", "vwarn", "vwarnx", "verr", "verrx"};
+    // (ARM64: other compilers' long double in memory has another format than FTLC's)
+    if (Ftlx::arm64 && (n == "modfl" || n == "sincosl")) return true;
     return names.contains(n);
 }
 
@@ -76,11 +78,10 @@ bool PluginParser::system_entry() {
             loc);
     }
     if (!fresh) return true;
-    // xor %ebp,%ebp; mov %rsp,%rdi; mov %rdx,%rsi; and $-16,%rsp; call __ftlx_begin; hlt
     Func* start = internal_func(interner().intern("__ftlx_start"), void_type, {});
-    lx_.strings.emplace_back("\x31\xED\x48\x89\xE7\x48\x89\xD6\x48\x83\xE4\xF0\xE8\0\0\0\0\xF4", 18);
+    lx_.strings.emplace_back(start_code);
     usize code = lx_.strings.size() - 1;
-    prog_.asm_refs[i64(code)] = {{begin, nullptr, 0, 13, 'j'}};
+    prog_.asm_refs[i64(code)] = {{begin, nullptr, 0, start_call, 'j'}};
     use(begin);
     start->body = asm_defined_body(start, code);
     ext().start = isize(fn_id(start));

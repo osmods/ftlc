@@ -71,8 +71,8 @@ struct Elf {
         if (d.size() < 64
             || !d.starts_with("\x7f"
                               "ELF\x02\x01")
-            || get_le<u16>(d, 16) != 1 || get_le<u16>(d, 18) != 62)
-            bad("not an x86-64 ELF object file");
+            || get_le<u16>(d, 16) != 1 || get_le<u16>(d, 18) != elf_machine)
+            bad(arm64 ? "not an ARM64 ELF object file" : "not an x86-64 ELF object file");
         const u64 table = get_le<u64>(d, 40);
         if (table > d.size() || d.size() - table < 64 || get_le<u16>(d, 58) != 64) bad("damaged section headers");
         Section first;

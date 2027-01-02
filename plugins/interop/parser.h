@@ -9,14 +9,23 @@ namespace {
 struct PluginParser : Parser {
     static PluginParser& of(Parser& p) { return static_cast<PluginParser&>(p); }
     enum class PassKind : u8 { None, Int, Float, Regs, Memory };
+    struct Piece {  // a part of a value in registers
+        u8 reg;     // its word in the register block
+        u8 at;      // its bytes in the value
+        Type* as;
+    };
     struct ArgPlace {
         PassKind kind = PassKind::None;
         bool on_stack = false;
         u8 x87 = 0;  // how many values
         u8 cls[2] = {0, 0};
         u8 reg[2] = {0, 0};
+        u8 floats = 0;            // (ARM64) how many floating-point registers
+        bool by_address = false;  // (ARM64) the address of a copy
+        bool quad = false;        // (ARM64) a long double: ftlc's has the precision of double, others' 128 bits
         u32 at = 0;
         Type* t = nullptr;
+        Vec<Piece> pieces;
     };
     struct CallLayout {
         Vec<ArgPlace> args;
@@ -35,10 +44,19 @@ struct PluginParser : Parser {
     CallLayout call_layout(const Vec<Type*>& args, Type* ret);
     usize assemble_text(StringView text);
     Func* naked(StringView name, Type* ret, ListRef<Type*> ps, StringView text, bool nothrow = false);
+    Func* naked(StringView name, Type* ret, ListRef<Type*> ps, const Vec<u32>& code, bool nothrow = false);
+    void tls_descriptor();
+    usize stub_code(Func* half, bool throws);
+    struct VaPlace {
+        int c0 = 0, c1 = 0, flags = 0;
+        bool none = false;
+    };
+    VaPlace va_place(Type* t);
     Func* indirect_call();
     Func* entry_common();
     Func* jump_to_address(const String& shape);
     Expr* word_of(Var* a, usize k, Type* t);
+    Expr* piece_of(Var* value, const Piece& p);
     Expr* copy_value(Expr* to, Expr* from, Type* t);
     void marshal_call(Func* d, Type* fty, usize first, usize end, Expr* target = nullptr);
     void direct_call(Func* d, Type* fty, usize first, usize end, Expr* target = nullptr);
@@ -65,6 +83,11 @@ struct PluginParser : Parser {
     bool own_version(const Func* f) const;
     void unit_name(const String& name, bool weak, bool hidden);
     void import_function(Func* f, String symbol);
+    bool long_double_in(const Type* t);
+    bool shares_long_double(const Type* fn);
+    void refuse_long_double(SrcLoc loc, StringView name);
+    void check_long_double(Func* d, const Type* fn, Expr* target);
+    Func* reads_double(Func* f);
     void import_address(Func* f, String symbol);
     bool import_runtime();
     void dynamic_start();
@@ -376,6 +399,10 @@ struct PluginParser : Parser {
     Var* gnu_lsda(bool saves);
     Func* gnu_jump(const String& shape, Type* ret, ListRef<Type*> ps, usize stack, const char* reg);
     Func* gnu_icall(const char* text, ListRef<Type*> ps);
+    Func* gnu_jump(const String& shape, Type* ret, ListRef<Type*> ps, usize stack, u32 ints);
+    Func* gnu_icall(const Vec<u32>& code, ListRef<Type*> ps);
+    Var* gnu_lsda();
+    void gnu_left(MachineCode& c, const Vec<u32>& otherwise);
     bool lets_exceptions_out(const Func* f);
     Func* gnu_entry(Func* f, usize k);
     Func* gnu_entry_common();
@@ -496,6 +523,7 @@ struct PluginParser : Parser {
         bool gnu_expands_ = false;
         Vec<Pair<usize, Func*>> outs_;
         UnorderedMap<String, Func*> gnu_fns_, gnu_drops_;
+        UnorderedSet<const StructDef*> no_long_double_;  // nothing in them leads to one (long_double_in)
         Vec<CodeFrame> frames_;
         usize frames_filled_ = 0;
         Var* frame_table_ = nullptr;

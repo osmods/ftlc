@@ -39,6 +39,8 @@
 //   library/features.inc                     The values of __cpp_* by standard.
 //   library/options.cpp                      Where g++'s headers and libraries are.
 //   library_exceptions/throw.cpp             Exceptions that are g++'s own objects, through frames of both compilers.
+//   library_exceptions/frames_x64.cpp        Their machine code.
+//   library_exceptions/frames_arm64.cpp
 //   objects/object.h                         The encoding of .o files with machine code.
 //   objects/object.cpp                       What of a module belongs in its .o file.
 //   objects/elf.cpp                          Writes the .o file.
@@ -57,6 +59,11 @@
 #include "interop/function_pointers/static_data.cpp"
 #include "interop/names/names.cpp"
 #include "interop/instantiation/templates.cpp"
+#if defined(FTL_ARCH_A64)
+#include "interop/function_pointers/arm64.cpp"
+#else
+#include "interop/function_pointers/x64.cpp"
+#endif
 #include "interop/function_pointers/function_pointers.cpp"
 #include "interop/shared/imports_exports.cpp"
 #include "interop/calls/system.cpp"
@@ -76,6 +83,11 @@
 #include "interop/abi/symbols.cpp"
 #include "interop/exact_words/signature.cpp"
 #include "interop/library/std.cpp"
+#if defined(FTL_ARCH_A64)
+#include "interop/library_exceptions/frames_arm64.cpp"
+#else
+#include "interop/library_exceptions/frames_x64.cpp"
+#endif
 #include "interop/library_exceptions/throw.cpp"
 #include "interop/library/coroutines.cpp"
 #include "interop/library/macros.cpp"
@@ -151,7 +163,9 @@ constexpr Plugin::Hooks interop_hooks = {
     },
     .calls = {
         .target = [](Parser& p, Func* f, SrcLoc loc) {
-            if (!Ftlx::dyn.system || !f->c_runtime || f->cls || P::of(p).in_runtime() || !P::of(p).x87_ld()) return f;
+            if (!Ftlx::dyn.system || !f->c_runtime || f->cls || P::of(p).in_runtime()
+                || !(Ftlx::arm64 || P::of(p).x87_ld()))
+                return f;
             Func* own = P::of(p).complex_long(f, loc);
             return own ? own : f;
         },

@@ -60,6 +60,7 @@ void PluginParser::gnu_member_data(Var* g, u32 off, const Expr* e) {
     i64 w = e->ival;
     std::memset(g->data().data() + off, 0, 16);
     if (w && !gnu_member_slot(w, w)) put_fn(g, off, w);
+    else if (w && Ftlx::arm64) --w, std::memcpy(g->data().data() + off, &w, 8), g->data()[off + 8] = 1;
     else std::memcpy(g->data().data() + off, &w, 8);
 }
 

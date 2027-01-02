@@ -1,4 +1,45 @@
 // The loader for shared libraries. Part of the C runtime of a compiler with this plugin.
+#if defined(__aarch64__)
+enum {
+  __ftl_x_r_abs = 257,
+  __ftl_x_r_glob = 1025,
+  __ftl_x_r_jump,
+  __ftl_x_r_relative,
+  __ftl_x_r_module,
+  __ftl_x_r_offset,
+  __ftl_x_r_thread,
+  __ftl_x_r_descriptor,
+  __ftl_x_r_choose
+};
+#define __FTL_X_MACHINE 0xb70003
+#define __FTL_X_MACHINE_NAME "arm64"
+#define __FTL_X_LOADER "ld-linux-aarch64.so.1"
+#define __FTL_X_CACHE_FLAGS 0xa03
+#define __FTL_X_PAGE ((unsigned long)__ftl_page_size())
+// An ifunc's resolver gets what the processor can do: in a register, and with more in a table.
+static char* __ftl_x_choose(char* resolver) {
+  unsigned long table[3] = {sizeof table, getauxval(16), getauxval(26)};
+  return ((char* (*)(unsigned long, unsigned long*))resolver)(table[1] | 1UL << 62, table);
+}
+#define __FTL_X_CHOOSE(resolver) __ftl_x_choose(resolver)
+#else
+enum {
+  __ftl_x_r_abs = 1,
+  __ftl_x_r_glob = 6,
+  __ftl_x_r_jump,
+  __ftl_x_r_relative,
+  __ftl_x_r_module = 16,
+  __ftl_x_r_offset,
+  __ftl_x_r_thread,
+  __ftl_x_r_choose = 37
+};
+#define __FTL_X_MACHINE 0x3e0003
+#define __FTL_X_MACHINE_NAME "x86-64"
+#define __FTL_X_LOADER "ld-linux-x86-64.so.2"
+#define __FTL_X_CACHE_FLAGS 0x303
+#define __FTL_X_PAGE 4096UL
+#define __FTL_X_CHOOSE(resolver) ((char* (*)(void))(resolver))()
+#endif
 struct __ftl_x_sym { unsigned int name; unsigned char info, other; unsigned short section; unsigned long value, size; };
 struct __ftl_x_rela { unsigned long at, info; long add; };
 struct __ftl_x_ph { unsigned int type, flags; unsigned long off, addr, paddr, file, mem, align; };
@@ -214,6 +255,12 @@ void* __tls_get_addr(unsigned long* at) {
   if (id == 1 && __ftl_x_unit_seen) return __ftl_x_tp() - __ftl_x_self[2] + at[1];
   return __ftl_x_tls_block(id) + at[1];
 }
+#if defined(__aarch64__)
+// gcc's code for thread-locals of a library: it calls the function at desc[0], which leaves all other registers as they
+// are. The plugin writes that one (PluginParser::tls_descriptor); it calls __ftl_x_tls_distance with desc[1].
+void __ftl_x_tls_descriptor(void) {}
+long __ftl_x_tls_distance(unsigned long* at) { return (char*)__tls_get_addr(at) - __ftl_x_tp(); }
+#endif
 
 static void __ftl_x_parse(struct __ftl_x_mod* m) {
   long *pltsz = 0, *relasz = 0, *relrsz = 0;
@@ -251,21 +298,21 @@ static struct __ftl_x_mod* __ftl_x_map(const char* path, int fd, unsigned long d
   unsigned long head[512];
   long n = pread(fd, head, sizeof head, 0);
   unsigned char* h = (unsigned char*)head;
-  if (n < 64 || head[0] != 0x00010102464c457fUL || *(unsigned int*)(h + 16) != 0x3e0003)
-    return __ftl_x_fail(path, ": not an x86-64 shared library", 0), (struct __ftl_x_mod*)0;
+  if (n < 64 || head[0] != 0x00010102464c457fUL || *(unsigned int*)(h + 16) != __FTL_X_MACHINE)
+    return __ftl_x_fail(path, ": not an " __FTL_X_MACHINE_NAME " shared library", 0), (struct __ftl_x_mod*)0;
   struct __ftl_x_ph* ph = (struct __ftl_x_ph*)(h + head[4]);
   int phn = *(unsigned short*)(h + 56);
   if (head[4] + (unsigned long)phn * 56 > (unsigned long)n)
     return __ftl_x_fail(path, ": unusual program headers", 0), (struct __ftl_x_mod*)0;
-  unsigned long low = -1UL, high = 0, align = 4096;
+  unsigned long low = -1UL, high = 0, align = __FTL_X_PAGE;
   for (int k = 0; k < phn; k++)
     if (ph[k].type == 1) {
-      if (ph[k].addr < low) low = ph[k].addr & -4096UL;
+      if (ph[k].addr < low) low = ph[k].addr & -__FTL_X_PAGE;
       if (ph[k].addr + ph[k].mem > high) high = ph[k].addr + ph[k].mem;
       if (ph[k].align > align) align = ph[k].align;
     }
   if (low >= high) return __ftl_x_fail(path, ": nothing to load", 0), (struct __ftl_x_mod*)0;
-  unsigned long size = (high - low + 4095) & -4096UL;
+  unsigned long size = (high - low + (__FTL_X_PAGE - 1)) & -__FTL_X_PAGE;
   char* at = (char*)mmap(0, size + align, 0, 0x4022, -1, 0);
   if (at == (char*)-1L) return __ftl_x_fail(path, ": out of address space", 0), (struct __ftl_x_mod*)0;
   char* base = (char*)(((unsigned long)at + align - 1) & -align);
@@ -283,11 +330,12 @@ static struct __ftl_x_mod* __ftl_x_map(const char* path, int fd, unsigned long d
     char* p = m->base + ph[k].addr;
     if (ph[k].type == 1) {
       int prot = (ph[k].flags & 4 ? 1 : 0) | (ph[k].flags & 2 ? 2 : 0) | (ph[k].flags & 1 ? 4 : 0);
-      char* start = (char*)((unsigned long)p & -4096UL);
+      char* start = (char*)((unsigned long)p & -__FTL_X_PAGE);
       unsigned long skew = (unsigned long)(p - start);
       if (ph[k].file && mmap(start, ph[k].file + skew, prot, 0x12, fd, (long)(ph[k].off - skew)) == (void*)-1L) ok = 0;
       if (ok && ph[k].mem > ph[k].file) {
-        char *end = p + ph[k].file, *page = (char*)(((unsigned long)end + 4095) & -4096UL), *stop = p + ph[k].mem;
+        char *end = p + ph[k].file, *page = (char*)(((unsigned long)end + (__FTL_X_PAGE - 1)) & -__FTL_X_PAGE),
+             *stop = p + ph[k].mem;
         if (!ph[k].file) page = start;
         else if (prot & 2) memset(end, 0, (unsigned long)((page < stop ? page : stop) - end));
         if (stop > page && mmap(page, (unsigned long)(stop - page), prot, 0x32, -1, 0) == (void*)-1L) ok = 0;
@@ -297,7 +345,8 @@ static struct __ftl_x_mod* __ftl_x_map(const char* path, int fd, unsigned long d
     } else if (ph[k].type == 7 && ph[k].mem) {
       m->tls_image = p, m->tls_file = ph[k].file, m->tls_size = ph[k].mem, m->tls_align = ph[k].align;
     } else if (ph[k].type == 0x6474e552) {
-      m->relro = (char*)((unsigned long)p & -4096UL), m->relro_end = (char*)(((unsigned long)p + ph[k].mem) & -4096UL);
+      m->relro = (char*)((unsigned long)p & -__FTL_X_PAGE);
+      m->relro_end = (char*)(((unsigned long)p + ph[k].mem) & -__FTL_X_PAGE);
     }
   }
   if (!ok || !m->dyn) {
@@ -363,9 +412,9 @@ static int __ftl_x_cached(const char* name, char* out, unsigned long cap) {
   unsigned long n = *(unsigned int*)(c + 20);
   if (!memcmp(c, "glibc-ld.so.cache1.1", 20) && n <= (size - 48) / 24)
     for (unsigned long k = 0; k < n && found < 0; k++) {
-      // flags (0x303: x86-64), name, path, unused, hardware capabilities (0: for every processor)
+      // flags (the processor and the C library), name, path, unused, hardware capabilities (0: for every processor)
       unsigned int* e = (unsigned int*)(c + 48 + 24 * k);
-      if (e[0] != 0x303 || e[4] || e[5] || e[1] >= size || e[2] >= size) continue;
+      if (e[0] != __FTL_X_CACHE_FLAGS || e[4] || e[5] || e[1] >= size || e[2] >= size) continue;
       if (strnlen(c + e[1], size - e[1]) == size - e[1] || strcmp(c + e[1], name)) continue;
       unsigned long len = strnlen(c + e[2], size - e[2]);
       if (len == size - e[2] || len >= cap) continue;
@@ -377,7 +426,7 @@ static int __ftl_x_cached(const char* name, char* out, unsigned long cap) {
 }
 static int __ftl_x_provided(const char* name) {
   static const char* const have[] = {"libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1",
-                                     "ld-linux-x86-64.so.2", 0};
+                                     __FTL_X_LOADER, 0};
   for (int k = 0; have[k]; k++)
     if (!strcmp(have[k], name)) return 1;
   return 0;
@@ -425,7 +474,7 @@ static int __ftl_x_relocate_table(struct __ftl_x_mod* m, struct __ftl_x_rela* r,
   for (; n; n--, r++) {
     unsigned int type = (unsigned int)r->info, k = (unsigned int)(r->info >> 32);
     unsigned long* at = (unsigned long*)(m->base + r->at);
-    if ((type == 37) != late) continue;
+    if ((type == __ftl_x_r_choose) != late) continue;
     struct __ftl_x_mod* where = m;
     struct __ftl_x_sym* s = 0;
     char* value = 0;
@@ -438,17 +487,27 @@ static int __ftl_x_relocate_table(struct __ftl_x_mod* m, struct __ftl_x_rela* r,
         s = found;
       }
       if (s) value = where->base + s->value;
-      if (s && (s->info & 15) == 10) value = ((char* (*)(void))value)();
+      if (s && (s->info & 15) == 10) value = __FTL_X_CHOOSE(value);
     }
     switch (type) {
       case 0: break;
-      case 1: *at = (unsigned long)value + (unsigned long)r->add; break;
-      case 6: case 7: *at = (unsigned long)value; break;
-      case 8: *at = (unsigned long)(m->base + r->add); break;
-      case 16: *at = (unsigned long)(where == &__ftl_x_main ? 1 : where->tls_id); break;
-      case 17: *at = (s ? s->value : 0) + (unsigned long)r->add; break;
-      case 37: *at = (unsigned long)((char* (*)(void))(m->base + r->add))(); break;
-      case 18:
+      case __ftl_x_r_abs: *at = (unsigned long)value + (unsigned long)r->add; break;
+      case __ftl_x_r_glob: case __ftl_x_r_jump: *at = (unsigned long)value; break;
+      case __ftl_x_r_relative: *at = (unsigned long)(m->base + r->add); break;
+      case __ftl_x_r_module: *at = (unsigned long)(where == &__ftl_x_main ? 1 : where->tls_id); break;
+      case __ftl_x_r_offset: *at = (s ? s->value : 0) + (unsigned long)r->add; break;
+      case __ftl_x_r_choose: *at = (unsigned long)__FTL_X_CHOOSE(m->base + r->add); break;
+#if defined(__aarch64__)
+      case __ftl_x_r_descriptor: {
+        unsigned long* place = (unsigned long*)malloc(2 * sizeof *place);
+        if (!place) abort();
+        place[0] = (unsigned long)(where == &__ftl_x_main ? 1 : where->tls_id);
+        place[1] = (s ? s->value : 0) + (unsigned long)r->add;
+        at[0] = (unsigned long)__ftl_x_tls_descriptor, at[1] = (unsigned long)place;
+        break;
+      }
+#endif
+      case __ftl_x_r_thread:
           if (where == &__ftl_x_main) {
               *at = (s ? s->value : 0) + (unsigned long)r->add - (unsigned long)__ftl_x_self[2];
               break;
@@ -541,8 +600,15 @@ static void __ftl_x_die(void) {
   _exit(127);
 }
 
+#if defined(__aarch64__)
+// What gcc's functions put below their caller's stack and compare at their end.
+unsigned long __stack_chk_guard;
+#endif
 void __ftl_x_start(void) {
   struct __ftl_x_mod* m = &__ftl_x_main;
+#if defined(__aarch64__)
+  __stack_chk_guard = *(unsigned long*)getauxval(25) & ~255UL;
+#endif
   char exe[4096];
   long n = readlink("/proc/self/exe", exe, sizeof exe - 1);
   exe[n < 0 ? 0 : n] = 0;
@@ -607,7 +673,7 @@ void* __ftl_x_dlsym(void* handle, const char* name) {
   if (!s) __ftl_x_fail("undefined symbol: ", name, 0);
   else if ((s->info & 15) == 6) r = __ftl_x_tls_block(where->tls_id) + s->value;
   else r = where->base + s->value;
-  if (s && (s->info & 15) == 10) r = ((char* (*)(void))r)();
+  if (s && (s->info & 15) == 10) r = __FTL_X_CHOOSE(r);
   __ftl_x_leave();
   return r;
 }
@@ -618,6 +684,15 @@ char* __ftl_x_dlerror(void) {
   __ftl_x_err = 0;
   return e;
 }
+#if defined(__aarch64__)
+int __ftl_x_dladdr(const void* addr, Dl_info* info);
+void __ftl_x_other_long_double(void);
+// Before a call of f, whose type shares a long double in memory (PluginParser::check_long_double).
+void __ftl_x_same_long_double(void* f) {
+  Dl_info i;
+  if (__ftl_x_dladdr(f, &i)) __ftl_x_other_long_double();
+}
+#endif
 int __ftl_x_dladdr(const void* addr, Dl_info* info) {
   const char* a = (const char*)addr;
   for (struct __ftl_x_mod* m = __ftl_x_main.next; m; m = m->next) {

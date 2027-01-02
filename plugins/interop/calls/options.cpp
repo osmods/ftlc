@@ -21,7 +21,7 @@ void settle_own(Ftl::Ftlx::Dynamic& d) {
 // The system's headers, which are its C library's: what they declare is the system's.
 void system_headers(Options& o) {
     Vec<String>& dirs = link_args.c_dirs;
-    const String root = "/usr/include", target = root + "/x86_64-linux-gnu";
+    const String root = "/usr/include", target = root + "/" + Ftl::Ftlx::machine_dir;
     if (!file_exists(root + "/features.h"))
         Ftl::fatal("--libc=system: the C library's headers are not installed (there is no %s/features.h)", root.c_str());
     dirs = {root};
@@ -34,6 +34,12 @@ void system_unit(bool cxx, String& predefs) {
     if (cxx) predefs += "#define _GNU_SOURCE 1\n";
     // (of the compiler's <stdarg.h>; g++'s library includes that first)
     if (!cxx || !Ftl::Ftlx::other_std) predefs += "#define __gnuc_va_list __builtin_va_list\n";
+    // (types of <math.h>, in declarations only)
+    if (Ftl::Ftlx::arm64)
+        predefs += "#define __Float32x4_t __attribute__((__vector_size__(16))) float\n"
+                   "#define __Float64x2_t __attribute__((__vector_size__(16))) double\n"
+                   "#define __SVFloat32_t struct __ftlx_sve_f32\n#define __SVFloat64_t struct __ftlx_sve_f64\n"
+                   "#define __SVBool_t struct __ftlx_sve_bool\n";
 }
 // All files of a program have one C library: a jmp_buf or a FILE of FTLC's is another one than the system's. A .o file
 // has its source and the directories it was compiled with.
@@ -52,7 +58,7 @@ void one_c_library(const Ftl::LexResult& lx) {
 
 void system_libraries(Ftl::Ftlx::Dynamic& d) {
     if (d.system)
-        for (const char* name : {"libc.so.6", "libm.so.6", "ld-linux-x86-64.so.2"}) {
+        for (const char* name : {"libc.so.6", "libm.so.6", Ftl::Ftlx::loader_name}) {
             usize before = d.libs.size();
             for (const char* dir : system_lib_dirs)
                 if (String so = String(dir) + "/" + name; file_exists(so)) {

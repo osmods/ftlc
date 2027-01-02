@@ -1,7 +1,7 @@
 // -stdlib=libstdc++: where g++'s headers and libraries are.
 
 // gcc's own directory, /usr/lib/gcc/TRIPLE/VERSION: Debian has x86_64-linux-gnu there, Fedora x86_64-redhat-linux, Arch
-// x86_64-pc-linux-gnu, SUSE x86_64-suse-linux in /usr/lib64.
+// x86_64-pc-linux-gnu, SUSE x86_64-suse-linux in /usr/lib64; for ARM64 they begin with aarch64.
 struct GccPlace {
     String dir, triple, version;  // (all empty: none found)
 };
@@ -27,8 +27,8 @@ GccPlace find_gcc(const String& wanted) {
     bool fits = false;
     for (const char* base : {"/usr/lib/gcc", "/usr/lib64/gcc"})
         for (const String& triple : entries_of(base)) {
-            if (!triple.starts_with("x86_64-") || !triple.contains("linux") || triple.contains("musl")
-                || triple.contains("x32") || triple.contains("android"))
+            if (!triple.starts_with(Ftl::Ftlx::arm64 ? "aarch64-" : "x86_64-") || !triple.contains("linux")
+                || triple.contains("musl") || triple.contains("x32") || triple.contains("android"))
                 continue;
             for (const String& version : entries_of(String(base) + "/" + triple)) {
                 const String dir = String(base) + "/" + triple + "/" + version;

@@ -82,7 +82,8 @@ void read_library(const String& path) {
     auto bad = [&](const char* why) { Ftl::fatal("'%s': %s", path.c_str(), why); };
     if (!f.starts_with("\x7f" "ELF")) {
         const String in = path.substr(0, path.rfind('/') + 1);
-        if (f.contains('\0')) bad("not an x86-64 ELF shared library");
+        const String other = String("not an ") + Ftl::Ftlx::machine + " ELF shared library";
+        if (f.contains('\0')) bad(other.c_str());
         Vec<Pair<String, bool>> files;
         if (String why = read_script(f, files); !why.empty())
             bad(("neither an ELF shared library nor a linker script: " + why).c_str());
@@ -109,8 +110,8 @@ void read_library(const String& path) {
     if (f.size() < 64
         || !f.starts_with("\x7f"
                           "ELF\x02\x01")
-        || Ftl::get_le<u16>(f, 16) != 3 || Ftl::get_le<u16>(f, 18) != 62)
-        bad("not an x86-64 ELF shared library");
+        || Ftl::get_le<u16>(f, 16) != 3 || Ftl::get_le<u16>(f, 18) != Ftl::Ftlx::elf_machine)
+        bad((String("not an ") + Ftl::Ftlx::machine + " ELF shared library").c_str());
     Ftl::Ftlx::Library lib;
     lib.path = path, lib.soname = path.contains('/') ? path : String("./") + path;
     lib.of_the_system = runtime_library(":" + path.substr(path.rfind('/') + 1));

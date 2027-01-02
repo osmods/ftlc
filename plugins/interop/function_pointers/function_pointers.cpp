@@ -2,21 +2,14 @@
 // Function pointers that are code addresses (-freal-function-pointers).
 //
 // A call through a pointer still goes through one dispatcher per signature, but its body jumps to the address:
-//   plain signatures   direct_call: one shared "jmp *%reg" per register shape. ftlc passes these as SysV does.
+//   plain signatures   direct_call: one shared jump per register shape. ftlc passes these as other compilers do.
 //   the others         marshal_call: fills a register block and calls __ftlx_icall (structs by value, long
 //                      double, __int128, variadic).
 // The address of a function with such a signature is that of a stub (entry_stub) which does the reverse.
+// What differs between processors is in x64.cpp and arm64.cpp.
 
 namespace Ftl {
-namespace IR {
-u32 sysv_classes(const Type* t);
-}
 namespace {
-
-// The register block, in 8-byte words.
-constexpr usize blk_gp = 0, blk_sse = 6, blk_rax = 22, blk_rdx = 23, blk_stack = 24,
-                blk_x87 = 26,  // (two results: long double _Complex)
-    blk_x87_used = 30, blk_words = 32;
 
 // The runtime function of that name, for a call.
 Func* PluginParser::rt_func(StringView name) {
@@ -65,217 +58,27 @@ bool PluginParser::passed_by_value(const Type* p) {
 
 bool PluginParser::needs_marshalling(const Type* fty, usize from) {
     if (fty->variadic || (fty->base->is_aggregate() && plain_copy(fty->base)) || Ftlx::two_words(fty->base)
-        || Ftlx::data_member(fty->base))
+        || Ftlx::data_member(fty->base) || only_in_block(fty->base, true))
         return true;
     for (usize i = from; i < fty->params.size(); ++i)
-        if (passed_by_value(fty->params[i]) || Ftlx::two_words(fty->params[i]) || Ftlx::data_member(fty->params[i]))
+        if (passed_by_value(fty->params[i]) || Ftlx::two_words(fty->params[i]) || Ftlx::data_member(fty->params[i])
+            || only_in_block(fty->params[i], false))
             return true;
     return false;
-}
-
-PluginParser::ArgPlace PluginParser::classify_arg(Type* t) {
-    ArgPlace p;
-    p.t = t;
-    if (t->kind == TypeKind::Void) return p;
-    if (t->kind == TypeKind::Ref) {
-        p.kind = PassKind::Int;
-        if (!passed_by_value(t)) return p;
-        t = p.t = t->base;
-    }
-    if (Ftlx::two_words(t)) return p.kind = PassKind::Regs, p.cls[0] = p.cls[1] = Ftlx::ClsInteger, p;
-    if (!t->is_aggregate()) {
-        p.kind = t->is_float() ? PassKind::Float : PassKind::Int;
-        return p;
-    }
-    p.kind = PassKind::Memory;
-    if (is_cplx(t) && is_ld(cplx_part(t))) return p.x87 = 2, p;  // (as a result in st0 and st1)
-    if (!plain_copy(t) || t->size > 16) return p;
-    u32 c = IR::sysv_classes(t);
-    p.cls[0] = u8(c & 15), p.cls[1] = u8(c >> 4);
-    if (p.cls[0] == Ftlx::ClsMemory || p.cls[1] == Ftlx::ClsMemory) return p;
-    if (p.cls[0] == Ftlx::ClsX87) return p.x87 = 1, p;
-    p.kind = p.cls[0] || p.cls[1] ? PassKind::Regs : PassKind::None;
-    return p;
-}
-
-// Where SysV puts each argument.
-PluginParser::CallLayout PluginParser::call_layout(const Vec<Type*>& args, Type* ret) {
-    CallLayout l;
-    l.ret = classify_arg(ret);
-    usize gp = l.ret.kind == PassKind::Memory && !l.ret.x87, sse = 0;
-    for (Type* t : args) {
-        ArgPlace p = classify_arg(t);
-        usize words = 1, ints = p.kind == PassKind::Int, sses = p.kind == PassKind::Float;
-        if (p.kind == PassKind::Regs)
-            for (u8 c : p.cls) ints += c == Ftlx::ClsInteger, sses += c == Ftlx::ClsSse;
-        if (p.kind == PassKind::Regs || p.kind == PassKind::Memory) words = (p.t->size + 7) / 8;
-        if (p.kind == PassKind::None) {
-        } else if (p.kind == PassKind::Memory || gp + ints > 6 || sse + sses > 8) {
-            p.on_stack = true;
-            if (p.t->is_aggregate() && p.t->align > 8) l.stack_words += l.stack_words & 1;
-            p.at = u32(l.stack_words);
-            l.stack_words += words;
-        } else if (p.kind == PassKind::Int) {
-            p.reg[0] = u8(blk_gp + gp++);
-        } else if (p.kind == PassKind::Float) {
-            p.reg[0] = u8(blk_sse + 2 * sse++);
-        } else {
-            for (usize w = 0; w < 2; ++w)
-                p.reg[w] = u8(p.cls[w] == Ftlx::ClsInteger ? blk_gp + gp++
-                              : p.cls[w] == Ftlx::ClsSse   ? blk_sse + 2 * sse++
-                              : p.cls[w] == Ftlx::ClsSseUp ? blk_sse + 2 * (sse - 1) + 1
-                                                           : 0);
-        }
-        l.args.push_back(p);
-    }
-    l.sse_used = sse, l.gp_used = gp;
-    if (l.ret.kind == PassKind::Regs) {
-        usize ints = 0, sses = 0;
-        for (usize w = 0; w < 2; ++w)
-            l.ret.reg[w] = u8(l.ret.cls[w] == Ftlx::ClsInteger ? blk_rax + ints++
-                              : l.ret.cls[w] == Ftlx::ClsSse   ? blk_sse + 2 * sses++
-                              : l.ret.cls[w] == Ftlx::ClsSseUp ? blk_sse + 2 * (sses - 1) + 1
-                                                               : 0);
-    }
-    return l;
-}
-
-usize PluginParser::assemble_text(StringView text) {
-    String out;
-    if (String err = assemble_att(text, out); !err.empty()) fatal(SrcLoc{}, "internal: ftlx asm: {}", err);
-    lx_.strings.push_back(std::move(out));
-    return lx_.strings.size() - 1;
-}
-
-Func* PluginParser::naked(StringView name, Type* ret, ListRef<Type*> ps, StringView text, bool nothrow) {
-    Func*& f = ext().fns_[String(name)];
-    if (f) return f;
-    f = internal_func(interner().intern(name), ret, ps);
-    f->body = asm_defined_body(f, assemble_text(text));
-    if (!nothrow) ext().naked_.push_back(f);
-    return f;
-}
-
-// void __ftlx_icall(long target, long* block, long* stack, long stack_bytes, long rax)
-Func* PluginParser::indirect_call() {
-    static constexpr const char* text = R"(
-        pushq %rbp
-        movq %rsp, %rbp
-        pushq %rbx
-        pushq %r12
-        movq %rsi, %rbx
-        movq %rdi, %r11
-        movq %r8, %rax
-        subq %rcx, %rsp
-    1:  subq $8, %rcx
-        js 2f
-        movq (%rdx,%rcx), %r10
-        movq %r10, (%rsp,%rcx)
-        jmp 1b
-    2:  movups 48(%rbx), %xmm0
-        movups 64(%rbx), %xmm1
-        movups 80(%rbx), %xmm2
-        movups 96(%rbx), %xmm3
-        movups 112(%rbx), %xmm4
-        movups 128(%rbx), %xmm5
-        movups 144(%rbx), %xmm6
-        movups 160(%rbx), %xmm7
-        movq (%rbx), %rdi
-        movq 8(%rbx), %rsi
-        movq 16(%rbx), %rdx
-        movq 24(%rbx), %rcx
-        movq 32(%rbx), %r8
-        movq 40(%rbx), %r9
-        call *%r11
-        movq %rax, 176(%rbx)
-        movq %rdx, 184(%rbx)
-        movups %xmm0, 48(%rbx)
-        movups %xmm1, 64(%rbx)
-        cmpq $0, 240(%rbx)
-        je 3f
-        fstpt 208(%rbx)
-        cmpq $1, 240(%rbx)
-        je 3f
-        fstpt 224(%rbx)
-    3:  leaq -16(%rbp), %rsp
-        popq %r12
-        popq %rbx
-        popq %rbp
-        ret
-)";
-    Vec<Type*> ps{long_type, ptr(long_type), ptr(long_type), long_type, long_type};
-    if (has_frames()) return gnu_icall(text, ps);
-    return naked("__ftlx_icall", void_type, ps, text);
-}
-
-// Entered by a jump from entry_stub's stub with the address of its C half in r11.
-static constexpr const char* entry_in = R"(
-        pushq %rbp
-        movq %rsp, %rbp
-        subq $256, %rsp
-        movq %rdi, (%rsp)
-        movq %rsi, 8(%rsp)
-        movq %rdx, 16(%rsp)
-        movq %rcx, 24(%rsp)
-        movq %r8, 32(%rsp)
-        movq %r9, 40(%rsp)
-        movups %xmm0, 48(%rsp)
-        movups %xmm1, 64(%rsp)
-        movups %xmm2, 80(%rsp)
-        movups %xmm3, 96(%rsp)
-        movups %xmm4, 112(%rsp)
-        movups %xmm5, 128(%rsp)
-        movups %xmm6, 144(%rsp)
-        movups %xmm7, 160(%rsp)
-        leaq 16(%rbp), %r10
-        movq %r10, 192(%rsp)
-        movq $0, 240(%rsp)
-        movq %rsp, %rdi
-        call *%r11
-)";
-static constexpr const char* entry_out = R"(
-        movq 176(%rsp), %rax
-        movq 184(%rsp), %rdx
-        movups 48(%rsp), %xmm0
-        movups 64(%rsp), %xmm1
-        cmpq $1, 240(%rsp)
-        jb 1f
-        je 2f
-        fldt 224(%rsp)
-    2:  fldt 208(%rsp)
-    1:  leave
-        ret
-)";
-Func* PluginParser::entry_common() { return naked("__ftlx_entry", void_type, {}, String(entry_in) + entry_out); }
-
-// A jump to its last argument. shape: one letter per argument before it (i word, d double, f float), '.', the result.
-Func* PluginParser::jump_to_address(const String& shape) {
-    static constexpr const char* regs[] = {"rdi", "rsi", "rdx", "rcx", "r8", "r9"};
-    auto type_of = [](char c) {
-        return c == 'd' ? double_type : c == 'f' ? float_type : c == 'v' ? void_type : long_type;
-    };
-    Vec<Type*> ps;
-    usize ints = 0, sses = 0, stack = 0;
-    for (char c : StringView(shape).substr(0, shape.find('.'))) {
-        ps.push_back(type_of(c));
-        usize& n = c == 'i' ? ints : sses;
-        stack += n >= (c == 'i' ? 6u : 8u);
-        ++n;
-    }
-    ps.push_back(long_type);
-    if (!ext().quiet_ && has_frames())
-        return gnu_jump(shape, type_of(shape.back()), ps, stack, ints < 6 ? regs[ints] : nullptr);
-    String text = ints < 6 ? "jmp *%" + String(regs[ints]) + "\n"
-                           : "movq " + std::to_string(8 + 8 * stack) + "(%rsp), %r11\njmp *%r11\n";
-    Func* f = naked((ext().quiet_ ? "__ftlx_jump_nx<" : "__ftlx_jump<") + shape + ">", type_of(shape.back()), ps, text,
-        ext().quiet_);
-    return f;
 }
 
 Expr* PluginParser::word_of(Var* a, usize k, Type* t) {
     SrcLoc loc{};
     Expr* at = addr_of(index(var_ref(a, loc), int_lit(i64(k), long_type, loc), loc));
     return pun(un(ExprKind::Deref, t, cast(at, ptr(t))));
+}
+
+// The part of a value that is in one register; the value is in the words of `value`.
+Expr* PluginParser::piece_of(Var* value, const Piece& p) {
+    if (p.at % 8 == 0) return word_of(value, p.at / 8, p.as);
+    SrcLoc loc{};
+    Expr* first = addr_of(index(var_ref(value, loc), int_lit(0, long_type, loc), loc));
+    return index(cast(first, ptr(p.as)), int_lit(i64(p.at / p.as->size), long_type, loc), loc);
 }
 
 Expr* PluginParser::copy_value(Expr* to, Expr* from, Type* t) {
@@ -304,7 +107,9 @@ void PluginParser::marshal_call(Func* d, Type* fty, usize first, usize end, Expr
         return p->ty->kind == TypeKind::Ref ? cast(var_node(p, ptr(p->ty->base), loc), long_type)
                                             : cast(var_ref(p, loc), long_type);
     };
-    if (l.ret.kind == PassKind::Memory && !l.ret.x87) emit(assign(word_of(b, 0, long_type), word(d->params[0])));
+    auto address = [&](Var* a) { return addr_of(index(var_ref(a, loc), int_lit(0, long_type, loc), loc)); };
+    if (l.ret.kind == PassKind::Memory && !l.ret.x87)
+        emit(assign(word_of(b, blk_result, long_type), word(d->params[0])));
     for (usize i = first; i < end; ++i) {
         Var* v = d->params[i];
         const ArgPlace& p = l.args[i - first];
@@ -312,19 +117,23 @@ void PluginParser::marshal_call(Func* d, Type* fty, usize first, usize end, Expr
         usize at = p.on_stack ? p.at : p.reg[0];
         if (p.kind == PassKind::None) continue;
         if (Ftlx::data_member(v->ty)) emit(assign(word_of(to, at, Types::unqual(v->ty)), var_ref(v, loc)));
-        else if (p.kind == PassKind::Int) emit(assign(word_of(to, at, long_type), word(v)));
+        else if (p.by_address) {
+            Var* t = new_temp(array(long_type, i64((p.t->size + 7) / 8)), loc);
+            emit(copy_value(word_of(t, 0, p.t), pointee(v, p.t), p.t));
+            emit(assign(word_of(to, at, long_type), cast(address(t), long_type)));
+        } else if (p.kind == PassKind::Int) emit(assign(word_of(to, at, long_type), word(v)));
+        else if (p.quad)
+            emit(call(rt_func("__ftl_x_to_quad"), {addr_of(word_of(to, at, long_type)), var_ref(v, loc)}, loc));
         else if (p.kind == PassKind::Float) emit(assign(word_of(to, at, Types::unqual(v->ty)), var_ref(v, loc)));
         else if (p.on_stack) emit(copy_value(word_of(st, at, p.t), pointee(v, p.t), p.t));
         else {
-            Var* t = new_temp(array(long_type, 2), loc);
+            Var* t = new_temp(array(long_type, value_words), loc);
             emit(copy_value(word_of(t, 0, p.t), pointee(v, p.t), p.t));
-            for (usize w = 0; w < 2; ++w)
-                if (p.cls[w]) emit(assign(word_of(b, p.reg[w], long_type), word_of(t, w, long_type)));
+            for (const Piece& c : p.pieces) emit(assign(word_of(b, c.reg, c.as), piece_of(t, c)));
         }
     }
     Expr* rax = int_lit(i64(l.sse_used), long_type, loc);  // (al: SysV wants it for variadic functions)
-    emit(assign(word_of(b, blk_x87_used, long_type), int_lit(l.ret.x87, long_type, loc)));
-    auto address = [&](Var* a) { return addr_of(index(var_ref(a, loc), int_lit(0, long_type, loc), loc)); };
+    if (target_is_x64) emit(assign(word_of(b, blk_x87_used, long_type), int_lit(l.ret.x87, long_type, loc)));
     Func* icall = indirect_call();
     Expr* c = mk(ExprKind::Call, void_type, loc);
     c->fn = icall;
@@ -339,17 +148,18 @@ void PluginParser::marshal_call(Func* d, Type* fty, usize first, usize end, Expr
         if (l.ret.x87) {
             emit(copy_value(out, word_of(b, blk_x87, rt), rt));
         } else if (l.ret.kind == PassKind::Regs) {
-            Var* t = new_temp(array(long_type, 2), loc);
-            for (usize w = 0; w < 2; ++w)
-                if (l.ret.cls[w]) emit(assign(word_of(t, w, long_type), word_of(b, l.ret.reg[w], long_type)));
+            Var* t = new_temp(array(long_type, value_words), loc);
+            for (const Piece& c : l.ret.pieces) emit(assign(piece_of(t, c), word_of(b, c.reg, c.as)));
             emit(copy_value(out, word_of(t, 0, rt), rt));
         }
     } else if (Ftlx::two_words(rt)) {
         Var* t = new_temp(array(long_type, 2), loc);
-        for (usize w = 0; w < 2; ++w) emit(assign(word_of(t, w, long_type), word_of(b, l.ret.reg[w], long_type)));
+        for (const Piece& c : l.ret.pieces) emit(assign(piece_of(t, c), word_of(b, c.reg, c.as)));
         r->expr = word_of(t, 0, Types::unqual(rt));
     } else if (rt->kind == TypeKind::Ref) {
         r->expr = word_of(b, blk_rax, ptr(rt->base));
+    } else if (l.ret.quad) {
+        r->expr = call(rt_func("__ftl_x_from_quad"), {addr_of(word_of(b, blk_sse, long_type))}, loc);
     } else if (rt->kind != TypeKind::Void) {
         r->expr = word_of(b, rt->is_float() ? blk_sse : blk_rax, Types::unqual(rt));
     }
@@ -399,7 +209,7 @@ void PluginParser::direct_call(Func* d, Type* fty, usize first, usize end, Expr*
     d->body = body;
 }
 
-// The function whose code address stands for f: a stub that jumps to __ftlx_entry with r11 = this C half.
+// The function whose code address stands for f: a stub that jumps to __ftlx_entry with the address of this C half.
 Func* PluginParser::entry_stub(Func* f) {
     SrcLoc loc{};
     String n = std::to_string(ext().fns_.size()) + "." + String(interner().name(f->name));
@@ -422,9 +232,9 @@ Func* PluginParser::entry_stub(Func* f) {
         if (sret) {
             Type* to = f->ty->params[0];
             if (l.ret.kind == PassKind::Memory && !l.ret.x87) {
-                c->args().push_back(word_of(b, 0, to));
+                c->args().push_back(word_of(b, blk_result, to));
             } else {
-                result = new_temp(array(long_type, 2), loc);
+                result = new_temp(array(long_type, value_words), loc);
                 c->args().push_back(addr_of(word_of(result, 0, rt)));
             }
         }
@@ -435,15 +245,18 @@ Func* PluginParser::entry_stub(Func* f) {
             usize at = p.on_stack ? p.at : p.reg[0];
             if (p.kind == PassKind::Int && p.t->kind == TypeKind::Ref) {
                 c->args().push_back(word_of(from, at, ptr(p.t->base)));
+            } else if (p.by_address) {
+                c->args().push_back(word_of(from, at, ptr(p.t)));
+            } else if (p.quad) {
+                c->args().push_back(call(rt_func("__ftl_x_from_quad"), {addr_of(word_of(from, at, long_type))}, loc));
             } else if (p.kind == PassKind::Int || p.kind == PassKind::Float) {
                 c->args().push_back(word_of(from, at, Types::unqual(p.t)));
             } else if (p.on_stack) {
                 c->args().push_back(
                     Ftlx::two_words(p.t) ? word_of(st, at, Types::unqual(p.t)) : addr_of(word_of(st, at, p.t)));
             } else {
-                Var* t = new_temp(array(long_type, 2), loc);
-                for (usize w = 0; w < 2; ++w)
-                    if (p.cls[w]) emit(assign(word_of(t, w, long_type), word_of(b, p.reg[w], long_type)));
+                Var* t = new_temp(array(long_type, value_words), loc);
+                for (const Piece& q : p.pieces) emit(assign(piece_of(t, q), word_of(b, q.reg, q.as)));
                 c->args().push_back(
                     Ftlx::two_words(p.t) ? word_of(t, 0, Types::unqual(p.t)) : addr_of(word_of(t, 0, p.t)));
             }
@@ -457,12 +270,14 @@ Func* PluginParser::entry_stub(Func* f) {
         }
         if (sret || rt->kind == TypeKind::Void) {
             emit(c);
+        } else if (l.ret.quad) {
+            emit(call(rt_func("__ftl_x_to_quad"), {addr_of(word_of(b, blk_sse, long_type)), c}, loc));
         } else if (rt->is_float()) {
             emit(assign(word_of(b, blk_sse, Types::unqual(rt)), c));
         } else if (Ftlx::two_words(rt)) {
             Var* t = new_temp(array(long_type, 2), loc);
             emit(assign(word_of(t, 0, Types::unqual(rt)), c));
-            for (usize w = 0; w < 2; ++w) emit(assign(word_of(b, l.ret.reg[w], long_type), word_of(t, w, long_type)));
+            for (const Piece& q : l.ret.pieces) emit(assign(word_of(b, q.reg, q.as), piece_of(t, q)));
         } else if (Ftlx::data_member(rt)) {
             emit(assign(word_of(b, blk_rax, Types::unqual(rt)), c));
         } else {
@@ -472,21 +287,15 @@ Func* PluginParser::entry_stub(Func* f) {
             emit(copy_value(word_of(b, blk_x87, rt), word_of(result, 0, rt), rt));
             emit(assign(word_of(b, blk_x87_used, long_type), int_lit(l.ret.x87, long_type, loc)));
         } else if (result) {
-            for (usize w = 0; w < 2; ++w)
-                if (l.ret.cls[w]) emit(assign(word_of(b, l.ret.reg[w], long_type), word_of(result, w, long_type)));
-        } else if (sret) {
+            for (const Piece& q : l.ret.pieces) emit(assign(word_of(b, q.reg, q.as), piece_of(result, q)));
+        } else if (sret && result_address_back) {
             emit(assign(word_of(b, blk_rax, long_type), word_of(b, 0, long_type)));
         }
         body->list().push_back(mk_stmt(StmtKind::Return, loc));
         half->body = body;
     }
-    // lea half(%rip), %r11; jmp __ftlx_entry
     Func* stub = internal_func(interner().intern("__ftlx_at." + n), void_type, {});
-    lx_.strings.emplace_back("\x4C\x8D\x1D\0\0\0\0\xE9\0\0\0\0", 12);
-    usize code = lx_.strings.size() - 1;
-    prog_.asm_refs[i64(code)] = {
-        {half, nullptr, 0, 3, 'j'}, {lets_exceptions_out(f) ? gnu_entry_common() : entry_common(), nullptr, 0, 8, 'j'}};
-    stub->body = asm_defined_body(stub, code);
+    stub->body = asm_defined_body(stub, stub_code(half, lets_exceptions_out(f)));
     ext().fns_["entry " + n] = stub;
     return stub;
 }
@@ -523,19 +332,13 @@ Expr* PluginParser::call_variadic_address(Expr* fp, Type* fty, Vec<Expr*>& args,
 // The pointer va_arg reads through: ftlc's slot, or what a cursor points at (rt/va.c).
 Expr* PluginParser::va_next(Expr* ap, Type* t, i64 step, SrcLoc loc) {
     bool by_pointer = cxx() && t->is_class() && !(t->is_struct() && t->size <= 8);
-    ArgPlace p = classify_arg(by_pointer && !plain_copy(t) ? long_type : t);
-    int c[2] = {0, 0};
-    if (p.kind == PassKind::Int) c[0] = 1;
-    else if (p.kind == PassKind::Float) c[0] = 2;
-    else if (p.kind == PassKind::Regs)
-        for (usize w = 0; w < 2; ++w)
-            c[w] = p.cls[w] == Ftlx::ClsInteger ? 1 : p.cls[w] == Ftlx::ClsSse ? 2 : p.cls[w] == Ftlx::ClsSseUp ? 3 : 0;
-    const i64 size = p.kind == PassKind::None ? 0 : i64(t->size);  // (SysV passes nothing for an empty class)
-    int flags = (by_pointer && plain_copy(t)) | (t->align > 8 || p.x87 ? 2 : 0);
-    Var* tmp = new_temp(array(ptr(void_type), 3), loc);
+    const VaPlace p = va_place(by_pointer && !plain_copy(t) ? long_type : t);
+    const i64 size = p.none ? 0 : i64(t->size);  // (nothing is passed for an empty class)
+    int flags = (by_pointer && plain_copy(t)) | p.flags;
+    Var* tmp = new_temp(array(ptr(void_type), va_words), loc);
     auto lit = [&](i64 v, Type* ty) { return int_lit(v, ty, loc); };
     return call(rt_func("__ftl_x_va_next"),
-        {cast(addr_of(ap), ptr(ptr(char_type))), lit(c[0], int_type), lit(c[1], int_type), lit(size, long_type),
+        {cast(addr_of(ap), ptr(ptr(char_type))), lit(p.c0, int_type), lit(p.c1, int_type), lit(size, long_type),
             lit(step, long_type),
             cast(addr_of(index(var_ref(tmp, loc), int_lit(0, long_type, loc), loc)), ptr(ptr(void_type))),
             lit(flags, int_type)},
@@ -581,7 +384,11 @@ bool PluginParser::prepare_module() {
         if (k >= ext().types_.size()) ext().types_.resize(k + 1, nullptr), ext().fns.resize(k + 1, nullptr);
         ext().types_[k] = f->ty;
         if (i64 w = 0; Ftlx::itanium && gnu_member_slot(i64(k) + Ftlx::first_fn, w)) ext().member_slots[k] = w;
-        const bool entry = !ext().imports.contains(f) && needs_marshalling(f->ty, 0);
+        const bool narrow =
+            !narrow_extended && any_of(f->ty->params, [](const Type* t) { return t->is_integer() && t->size < 4; });
+        // (gnu_entry ends with a jump, which FTLC makes on ARM64 only when it optimizes)
+        const bool no_jump = Ftlx::arm64 && !lex_options.optimize && lets_exceptions_out(f);
+        const bool entry = !ext().imports.contains(f) && (narrow || no_jump || needs_marshalling(f->ty, 0));
         ext().fns[k] = entry ? entry_stub(f) : lets_exceptions_out(f) ? gnu_entry(f, k) : f;
         changed = true;
     }
@@ -640,6 +447,7 @@ void PluginParser::write_dispatcher(
     }
     if (needs_marshalling(fty, 0)) marshal_call(rest, fty, first, end);
     else direct_call(rest, fty, first, end);
+    check_long_double(rest, fty, var_node(rest->params[rest->fp_id], long_type, loc));
     if (guarded) {
         Override in_d(fn_, d);
         d->locals.resize(d->params.size());

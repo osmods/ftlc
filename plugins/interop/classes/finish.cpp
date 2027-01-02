@@ -84,7 +84,10 @@ void PluginParser::finish_tables() {
         Expr* table =
             member(un(ExprKind::Deref, f->cls, var_node(self, self->ty, loc)), f->cls->sd->cid_offset, long_type);
         d->attrs &= u16(~(FnAttr::Pure | FnAttr::Const));
-        call_address(d, d->ty, d->params.size(), entry_of(table, Ftlx::itanium ? gnu_slot(f) : TabFirst + f->vslot));
+        if (Ftlx::arm64) f = reads_double(f);
+        const i64 slot = Ftlx::itanium ? gnu_slot(f) : TabFirst + f->vslot;
+        call_address(d, d->ty, d->params.size(), entry_of(table, slot));
+        check_long_double(d, f->ty, entry_of(table, slot));
     }
     // Objects made at compile time need the tables of their classes.
     for (; ext().scanned_ < prog_.globals.size(); ++ext().scanned_) image_classes(prog_.globals[ext().scanned_], false);

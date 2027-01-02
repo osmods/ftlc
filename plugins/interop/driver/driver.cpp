@@ -14,7 +14,12 @@
 namespace {
 
 constexpr const char* system_lib_dirs[] = {
-    "/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64", "/lib", "/usr/lib"};
+#if defined(FTL_ARCH_A64)
+    "/lib/aarch64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/aarch64-linux-gnu/lib", "/lib64",
+#else
+    "/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64",
+#endif
+    "/usr/lib64", "/lib", "/usr/lib"};
 
 struct LinkArgs {
     Vec<Pair<String, usize>> files;  // and how many sources stand before it
@@ -35,6 +40,7 @@ LinkArgs link_args;
 void set_switches(const Ftl::Ftlx::Dynamic& d) {
     Ftl::Plugin::whole.other_malloc =
         d.system && !d.own_memory;  // the system's calloc knows which memory is zero already
+    Ftl::Plugin::whole.system_threads = d.system;
     if (d.active()) Ftl::Ftlx::dynamic_image = true, Ftl::Plugin::whole.image_headers = Ftl::Backend::header_count;
 }
 
@@ -115,7 +121,7 @@ void link_inputs(Options& o) {
 void check_flags(const LinkFlags& l) {
     Ftl::Ftlx::fn_addresses = l.fn_addresses;
     if (l.fn_addresses && !Ftl::Ftlx::supported)
-        Ftl::fatal("-freal-function-pointers is supported on x86-64 Linux only");
+        Ftl::fatal("-freal-function-pointers is supported on x86-64 and arm64 Linux only");
     if (!l.glibc_bridge) return;
     if (Ftl::Ftlx::dynamic_image || Ftl::Ftlx::dyn.none || Ftl::Ftlx::class_tables)
         Ftl::fatal(
