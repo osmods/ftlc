@@ -870,7 +870,7 @@ Expr* Parser::finish_cond(Expr* c, Expr* a, Expr* b, const CondSyntax& syntax) {
             if (!exact && m->inst_of && arm_converts_to_class(y, cls)) return false;
             if (!exact && m->inst_of && (soft_depth > 0 || !in_runtime())) {
                 int n = 0;
-                for (Type* t : {Types::int_type, Types::uint_type, Types::long_type, Types::ulong_type, Types::llong_type,
+                for (Type* t : {Types::int_type, Types::uint_type, Types::long_type, Types::ulong_type, Types::program_long, Types::program_ulong, Types::llong_type,
                                 Types::ullong_type, Types::float_type, Types::double_type, Types::ldouble_type}) {
                     instantiate_conversion(x->ty, t);
                     n += operand_conversion(x, [&](Type* r) { return same_type(Types::unqual(unref(r)), t); }) != nullptr;
@@ -3154,6 +3154,10 @@ Expr* Parser::number_literal() {
         else if (!u && v <= 0x7fffffffffffffffULL) ty = long_type;
         else ty = ulong_type;
         if (t.suffix & SufLongLong) ty = ty == long_type ? llong_type : ullong_type;
+        else if (Plugin::short_long() && !in_runtime() && ty->size == 8) {  // (more than an int, or with l)
+            const bool fits = v <= 0x7fffffff && !u, fits_unsigned = v <= 0xffffffff && (u || (t.suffix & SufRadix));
+            ty = fits ? program_long : fits_unsigned ? program_ulong : ty == long_type ? llong_type : ullong_type;
+        }
         if ((t.suffix & SufImag) && !cxx() && !(t.suffix & (SufChar16 | SufChar32)))
             return cplx_const(0, f64(v), false, loc);
         if ((t.suffix & SufBitInt) && !cxx() && t.spelling) {
@@ -3987,7 +3991,8 @@ Expr* Parser::string_literal(const Token& t, SrcLoc loc) {
         prog_.large_strings |= u.size() >= Program::large_string;
         Vec<i64> cps;
         for (const char *p = u.data(), *end = p + u.size(); p < end;) cps.push_back(decode_utf8(p, end));
-        if (t.suffix & SufChar16) {
+        const bool units16 = (t.suffix & SufChar16) || (Plugin::short_wchar() && !(t.suffix & SufChar32));
+        if (units16) {
             Vec<i64> units;
             for (i64 cp : cps)
                 if (cp >= 0x10000)
@@ -3996,8 +4001,8 @@ Expr* Parser::string_literal(const Token& t, SrcLoc loc) {
                     units.push_back(cp);
             cps = std::move(units);
         }
-        int w = t.suffix & SufChar16 ? 2 : 4;
-        Type* elem = w == 2                     ? (cxx() ? char16_type : ushort_type)
+        int w = units16 ? 2 : 4;
+        Type* elem = t.suffix & SufChar16       ? (cxx() ? char16_type : ushort_type)
                      : t.suffix & SufChar32 ? (cxx() ? char32_type : uint_type)
                                             : (cxx() ? wchar_type : c_wchar_type());
         Var* g = new_global(

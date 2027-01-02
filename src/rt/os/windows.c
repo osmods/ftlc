@@ -2125,18 +2125,23 @@ static char** __ftl_win_args(const __ftl_u16* w, int* argc) {
   *argc = (int)n;
   return v;
 }
-long* __ftl_host_init(char* tcb) {
-  static long start[3];
-  unsigned slot[64], n = 0, guarantee = 65536;
+// Takes the thread slots that the program's code uses itself (teb_slot in arch/x64/codegen.cpp); 0: some are in use.
+__attribute__((noinline)) int __ftl_host_slots(void) {
+  unsigned slot[64], n = 0;
   unsigned long held = 0;
   while (n < 64 && (slot[n] = __k32_TlsAlloc()) < 63) held |= 1UL << slot[n++];
   if (slot[n] == 63) held |= 1UL << 63;
   else if (n < 64 && slot[n] != ~0u) __k32_TlsFree(slot[n]);
   for (unsigned i = 0; i < n; i++)
     if (slot[i] < __FTL_TEB_CANARY) __k32_TlsFree(slot[i]);
-  if (held >> __FTL_TEB_CANARY != (1UL << (64 - __FTL_TEB_CANARY)) - 1) __k32_ExitProcess(134);
+  return held >> __FTL_TEB_CANARY == (1UL << (64 - __FTL_TEB_CANARY)) - 1;
+}
+long* __ftl_host_init(char* tcb) {
+  static long start[3];
+  unsigned guarantee = 65536;
+  if (!__ftl_host_slots()) __k32_ExitProcess(134);
   __k32_TlsSetValue(__FTL_TEB_TCB, tcb);
-  __ftl_win_main_id = __k32_GetCurrentThreadId(), __ftl_win_main_stack = (char*)&held;
+  __ftl_win_main_id = __k32_GetCurrentThreadId(), __ftl_win_main_stack = (char*)&guarantee;
   __ftl_win_sig_event = __k32_CreateEventW(0, 0, 0, 0);
   __k32_SetThreadStackGuarantee(&guarantee);
   __k32_AddVectoredExceptionHandler(1, __ftl_host_entry(0));

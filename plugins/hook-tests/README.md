@@ -11,8 +11,9 @@ sh plugins/build.sh
 bash plugins/hook-tests/run.sh
 ```
 
-The last line gives the result: `93 runs, 0 failed` (on macOS 92). `run.sh words.cpp` runs the cases of one file. `FTLC=path` names another compiler
-than `./ftlc-plugins`; it has to be built with this plugin and no other that has hooks.
+The last line gives the result: `99 runs, 0 failed` (on macOS 97). `run.sh words.cpp` runs the cases of one file. `FTLC=path` names another compiler
+than `./ftlc-plugins`; it has to be built with this plugin and no other that has hooks. With `SYSTEM=windows` only the cases for Windows
+run, also elsewhere with a compiler that makes Windows programs: they end before the program would start.
 
 ## How it works
 
@@ -42,6 +43,7 @@ The other files have the cases:
 | `words.cpp` | `exact_words` |
 | `standard.cpp` | `library`, `library_exceptions` |
 | `library.cpp` | `shared`, `objects` |
+| `types.c` | `c_types` |
 
 `rt` has a C function for the runtime.
 
@@ -59,7 +61,7 @@ int main() { printf("%d\n", answer()); }
 ```
 
 - `//:` begins a run and has the compiler's options. Several runs can share one program. `NAME=VALUE` in front of the options sets a
-  variable of the environment, and `ONLY=macos` or `ONLY=linux` leaves it out on the other system.
+  variable of the environment, and `ONLY=macos`, `ONLY=linux` or `ONLY=windows` leaves it out on the other systems.
 - `//=` is a line that the compiler, and then the program, has to print.
 - `//! 1` is the status with which the run has to end, if it isn't 0.
 
