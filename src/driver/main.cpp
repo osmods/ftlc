@@ -3500,7 +3500,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Vec<String> deps;
     StringSet system_deps;
     IncludePlan plan;
-    if (opt.user_deps)
+    if (opt.user_deps || Plugin::library.on)
         plan.system_from = opt.system_from;
     plan.files = &inc;
     String src;
