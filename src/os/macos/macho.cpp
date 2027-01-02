@@ -15,7 +15,6 @@ constexpr u64 program_base = 0x100000000;
 constexpr u64 page = os_info.max_page;
 constexpr usize headers_size = 4096;
 constexpr usize stub_size = 12, sign_page = 4096;
-constexpr u32 min_macos = 11 << 16, sdk_macos = 14 << 16;
 
 struct Section {
     StringView name;
@@ -565,7 +564,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     if (!library) put_string_command(lc, 0xe, {}, "/usr/lib/dyld");
     usize uuid = 32 + lc.size() + 8;
     words({0x1b, 24, 0, 0, 0, 0});
-    words({0x32, 24, 1, min_macos, sdk_macos, 0});
+    words({0x32, 24, x.platform, x.oldest, x.sdk, 0});
     if (!library) words({0x80000028, 24, u32(text_off), 0, 0, 0});
     for (StringView l : libraries)
         put_string_command(
