@@ -82,6 +82,12 @@ bool PluginParser::c_named(const Func* f) const {
         && !n.starts_with("__ftl") && n.find_first_of(".<") == StringView::npos && n != "main";
 }
 
+// What a C function is called in other modules: int __sigsetjmp_cancel(...) __asm__("__sigsetjmp") (glibc's headers).
+String PluginParser::symbol_of(const Func* f) const {
+    const auto label = lx_.asm_labels.find(u64{f->name} << 32 | f->loc.line);
+    return String(interner().name(label == lx_.asm_labels.end() ? f->name : label->second));
+}
+
 static bool can_change(const Var* v) {
     if (!v) return Ftlx::dyn.none;  // (a system call)
     return v->global && !v->is_const && !v->ro_image && !(v->cv & Var::obj_const);
@@ -401,12 +407,22 @@ bool PluginParser::dynamic() {
     auto asked = [&](const String& n) {
         return ext().wanted_.contains(n) || (Ftlx::dyn.system && ext().offered_.contains(n));
     };
+    // A C and a C++ file declare one function, each with its own types: a call in either asks for it.
+    if (unit_langs_)
+        for (const Func* f : prog_.funcs)
+            if (f->link && f->referenced && !f->body) {
+                Func* to = f->link;
+                while (to->link) to = to->link;
+                to->referenced = true;
+            }
     for (usize i = 0; i < prog_.funcs.size(); ++i) {
         Func* f = prog_.funcs[i];
         if (x.imports.contains(f) || ext().exported_.contains(f)) continue;
         if (!f->body && (f->lazy || !f->referenced)) continue;  // (nobody has asked for it yet; its name takes time)
         String n(interner().name(f->name));
-        if (!c_named(f)) {
+        // (glibc's <wchar.h> has C++ overloads with the C function's name: wchar_t* wcschr(...) __asm__("wcschr"))
+        if (!f->body && lx_.asm_labels.contains(u64{f->name} << 32 | f->loc.line)) n = symbol_of(f);
+        else if (!c_named(f)) {
             other_form(f);
             n = Ftlx::tables && (!f->body || !everywhere(f) || for_others(f)) ? cxx_name(f) : String();
             if (n.empty()) continue;

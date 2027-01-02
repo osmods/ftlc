@@ -76,6 +76,7 @@ struct PluginParser : Parser {
     Type* outside_type(Func* f);
     bool offers(StringView n);
     static bool not_c_library(StringView n);
+    String symbol_of(const Func* f) const;
     bool replace_runtime();
     static void visibility(const LexResult& lx, usize from);
     static bool is_replaced(StringView n);
