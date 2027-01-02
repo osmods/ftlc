@@ -2791,7 +2791,7 @@ void Parser::check_format(const Vec<Expr*>& args, usize fmt, usize first, bool s
         if (!t || !t->is_integer() || t->bitw || scoped_enum(t)) return NotInteger;
         if (t->cv) t = t->unq;
         if (t->kind == TypeKind::Long || t->kind == TypeKind::ULong) return t->alt == 2 ? RankLongLong : RankLong;
-        return RankInt;
+        return t->alt == 3 ? RankLong : RankInt;
     };
     auto pointee = [&](const Type* t) -> const Type* {
         if (!t) return nullptr;

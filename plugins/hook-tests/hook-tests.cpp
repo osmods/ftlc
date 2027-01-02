@@ -361,6 +361,7 @@ bool hook_option(Options&, int, char** argv, int& i) {
     for (const auto& [name, on] : topics)
         if (a.substr(5) == name) *on = true;
     if (a == "--on=whole.image_headers") Plugin::whole.image_headers = 1;
+    if (a == "--on=c_types") Plugin::c_types = {.on = true, .long_size = 4, .wchar_size = 2, .whole_bit_units = true, .int_enums = true};
     return true;
 }
 
@@ -426,6 +427,7 @@ Plugin::Hooks watched_hooks() {
         HOOK(plan)
         HOOK(section)
         HOOK(fill)
+        HOOK(fill_pe)
     }
     {
         TOPIC(objects, Objects)

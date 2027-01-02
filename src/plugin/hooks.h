@@ -38,6 +38,7 @@ struct Preprocessor;
 namespace Backend {
 class Executable;
 struct LinkImage;
+struct FuncDebug;
 namespace {
 class FuncGen;
 }
@@ -99,6 +100,28 @@ struct MachImage {
     struct Export { String symbol; u64 at; bool thread_local_, weak; };
     Vec<Bind> binds = {};
     Vec<Export> exports = {};
+};
+
+// What a Windows program or DLL shares with others.
+struct PeImage {
+    String name = {};  // a library's; empty: that of the file
+    u64 entry = 0;     // a library's: the address of its DllMain, or 0
+    u64 tls = 0;       // the address of its TLS directory, or 0
+    // The addresses of the code, of the thread-locals (tls_init: how many of their last bytes aren't zero) and of each global.
+    u64 text = 0, tls_start = 0, tls_init = 0, tls_size = 0;
+    u32 tls_align = 0;
+    bool library = false;  // a DLL
+    const Vec<u64>* at = nullptr;
+    const Vec<u8>* live = nullptr;
+    std::function<u8*(u64)> bytes = {};  // the image's at an address
+    struct Bind { u64 at; String symbol, library; };  // the loader writes the symbol's address at 'at'
+    struct Export { String symbol; u64 at; };
+    Vec<Bind> binds = {};
+    Vec<Export> exports = {};
+    Vec<u64> words = {};  // more places that hold an address of the image
+    const Vec<Backend::FuncDebug>* frames = nullptr;  // of each function in the code, with Shared::frame_rows
+    struct Unwind { u64 from, to; Vec<u8> info; };    // how the loader gets out of the code between two addresses (UNWIND_INFO)
+    Vec<Unwind> unwind = {};
 };
 
 // The one function that a call in a class table goes to: impl, for the part at 'at' of a c; impl's own part is at 'to'.
@@ -204,6 +227,7 @@ FTLC_TOPIC FunctionPointers function_pointers;
 // The output is a shared library, or a program that uses some: the loader links it with other files.
 struct Shared {
     bool on = false;
+    bool frame_rows = false;  // FuncDebug::cfi, where a function keeps what, is made without -g too (x86-64)
     Hook<void(Parser&, Var*, u32 ns, bool is_inline, bool local)> declared;  // a global variable (local: by an extern in a function)
     Hook<bool(Parser&, const Func*, StringView name)> elsewhere;             // a declared function isn't the C library's of that name
     Hook<Expr*(Parser&, SrcLoc)> thread_object;  // what else a thread does when it has made a function's thread_local object
@@ -214,6 +238,7 @@ struct Shared {
     Must<void(const IR::Module&, MachImage&)> plan;                          // (Mach-O)
     Must<u32(const IR::Module&, i32 global)> section;                        // (Mach-O) in which of MachImage::sections it stands, from 1; 0: none
     Must<void(const IR::Module&, MachImage&)> fill;                          // (Mach-O)
+    Must<void(const IR::Module&, PeImage&)> fill_pe;                         // (Windows) it is laid out
 };
 FTLC_TOPIC Shared shared;
 
@@ -402,12 +427,25 @@ struct Float128 {
 };
 FTLC_TOPIC Float128 float128;
 
+// The sizes of C's basic types, if they aren't the target's: Windows' compilers have 4, 2 and 8. FTLC's own library keeps its types.
+// (Macros such as __SIZEOF_LONG__ and __WCHAR_TYPE__ are the plugin's to define.)
+struct CTypes {
+    bool on = false;
+    u8 long_size = 8, wchar_size = 4, long_double_size = 16;  // (long double: only without x87's, -fno-x87-long-double)
+    // Bit-fields as Microsoft's compiler places them: each takes its whole type, and only those of types of the same size share one.
+    bool whole_bit_units = false;
+    bool int_enums = false;  // C: an enum without negative values is an int too, not an unsigned int
+};
+FTLC_TOPIC CTypes c_types;
+inline bool short_long() { return c_types.on && c_types.long_size == 4; }
+inline bool short_wchar() { return c_types.on && c_types.wchar_size == 2; }
+
 // Every topic, for what follows.
 #define FTLC_TOPICS(X) X(Driver, driver) X(Source, source) X(Whole, whole) X(Calls, calls)                                     \
     X(FunctionPointers, function_pointers) X(Shared, shared) X(Objects, objects) X(ObjectLink, object_link) X(Names, names)    \
     X(Instantiation, instantiation) X(Classes, classes) X(Callables, callables) X(Exceptions, exceptions) X(Abi, abi)          \
     X(MemberPointers, member_pointers) X(ExactWords, exact_words) X(Library, library) X(LibraryExceptions, library_exceptions) \
-    X(ComplexTypes, complex_types) X(Float128, float128)
+    X(ComplexTypes, complex_types) X(Float128, float128) X(CTypes, c_types)
 
 // What a plugin has in Plugin::hooks: the topics it takes part in. Only one plugin can.
 struct Hooks {
@@ -442,9 +480,9 @@ inline void take(const Hooks& h, const char* plugin) {
 // Ends the compiler if a topic is on whose places this target's part of FTLC doesn't have.
 inline void check_target() {
     const bool linux = target_os_linux;
-    if (shared.on && !linux && !target_os_macos) fatal("the plugin's topic shared needs Linux or macOS");
-    if (objects.on && !linux && !target_os_macos) fatal("the plugin's topic objects needs Linux or macOS");
-    if (function_pointers.on && !linux && !target_os_macos) fatal("the plugin's topic function_pointers needs Linux or macOS");
+    if (shared.on && !linux && !target_os_macos && !target_os_windows) fatal("the plugin's topic shared needs Linux, macOS or Windows");
+    if (objects.on && !linux && !target_os_macos && !target_os_windows) fatal("the plugin's topic objects needs Linux, macOS or Windows");
+    if (function_pointers.on && !linux && !target_os_macos && !target_os_windows) fatal("the plugin's topic function_pointers needs Linux, macOS or Windows");
 }
 
 inline bool whole_program = true;  // false for -c
