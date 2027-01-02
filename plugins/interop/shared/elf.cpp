@@ -109,6 +109,7 @@ static void foreign_fixes(const LinkImage& img, const IR::Module& m, const Dynam
         }
     };
     for (const Fix& f : ext(m).foreign.fixes) {
+        if (f.at.kind == Target::Data && !x.at[f.at.index]) continue;  // (a word nothing uses: it is not in the image)
         const u64 at = address(f.at), s = address(f.to) + u64(f.addend);
         u8* to =
             f.at.kind == Target::Text ? img.code + ext(m).foreign.text + f.at.at : reinterpret_cast<u8*>(image_at(at));
