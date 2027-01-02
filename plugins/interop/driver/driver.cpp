@@ -47,6 +47,20 @@ void set_switches(const Ftl::Ftlx::Dynamic& d) {
 
 #include "interop/objects/options.cpp"
 
+// Windows: C's types have Microsoft's sizes, except with FTLC's own C library, whose functions take FTLC's.
+void microsoft_types(Options& o) {
+    Ftl::Plugin::c_types = {.on = true, .long_size = 4, .wchar_size = 2, .long_double_size = 8, .whole_bit_units = true, .int_enums = true};
+    o.x87_long_double = Options::Tri::Off;
+    String text = "#undef __LP64__\n#undef _LP64\n#undef __unix\n#undef __unix__\n#define _WIN32 1\n#define _WIN64 1\n";
+    for (const auto& [name, value] : {Pair<const char*, const char*>{"LONG_MAX", "0x7fffffffL"}, {"SIZEOF_LONG", "4"}, {"LONG_WIDTH", "32"},
+             {"SIZEOF_LONG_DOUBLE", "8"}, {"SIZEOF_WCHAR_T", "2"}, {"WCHAR_MAX", "0xffff"}, {"WCHAR_MIN", "0"}, {"WCHAR_TYPE", "unsigned short"},
+             {"WCHAR_WIDTH", "16"}, {"SIZE_TYPE", "unsigned long long"}, {"PTRDIFF_TYPE", "long long"}, {"INTPTR_TYPE", "long long"},
+             {"UINTPTR_TYPE", "unsigned long long"}, {"INT64_TYPE", "long long"}, {"UINT64_TYPE", "unsigned long long"},
+             {"INTMAX_TYPE", "long long"}, {"UINTMAX_TYPE", "unsigned long long"}})
+        text += std::format("#undef __{0}__\n#define __{0}__ {1}\n", name, value);
+    o.predefs = text + o.predefs;
+}
+
 // Takes argv[i] (and what follows it) if it is one of ours.
 bool interop_option(Options& o, int argc, char** argv, int& i) {
     const StringView a = argv[i];
@@ -74,6 +88,12 @@ void link_inputs(Options& o) {
         if (d.none) Ftl::fatal("-nostdlib needs Linux: on macOS every program and library is linked with libSystem");
         d.system |= d.shared || link_args.export_all || Ftl::Ftlx::other_std || (o.compile_only && link_args.object_code);
         if (d.shared && d.soname.empty()) d.soname = o.output_set ? o.output : "a.out";
+    }
+    if (Ftl::Ftlx::windows) {
+        if (d.system || link_args.std || link_args.tables || Ftl::Ftlx::itanium || link_args.own_abi || link_args.export_all)
+            Ftl::fatal("on Windows the interop plugin is for C: it has -nostdlib, with -shared or -c -fobject-code, and takes DLLs");
+        if (d.shared && !d.none && !o.compile_only) Ftl::fatal("-shared on Windows needs -nostdlib for now");
+        if (d.none) microsoft_types(o);
     }
     if (Ftl::Ftlx::other_std && !Ftl::Ftlx::apple) gnu_std(o);
     if (d.system && !Ftl::Ftlx::apple) system_headers(o);
@@ -125,13 +145,15 @@ void link_inputs(Options& o) {
         link_args.tables.value_or(!d.none && (d.shared || d.export_all || cxx_library)) || Ftl::Ftlx::itanium;
     if (Ftl::Ftlx::class_tables) o.link.fn_addresses = true;
     if (d.shared) o.link.pie = true;
-    if (d.shared && !o.output_set) o.output = "a.out";
+    if (d.shared && !o.output_set) o.output = Ftl::Ftlx::windows ? "a.dll" : "a.out";
+    if (Ftl::Ftlx::windows && d.shared && d.soname.empty()) d.soname = o.output.substr(o.output.find_last_of("/\\") + 1);
 }
 
 // The flags the program is compiled with, those of its .o files too. -fdlopen (FTLC's own way to the system's
 // libraries: glibc's loader starts the program, function pointers stay numbers) isn't mixed with ours.
 void check_flags(const LinkFlags& l) {
     Ftl::Ftlx::fn_addresses = l.fn_addresses;
+    Ftl::Plugin::shared.frame_rows = Ftl::Ftlx::windows && !l.debug;  // (shared/unwind.cpp)
     if (l.fn_addresses && !Ftl::Ftlx::supported)
         Ftl::fatal("-freal-function-pointers is supported on x86-64 and arm64 Linux and arm64 macOS only");
     if (!l.glibc_bridge) return;

@@ -7,6 +7,7 @@
 //   parser.h                                 The plugin's functions on FTLC's parser, and what it knows of a program.
 //   driver/driver.cpp                        The options, and which files and libraries the program is linked with.
 //   function_pointers/function_pointers.cpp  Calls through addresses, and functions that other code can call.
+//   function_pointers/windows.cpp            Calls as Windows has them.
 //   function_pointers/static_data.cpp        Functions' addresses in static data, and the runtime's functions by name.
 //   function_pointers/blocks.cpp             The types of Apple's blocks.
 //   shared/declared.cpp                      Notes the global variables that other files may share.
@@ -14,6 +15,9 @@
 //   shared/lower.cpp                         Where the code finds functions and variables of other files.
 //   shared/elf.cpp                           Writes what the system's loader needs: symbols, relocations, segments.
 //   shared/macho.cpp                         The same for macOS: FTLC's writer writes it.
+//   shared/pe.cpp                            The same for Windows, and a DLL's entry function.
+//   shared/declspec.cpp                      __declspec and Microsoft's other words.
+//   shared/dll.cpp                           Reads Windows' DLLs.
 //   shared/libraries.cpp                     Reads shared libraries and linker scripts.
 //   shared/apple.cpp                         macOS or iOS, and where Apple's SDK is.
 //   shared/dylib.cpp                         Reads macOS's libraries.
@@ -61,6 +65,7 @@
 #include "interop/interop.h"
 #include "interop/parser.h"
 #include "interop/shared/declared.cpp"
+#include "interop/shared/declspec.cpp"
 #include "interop/function_pointers/static_data.cpp"
 #include "interop/names/names.cpp"
 #include "interop/instantiation/templates.cpp"
@@ -101,6 +106,7 @@
 #include "interop/shared/lower.cpp"
 #include "interop/shared/elf.cpp"
 #include "interop/shared/macho.cpp"
+#include "interop/shared/pe.cpp"
 #include "interop/driver/driver.cpp"
 #include "interop/objects/executable.cpp"
 #include "interop/object_link/link.cpp"
@@ -143,6 +149,8 @@ constexpr Plugin::Hooks interop_hooks = {
     .source = {
         .on = true,
         .tokens = [](LexResult& lx, usize from, bool cxx) {
+            if (Ftlx::windows && cxx && Ftlx::dyn.none) fatal("-nostdlib on Windows is for C files only");
+            if (Ftlx::windows) microsoft_words(lx, from);
             P::visibility(lx, from, cxx);
             one_c_library(lx);
             if (Ftlx::other_std && cxx) P::rename_std(lx, from);
@@ -234,6 +242,7 @@ constexpr Plugin::Hooks interop_hooks = {
         .plan = Backend::mach_plan,
         .section = Backend::mach_section,
         .fill = Backend::mach_fill,
+        .fill_pe = Backend::pe_fill,
     },
     .objects = {
         .write = Backend::PluginExecutable::object,

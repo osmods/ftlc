@@ -44,6 +44,9 @@ struct PluginParser : Parser {
     bool needs_marshalling(const Type* fty, usize from);
     ArgPlace classify_arg(Type* t);
     CallLayout call_layout(const Vec<Type*>& args, Type* ret, usize named = ~usize{0});
+    ArgPlace windows_arg(Type* t);
+    CallLayout windows_layout(const Vec<Type*>& args, Type* ret);
+    void dll_main(Func* start);
     bool systems_own(StringView n);
     static bool builtin_in_c(StringView n);
     bool packs_stack(const Type* fty, usize from);

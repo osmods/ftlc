@@ -1,10 +1,14 @@
 // Variable arguments of callers (code of other compilers).
 // Nothing here may use the runtime's state: libraries for programs of other compilers contain it.
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ftl_windows__)
 // Apple has everything behind the '...' on the stack, and its va_list is the address there. A cursor is that with bit 63
 // set. va_arg, flags: 1 the caller wants a pointer to a pointer, 2 aligned to 16, 8 its address is passed.
 static char* __ftl_x_cursor(unsigned long at) { return (char*)(1UL << 63 | at); }
+#if defined(__ftl_windows__)  // (the same: windows_entry puts the registers' before the others)
+char* __ftl_x_va_begin(long* b, long gp, long fp, long st) { return __ftl_x_cursor((unsigned long)((long*)b[24] - 4 + gp + st)); }
+#else
 char* __ftl_x_va_begin(long* b, long gp, long fp, long st) { return __ftl_x_cursor((unsigned long)((long*)b[25] + st)); }
+#endif
 void* __ftl_x_va_next(char** ap, int c0, int c1, long size, long step, void** tmp, int flags) {
   unsigned long v = (unsigned long)*ap;
   if (!(v >> 63)) {

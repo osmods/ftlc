@@ -13,11 +13,14 @@ constexpr usize blk_gp = 0, blk_sse = 6, blk_rax = 22, blk_rdx = 23, blk_stack =
     blk_x87_used = 30, blk_words = 32, blk_result = 0;
 constexpr usize value_words = 2;            // the longest value in registers
 constexpr bool result_address_back = true;  // a result in memory: its address is returned
-constexpr bool narrow_extended = true;      // callers extend arguments of less than 32 bits
+constexpr bool narrow_extended = !Ftlx::windows;  // callers extend arguments of less than 32 bits
 constexpr usize va_words = 3;               // what va_next needs to put an argument together
 constexpr bool only_in_block(const Type*, bool) { return false; }  // passed in another way than ftlc does
 
+#include "interop/function_pointers/windows.cpp"
+
 PluginParser::ArgPlace PluginParser::classify_arg(Type* t) {
+    if (Ftlx::windows) return windows_arg(t);
     ArgPlace p;
     p.t = t;
     if (t->kind == TypeKind::Void) return p;
@@ -44,6 +47,7 @@ PluginParser::ArgPlace PluginParser::classify_arg(Type* t) {
 
 // Where SysV puts each argument.
 PluginParser::CallLayout PluginParser::call_layout(const Vec<Type*>& args, Type* ret, usize) {
+    if (Ftlx::windows) return windows_layout(args, ret);
     auto fill_pieces = [&](ArgPlace& p) {
         for (usize w = 0; w < 2; ++w)
             if (p.kind == PassKind::Regs && p.cls[w]) p.pieces.push_back({p.reg[w], u8(8 * w), long_type});
@@ -154,6 +158,7 @@ Func* PluginParser::indirect_call() {
         ret
 )";
     Vec<Type*> ps{long_type, ptr(long_type), ptr(long_type), long_type, long_type};
+    if (Ftlx::windows) return naked("__ftlx_icall", void_type, ps, windows_call);
     if (has_frames()) return gnu_icall(text, ps);
     return naked("__ftlx_icall", void_type, ps, text);
 }
@@ -204,7 +209,9 @@ void PluginParser::tls_descriptor() {}  // (not used by gcc here)
 Func* PluginParser::keeping_registers(Func* f) { return f; }  // (only macOS needs it)
 bool PluginParser::packs_stack(const Type*, usize) { return false; }  // (every argument there has 8 bytes)
 
-Func* PluginParser::entry_common() { return naked("__ftlx_entry", void_type, {}, String(entry_in) + entry_out); }
+Func* PluginParser::entry_common() {
+    return naked("__ftlx_entry", void_type, {}, Ftlx::windows ? String(windows_entry) : String(entry_in) + entry_out);
+}
 
 // The code of entry_stub's stub: lea half(%rip), %r11; jmp common
 usize PluginParser::stub_code(Func* half, bool throws) {
@@ -220,6 +227,7 @@ usize PluginParser::stub_code(Func* half, bool throws) {
 PluginParser::VaPlace PluginParser::va_place(Type* t) {
     ArgPlace p = classify_arg(t);
     VaPlace v;
+    if (Ftlx::windows) return v.flags = p.by_address ? 8 : 0, v;
     if (p.kind == PassKind::Int) v.c0 = 1;
     else if (p.kind == PassKind::Float) v.c0 = 2;
     else if (p.kind == PassKind::Regs)

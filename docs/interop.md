@@ -1,8 +1,8 @@
 # Working with other compilers' code
 
-The plugin `plugins/interop` lets programs built with FTLC work together with code from gcc, g++ and clang. It is for Linux on x86-64 and
-ARM64, for macOS on ARM64, and for iOS. The page describes Linux; what differs [on ARM64](#arm64), [on macOS](#macos) and [for iOS](#ios) is
-at the end.
+The plugin `plugins/interop` lets programs built with FTLC work together with code from gcc, g++, clang and, in C, Microsoft's compiler. It is
+for Linux on x86-64 and ARM64, for macOS on ARM64, for iOS, and for Windows on x86-64. The page describes Linux; what differs
+[on ARM64](#arm64), [on macOS](#macos), [for iOS](#ios) and [on Windows](#windows) is at the end.
 FTLC's own way to open a library while a program runs, `-fdlopen`, is described in [shared libraries](shared-libraries.md). It can't be
 combined with the options here; the compiler says so.
 
@@ -310,7 +310,9 @@ gcc use_sum.c sum.o -o use_sum && ./use_sum     # sum 6
 
 - All files made by FTLC must come from the same version.
 - Nothing is inlined across files, so a program can be slower than one built whole.
-- Not together with `-nostdlib` or with a program's own `malloc` in a `.o` file. The files have no debug information.
+- With `-nostdlib`, the C library's functions are left to the link, for example with `gcc`. Arrays of variable length are refused, as they need
+  FTLC's `malloc`.
+- Not together with a program's own `malloc` in a `.o` file. The files have no debug information.
 
 ## ARM64
 
@@ -380,3 +382,42 @@ xcodebuild -scheme App -destination 'generic/platform=iOS Simulator' ARCHS=arm64
 - Xcode's header maps are read. Its options for modules, for its index and for the form of messages are accepted and change nothing.
 - Objective-C and Swift files still need their own compilers. `CC` and `CPLUSPLUS` are for all files of a target, so the C++ code of an app that
   has both belongs in a target of its own.
+
+## Windows
+
+On Windows the plugin is for C on x86-64. DLLs and `.obj` files of FTLC's work with Microsoft's compiler and linker, and the other way round.
+The option `-nostdlib` is needed, so the C library is the one that Microsoft's linker adds.
+
+```bat
+ftlc-plugins -O2 -nostdlib -c -fobject-code sum.c -o sum.obj
+cl use_sum.c sum.obj
+use_sum
+```
+
+A DLL, with the functions it offers marked as for Microsoft's compiler:
+
+```c
+// area.c
+__declspec(dllexport) long area(long a, long b) { return a * b; }
+```
+
+```bat
+ftlc-plugins -O2 -nostdlib -shared area.c -o area.dll
+```
+
+That writes no `area.lib`. Microsoft's linker makes both from an `.obj` file, which needs the start code of a C library:
+
+```bat
+ftlc-plugins -O2 -nostdlib -c -fobject-code area.c -o area.obj
+cl /LD area.obj libcmt.lib
+```
+
+- With `-nostdlib`, the types are those of Microsoft's C: `long` has 4 bytes, `wchar_t` 2 and `long double` 8, and bit-fields and enumerations are
+  laid out as there. Without it a program has FTLC's C library and FTLC's types: `long` has 8 bytes.
+- Such a program, in C or C++, can name DLLs on the command line: `ftlc-plugins main.c area.dll`. Declare a `long` of the DLL's as `int` there.
+- `__declspec` (`dllexport`, `dllimport`, `thread`, `align`, `noreturn`, `noinline`, `selectany`), `__int64` and the words for calls, such as
+  `__stdcall`, are known. Without any `dllexport`, a DLL offers all its functions.
+- `DllMain` and variables of each thread work. C++ exceptions, `longjmp` and `__try` of Microsoft's compiler get through FTLC's functions.
+- FTLC's code uses the thread's slots 46 to 63 of `TlsAlloc`. If another part of the program has one of them already, a DLL of FTLC's isn't
+  loaded. With `.obj` files the program ends at its start.
+- Not there: C++ files with `-nostdlib`, `--libc=system`, and `.obj` and `.lib` files on the command line.

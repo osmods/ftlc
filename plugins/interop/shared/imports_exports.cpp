@@ -84,7 +84,8 @@ void PluginParser::visibility(const LexResult& lx, usize from, bool cxx) {
         }
         if (name && !scopes.empty() && !scopes.back().prefix.empty())
             name = interner().intern(scopes.back().prefix + String(interner().name(name)));
-        if (name) Ftlx::dyn.hidden_names[name] = how == "hidden" || how == "internal";
+        if (name && how == "import") Ftlx::dyn.imported.insert(String(interner().name(name)));  // (shared/declspec.cpp)
+        else if (name) Ftlx::dyn.hidden_names[name] = how == "hidden" || how == "internal";
     }
 }
 
@@ -154,7 +155,7 @@ bool PluginParser::offers(StringView n) {
 // its name: a linked library's, or in a library and a .o file whoever's is found. (Memory stays the runtime's: what
 // malloc hands out, free takes back.)
 bool PluginParser::not_c_library(const Func* f, StringView n) {
-    if (Ftlx::dyn.system) return !builtin_in_c(n) && !Ftlx::dyn.owns(n);
+    if (Ftlx::dyn.system || Ftlx::dyn.left_open()) return !builtin_in_c(n) && !Ftlx::dyn.owns(n);
     return !Ftlx::dyn.none && (is_replaced(n) || (Ftlx::dyn.shared && !Ftlx::is_memory(n)));
 }
 bool PluginParser::is_replaced(StringView n) {
@@ -356,7 +357,7 @@ void PluginParser::dynamic_start() {
     // (macOS: a thread-local's descriptor begins with the function that finds it. ldr x16, [x0]; br x16)
     ext().tls_get_addr = Ftlx::apple
         ? naked("__ftlx_tls", ptr(void_type), {ptr(void_type)}, {0xF9400010u, 0xD61F0200u}, true)
-        : rt_func(system ? "__ftl_x_g___tls_get_addr" : "__tls_get_addr");
+        : rt_func(Ftlx::windows ? "__ftl_x_thread_local" : system ? "__ftl_x_g___tls_get_addr" : "__tls_get_addr");
     rt_func("__ftl_thread_create");  // any module may start threads: keeps the runtime's locks
     if (Ftlx::dyn.shared || system) {
         Func* main = nullptr;
@@ -376,7 +377,10 @@ void PluginParser::dynamic_start() {
                 ext().exports.push_back({"_ftlx_main", fn_id(main)});
             }
             // The library's constructors hang on this function; the loader calls it.
-            body_of(internal_func(interner().intern("main"), int_type, {}), int_lit(0, int_type, loc));
+            Func* start = internal_func(interner().intern("main"), int_type, {});
+            body_of(start, int_lit(0, int_type, loc));
+            if (Ftlx::windows && !Ftlx::dyn.unit) dll_main(start);
+            if (Ftlx::windows && Ftlx::dyn.unit) ext().exports.push_back({"__ftl_x_unit_enter", fn_id(rt_func("__ftl_x_unit_enter"))});
         }
         Func* reg = rt(HookId::rt_statics_register);
         params_of(reg);
@@ -399,6 +403,8 @@ void PluginParser::dynamic_start() {
             ext().exports.push_back({"__ftl_x_std_init", fn_id(init_std())});
         if (!system) return;
     }
+    if (Ftlx::windows) body_of(runtime_func("__ftl_host_slots"), call(rt_func("__ftl_x_slots"), {}, loc));
+    if (Ftlx::windows) return;  // (its loader has done everything, and FTLC's dlopen asks it)
     if (x87_long_double) ld_used_ = true;  // libraries may print long doubles
     {
         Override in_init(fn_, global_init_func());
@@ -628,7 +634,7 @@ bool PluginParser::dynamic() {
         changed = true;
     }
     if (Ftlx::class_tables) changed |= cxx_variables();
-    if (Ftlx::dyn.none) no_libc();
+    if (Ftlx::dyn.none) changed |= no_libc();
     if (Ftlx::dyn.system) {
         changed |= thread_exit();
         changed |= order_statics();
@@ -685,7 +691,9 @@ Expr* PluginParser::call_returning_twice(Func* f, Vec<Expr*>& args, SrcLoc loc) 
 // A call of a variadic function another module may define: SysV needs to know the arguments' types.
 Expr* PluginParser::call_outside(Func* f, Vec<Expr*>& args, SrcLoc loc) {
     if (Expr* c = call_returning_twice(f, args, loc)) return c;
-    return defined_outside(f) ? call_through_pointer(func_address(f, loc), outside_type(f), args, loc) : nullptr;
+    if (!defined_outside(f)) return nullptr;
+    if (Ftlx::dyn.left_open() && system_variadic(f) && !ext().imports.contains(f)) import_address(f, String(interner().name(f->name)));
+    return call_through_pointer(func_address(f, loc), outside_type(f), args, loc);
 }
 bool PluginParser::defined_outside(const Func* f) {
     if (system_variadic(f)) return true;

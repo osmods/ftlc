@@ -9,6 +9,7 @@ struct ElfObject {
 #else
     enum : u32 { Rel64 = 1, RelPc64 = 24 };
 #endif
+    static constexpr u32 RelSection = 11;  // (COFF's)
     using Elf = Ftlx::Elf;
     // The first ones are what many things share (strings, frames), one of each kind; then each function and variable
     // has its own, as with gcc's -ffunction-sections and -fdata-sections: a link can leave out what nobody needs.
@@ -116,7 +117,7 @@ struct ElfObject {
             if (ext(m).frames.empty() || n == "__tls_get_addr") outside.emplace(f, n);
         for (u32 k = 0; k < Kinds; ++k) sections.push_back({Kind(k)});
         for (Function* f : funcs) {
-            if (outside.contains(f)) continue;
+            if (outside.contains(f) || !f->code) continue;  // (no code: Windows' functions, coff.cpp)
             FuncCode& c = *static_cast<FuncCode*>(f->code);
             const u64 al = max<u64>({code_align(c), f->align, 1u});
             while (img.a.code.size() % max<u64>(al, 64))
@@ -129,7 +130,7 @@ struct ElfObject {
         }
         for (const Ftlx::Slot& s : ext(m).slots) slot_data.insert(s.global);
         for (i32 k = 0; const Ftlx::Slot& s : ext(m).slots) {
-            if (s.kind == Ftlx::Slot::TlsModule) tls_slots[s.global] = k;
+            if (s.kind == Ftlx::Slot::TlsModule && !Ftlx::windows) tls_slots[s.global] = k;
             ++k;
         }
         string_at.resize(m.strings.size()), global_at.resize(m.globals.size());
@@ -164,7 +165,7 @@ struct ElfObject {
             if (!f) continue;
             if (own_name(n)) {
                 start_function(n, f);
-                if (n == "__ftl_x_std_init" && Ftlx::dyn.system) run_first = f;
+                if ((n == "__ftl_x_std_init" && Ftlx::dyn.system) || n == "__ftl_x_unit_enter") run_first = f;
                 continue;
             }
             define(n, code(f->text_pos), Elf::Func, code_size(f));
@@ -250,6 +251,14 @@ struct ElfObject {
             if (p.section == None) continue;
             // (the word with a function's address, which only the function's own stub would read)
             if (s.global >= ext(m).slot0 && !read_by_code.contains(s.global)) continue;
+            if (Ftlx::windows && (s.kind == Ftlx::Slot::TlsModule || s.kind == Ftlx::Slot::TlsOffset)) {
+                // (rt/windows.c takes the second word: the distance from the beginning of all thread-locals)
+                const Place at{p.section, p.at + s.offset};
+                if (s.kind == Ftlx::Slot::TlsModule) continue;
+                if (s.own < 0) relocate(at, RelSection, symbol(s.symbol), 0);
+                else relocate(at, RelSection, global_at[usize(s.own)], 0);
+                continue;
+            }
             if (s.kind != Ftlx::Slot::Address && s.kind != Ftlx::Slot::Jump)
                 fatal("an object file for other linkers can't have this yet: a word of kind {} in '{}'", int(s.kind),
                     m.globals[usize(s.global)].name);
@@ -262,7 +271,7 @@ struct ElfObject {
             relocate(put(k, reinterpret_cast<const u8*>("\0\0\0\0\0\0\0"), 8, 8), Rel64, code(f->text_pos), 0);
         };
         if (run_first) run(InitFirst, run_first);
-        if (m.main && Ftlx::dyn.system) run(Init, m.main);
+        if (m.main && Ftlx::dyn.foreign()) run(Init, m.main);
         put(Info, reinterpret_cast<const u8*>(info.data()), info.size(), 1);
     }
 

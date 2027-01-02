@@ -43,8 +43,9 @@ bool PluginParser::systems_own(StringView n) {
 
 // f's body: a call of another function with the same parameters.
 bool PluginParser::system_variadic(const Func* f) {
-    if (!Ftlx::dyn.system || !f->ty->variadic || !f->c_runtime || f->user_def || in_runtime()) return false;
+    if (!(Ftlx::dyn.system || Ftlx::dyn.left_open()) || !f->ty->variadic || !f->c_runtime || f->user_def || in_runtime()) return false;
     const StringView n = interner().name(f->name);
+    if (Ftlx::dyn.left_open()) return !n.starts_with("__ftl") && !embedded(n);
     return !n.starts_with("__ftl") && !embedded(n) && systems_own(n) && !Ftlx::dyn.owns(n);
 }
 
@@ -219,7 +220,8 @@ Expr* PluginParser::system_stdio(StringView name, Vec<Expr*>& args, SrcLoc loc) 
     Func* f = find_runtime(name);
     if (!f) f = rt(name == "printf" ? HookId::rt_printf : HookId::rt_scanf);
     use(f);
-    if (f->user_def || args.empty() || Ftlx::dyn.none) return call_func_args(f, args, 0, loc);
+    if (f->user_def || args.empty() || (Ftlx::dyn.none && !Ftlx::dyn.unit)) return call_func_args(f, args, 0, loc);
+    if (Ftlx::dyn.none && !ext().imports.contains(f)) import_address(f, String(name));
     return call_through_pointer(func_address(f, loc), visible_func_type(f), args, loc);
 }
 
@@ -244,6 +246,7 @@ bool PluginParser::no_libc() {
     if (Func* f = runtime_func("__ftl_pure_virtual"); f && f->referenced && !f->user_def)
         forward_to(f, rt_func("__ftl_x_n_trap"));
     UnorderedSet<const Func*> stateful = stateful_functions();
+    Vec<Func*> outside;
     Vec<String> missing;
     SrcLoc at{};
     for (const Func* f : prog_.funcs) {
@@ -253,15 +256,22 @@ bool PluginParser::no_libc() {
         gather_uses(f->body, calls, vars);
         for (const Func* c : calls) {
             while (c->link) c = c->link;
+            if (ext().imports.contains(c)) continue;
             String n(interner().name(c->name));
             if (n == "__ftl_printf" || n == "__ftl_scanf") n = n.substr(6);
             if (n.starts_with("__ftl_alloc")) n = n == "__ftl_alloc_exc" ? "throw" : "new";
             if (!stateful.contains(c) || c->user_def || n.starts_with("__ftlx") || contains(missing, n)) continue;
+            if (Ftlx::dyn.unit && c->c_runtime && !n.starts_with("__")) {
+                if (Func* o = const_cast<Func*>(c); !contains(outside, o)) outside.push_back(o);
+                continue;
+            }
             if (missing.empty()) at = f->loc;
             missing.push_back(n);
         }
     }
-    if (missing.empty()) return false;
+    // (a .o file: the link finds them)
+    for (Func* f : outside) import_function(f, symbol_of(f)), f->user_def = true;
+    if (missing.empty()) return !outside.empty();
     sort(missing);
     String list;
     for (const String& n : missing) list += (list.empty() ? "'" : ", '") + n + "'";

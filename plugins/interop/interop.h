@@ -24,7 +24,8 @@ namespace Ftl::Ftlx {
 bool same_type(const Type* a, const Type* b);
 constexpr bool arm64 = arch_info.arch == Arch::A64;
 constexpr bool apple = target_os_macos;
-constexpr bool supported = (target_is_x64 && target_os_linux) || (arm64 && (target_os_linux || apple));
+constexpr bool windows = target_os_windows;
+constexpr bool supported = (target_is_x64 && (target_os_linux || windows)) || (arm64 && (target_os_linux || apple));
 // The processor in the names of files and in ELF.
 constexpr const char* machine = arm64 ? "arm64" : "x86-64";
 constexpr const char* machine_dir = arm64 ? "aarch64-linux-gnu" : "x86_64-linux-gnu";
@@ -94,6 +95,7 @@ struct Dynamic {
     UnorderedMap<u32, bool> hidden_names;
     UnorderedSet<String> own;  // --own: functions that stay ftlc's with the system's C library
     bool hidden_default = false;
+    UnorderedSet<String> imported;  // Windows: declared with __declspec(dllimport)
     bool shared = false;
     bool export_all = false;
     bool system = false;  // the C library is the system's
@@ -105,6 +107,7 @@ struct Dynamic {
         return it == hidden_names.end() ? hidden_default : it->second;
     }
     bool foreign() const { return system || none; }  // printf is not the runtime's
+    bool left_open() const { return none && unit; }  // (the link finds printf, as the program declares it)
     bool active() const { return shared || export_all || system || !libs.empty(); }
     bool main_in_object = false;  // one of objects_of_others has it
     bool from_ftlc = false;       // one of them is by ftlc

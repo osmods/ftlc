@@ -57,6 +57,7 @@ bool PluginParser::passed_by_value(const Type* p) {
 }
 
 bool PluginParser::needs_marshalling(const Type* fty, usize from) {
+    if (Ftlx::windows) return true;  // (FTLC's own calls are SysV's there too)
     if (fty->variadic || (fty->base->is_aggregate() && plain_copy(fty->base)) || Ftlx::two_words(fty->base)
         || Ftlx::data_member(fty->base) || only_in_block(fty->base, true))
         return true;
