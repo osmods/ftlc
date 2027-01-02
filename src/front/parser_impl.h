@@ -5110,7 +5110,7 @@ class Parser : TokenCursor, ParseState, SoftState {
 #if FTLC_CUDA
     static bool std_hypot3(u32 name) { return chosen_standard() >= 2017 || interner().name(name) != "hypot"; }
 #endif
-    static Type* c_wchar_type() { return arch_info.wchar_signed ? int_type : uint_type; }
+    static Type* c_wchar_type() { return Plugin::short_wchar() ? ushort_type : arch_info.wchar_signed ? int_type : uint_type; }
     static bool is_sf(const Type* t) { return t->is_struct() && t->sd && t->sd->name - S___ftl_ld < 4u; }
     static bool is_ld(const Type* t) { return t->is_struct() && t->sd && t->sd->name == S___ftl_ld; }
     static u32 sf_index(const Type* t) { return t->sd->name - S___ftl_ld; }
