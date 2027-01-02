@@ -887,7 +887,7 @@ Expr* Parser::generic_lambda(LambdaCtx* L, Vec<Pair<u32, Var*>>& init_vars, SrcL
             }
 #if !FTLC_CUDA
             StringView n = interner().name(v->name);
-            if (n.starts_with("__") && v != this_var_) continue;
+            if (n.starts_with("__") && in_runtime() && v != this_var_) continue;
 #endif
             const Entry* e = lookup(v == this_var_ ? S_this : v->name);
             if (!e || e->kind != EntryKind::Var || e->p != v) continue;
@@ -902,7 +902,7 @@ Expr* Parser::generic_lambda(LambdaCtx* L, Vec<Pair<u32, Var*>>& init_vars, SrcL
                 if (!e || e->depth != d || e->kind != EntryKind::Var) continue;
                 Var* v = static_cast<Var*>(e->p);
 #if !FTLC_CUDA
-                if (v->global || interner().name(sym).starts_with("__")) continue;
+                if (v->global || (in_runtime() && interner().name(sym).starts_with("__"))) continue;
 #endif
 #if FTLC_CUDA
                 if (v->global) continue;

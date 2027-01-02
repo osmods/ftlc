@@ -3280,7 +3280,8 @@ bool Parser::starts_decl() {
         return true;
     if (spec && cxx() && peek(1).kind == Tok::LParen
         && (is_ident(S_decltype) || is_ident(S___remove_cv) || is_ident(S___remove_reference) || is_ident(S___remove_cvref)
-            || is_ident(S___remove_pointer) || is_ident(S___underlying_type))) {
+            || is_ident(S___remove_pointer) || is_ident(S___remove_extent) || is_ident(S___remove_all_extents) || is_ident(S___decay) || is_ident(S___add_pointer) || is_ident(S___add_lvalue_reference)
+            || is_ident(S___add_rvalue_reference) || is_ident(S___underlying_type))) {
         usize k = paren_close(1) + 1;
         for (bool named = false;;) {
             if (peek(k).kind == Tok::ColonColon && peek(k + 1).kind == Tok::Ident) {
@@ -3769,9 +3770,12 @@ Stmt* Parser::finish_return(Expr* e, const ReturnSyntax& syntax) {
         check_owning_init(rt, e, OwnInit::Copy);
         conv_ctx_ = {};
     }
+    if (e && cxx() && is_cplx(Types::unqual(rt)) && !same_type(Types::unqual(e->ty), Types::unqual(rt)) && (is_cplx(Types::unqual(e->ty)) || e->ty->is_arith() || is_sf(e->ty)))
+        e = to_cplx(e, Types::unqual(rt));
     if (e && e->kind != ExprKind::InitList && (is_sf(rt) || is_sf(e->ty)) && !same_sf(rt, e->ty)) {
         if (is_number(is_sf(rt) ? e->ty : rt)) e = cast_full(e, rt);
     }
+    if (e && e->kind != ExprKind::InitList && rt && is_i128(rt) && e->ty && is_i128(e->ty) && i128_unsigned(rt) != i128_unsigned(e->ty)) e = cast(e, Types::unqual(rt));
 #if FTLC_CUDA
     if (e && cxx() && e->kind != ExprKind::InitList && (is_i128(rt) || is_i128(e->ty))
         && !(e->ty->is_struct() && e->ty->sd == rt->sd)) {

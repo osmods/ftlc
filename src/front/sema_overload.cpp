@@ -710,17 +710,16 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
         for (const Entry& o : table_[name])
 #if FTLC_CUDA
             if (o.kind == EntryKind::Func && o.ns == cur_ns_ && &o != e && !o.rt && o.depth == e->depth)
-#else
-            if (o.kind == EntryKind::Func && o.ns == cur_ns_ && &o != e && o.depth == e->depth)
-#endif
                 for (Func* f = static_cast<Func*>(o.p); f; f = f->next_overload)
-#if FTLC_CUDA
                     if (f->ns == cur_ns_ && same_redecl_signature(f) && !cv_differs(f)) {
                         set_defaults(f, params);
                         if (tu_main_lines_) note_fn_view(f, name, loc);
                         return f;
                     }
 #else
+            if ((o.kind == EntryKind::Func || (o.kind == EntryKind::Template && !static_cast<TemplateDef*>(o.p)->is_class && !o.rt))
+                && o.ns == cur_ns_ && &o != e && o.depth == e->depth)
+                for (Func* f = o.kind == EntryKind::Func ? static_cast<Func*>(o.p) : static_cast<TemplateDef*>(o.p)->plain; f; f = f->next_overload)
                     if (f->ns == cur_ns_ && same_redecl_signature(f) && !cv_differs(f)) return set_defaults(f, params), f;
 #endif
     Func** chain = nullptr;
@@ -1012,7 +1011,8 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
             if (used && e->kind == EntryKind::Template) static_cast<TemplateDef*>(e->p)->plain = f;
             else if (used) const_cast<Entry*>(e)->p = f, forget_lookup(name);
 #else
-            if (used) f->next_overload = static_cast<Func*>(e->p), const_cast<Entry*>(e)->p = f, forget_lookup(name);
+            if (used && e->kind == EntryKind::Template) f->next_overload = head, static_cast<TemplateDef*>(e->p)->plain = f, forget_lookup(name);
+            else if (used) f->next_overload = static_cast<Func*>(e->p), const_cast<Entry*>(e)->p = f, forget_lookup(name);
             else *chain = f;
 #endif
         }
@@ -4576,7 +4576,19 @@ Expr* Parser::call_overload_set_impl(const Entry* e0, Vec<Expr*>& args, Vec<TArg
         name = first->name;
         if (!ns_used_lib_at_.empty() && !e->rt && e->ns && ns_used_lib_at_.contains(u64(e->ns) << 32 | name))
             add_used_lib_cands(name, args, explicit_args, cands);
-        u32 at = two_phase_at(e, args, explicit_args ? nullptr : first->plain, first, cands.size(), callee.line ? callee : loc);
+        Vec<TemplateDef*> heads;
+        if (!e->rt && first->name < table_.size())
+            for (const Entry& o : table_[first->name])
+                if (o.kind == EntryKind::Template && !o.rt && o.ns == e->ns && o.depth == e->depth
+                    && !static_cast<TemplateDef*>(o.p)->is_class && !contains(heads, o.p))
+                    heads.push_back(static_cast<TemplateDef*>(o.p));
+        usize visible = cands.size();
+        if (pos_ < first_pass_end_)
+            for (TemplateDef* head : heads)  // (the namespace's other entries of the name)
+                for (TemplateDef* td = head == first ? nullptr : head; td; td = td->next)
+                    visible += !late_overload(td->seq, td->ns, seq_at(pos_), args);
+        u32 at = two_phase_at(e, args, explicit_args ? nullptr : first->plain, first, visible, callee.line ? callee : loc);
+        if (at == UINT32_MAX && visible > cands.size()) at = seq_at(pos_);
         if (!explicit_args) {
             for (Func* f = first->plain; f; f = f->next_overload)
                 if (!late_overload(f->seq, f->ns, at, args)) cands.push_back(f);
@@ -4588,16 +4600,14 @@ Expr* Parser::call_overload_set_impl(const Entry* e0, Vec<Expr*>& args, Vec<TArg
 #if FTLC_CUDA
         const bool std_too = e->in_std || using_std_ || lib_using(first->name)
             || global_lib_usings_.contains(first->name);
-#endif
-        Vec<TemplateDef*> heads;
+        heads.clear();
         if (!e->rt && first->name < table_.size())
             for (const Entry& o : table_[first->name])
                 if (o.kind == EntryKind::Template && !o.rt && o.ns == e->ns && o.depth == e->depth
-#if FTLC_CUDA
                     && (std_too || !o.in_std)
-#endif
                     && !static_cast<TemplateDef*>(o.p)->is_class && !contains(heads, o.p))
                     heads.push_back(static_cast<TemplateDef*>(o.p));
+#endif
         if (!contains(heads, first)) heads.insert(heads.begin(), first);
         Vec<TemplateDef*> seen;
         for (usize h = 0; h < heads.size(); ++h) {
@@ -5276,7 +5286,10 @@ Vec<Entry> Parser::directive_mates(u32 sym, const Entry* e) {
 #endif
 #if FTLC_CUDA
 #else
-    auto nominated = [&](u32 n) { return contains(nom, n) || contains(nom, ns_effective(n)); };
+    auto nominated = [&](u32 n) {
+        while (!contains(nom, n) && n && nss_[n].inl) n = nss_[n].parent;  // (named by an inline namespace around it: std::literals)
+        return contains(nom, n) || contains(nom, ns_effective(n));
+    };
     bool via = nominated(e->ns);
 #endif
 #if !FTLC_CUDA

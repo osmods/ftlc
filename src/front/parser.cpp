@@ -1334,10 +1334,20 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
             String label;
             while (j < t.size() && t[j].kind == Tok::StrLit) label += lx.strings[t[j++].str];
             bool is_label = j < t.size() && t[j].kind == Tok::RParen;
-            const Token& prev = t[w - 1];
+            usize dw = w;  // the end of the declarator: before noexcept and noexcept(...)
+            if (is_label && t[dw - 1].kind == Tok::KwNoexcept) --dw;
+            else if (is_label && t[dw - 1].kind == Tok::RParen) {
+                usize k = dw - 1;
+                for (int d = 0; k > from; --k) {
+                    if (t[k].kind == Tok::RParen) ++d;
+                    if (t[k].kind == Tok::LParen && --d == 0) break;
+                }
+                if (k > from + 1 && t[k - 1].kind == Tok::KwNoexcept) dw = k - 1;
+            }
+            const Token& prev = t[dw - 1];
             usize open = from;
             if (is_label && prev.kind == Tok::RParen) {
-                open = w - 1;
+                open = dw - 1;
                 for (int d = 0; open > from; --open) {
                     if (t[open].kind == Tok::RParen) ++d;
                     if (t[open].kind == Tok::LParen && --d == 0) break;
@@ -2313,7 +2323,7 @@ void Parser::set_lang(bool cxx) {
         for (auto& [sym, e] : es) {
             auto& st = table_[sym];
             for (usize i = st.size(); i-- > 0;)
-                if (st[i].p == e.p && st[i].depth == 0 && st[i].kind == e.kind) {
+                if (st[i].p == e.p && st[i].depth == 0 && st[i].kind == e.kind && st[i].rt == e.rt && st[i].ns == e.ns) {
                     st.erase(st.begin() + i);
                     break;
                 }

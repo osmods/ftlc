@@ -1779,15 +1779,25 @@ Expr* Parser::binary_class_operands(ExprKind op, Expr*& l, Expr*& r, SrcLoc loc)
 #if FTLC_CUDA
             if (Expr*& o = is_i128(l->ty) ? r : l; cxx() && (o->ty->is_class() || o->ty->is_enum) && !is_i128(o->ty)) {
 #else
-            if (Type* o = (is_i128(l->ty) ? r : l)->ty; cxx() && (o->is_class() || o->is_enum) && !is_i128(o))
+            Type* o = (is_i128(l->ty) ? r : l)->ty;
+            bool rewritten = false;
+            if (cxx() && (o->is_class() || o->is_enum) && !is_i128(o)) {
 #endif
                 if (Expr* u = user_operator(op_name(op), {l, r}, loc)) return u;
 #if FTLC_CUDA
                 if (op != ExprKind::LogAnd && op != ExprKind::LogOr)
                     o = builtin_operand(o, op >= ExprKind::Rem && op <= ExprKind::BitXor, loc);
             }
+#else
+                if (o->is_class() && op >= ExprKind::Eq && op <= ExprKind::Ge)
+                    rewritten = softly([&] {
+                        StringView n = op == ExprKind::Eq || op == ExprKind::Ne ? "operator==" : "operator<=>";
+                        return user_operator(n, {l, r}, loc) || user_operator(n, {r, l}, loc);
+                    });
+            }
+            if (!rewritten)
 #endif
-            return i128_binary(op, l, r, loc);
+                return i128_binary(op, l, r, loc);
         }
     }
     if (is_cplx(l->ty) || is_cplx(r->ty)) return cplx_binary(op, l, r, loc);

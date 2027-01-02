@@ -3767,7 +3767,7 @@ void Parser::template_decl(TemplateDef* pre) {
             if (const Entry* qe = lookup_in(qns, name, false); qe && qe->kind == EntryKind::Template
                 && !static_cast<TemplateDef*>(qe->p)->is_class && !td->fwd_decl)
                 if (TemplateDef* f = decl_of(static_cast<TemplateDef*>(qe->p), qns)) {
-                    f->def = td;
+                    f->def = td, inherit_template_defaults(f->params, td->params);
                     return;
                 }
         }
@@ -3861,7 +3861,7 @@ void Parser::template_decl(TemplateDef* pre) {
 #if FTLC_CUDA
                 inherit_template_defaults(f->params, td->params);
 #endif
-                f->def = td;
+                f->def = td, inherit_template_defaults(f->params, td->params);
 #if FTLC_CUDA
                 if (f->pattern) add_definition_defaults(f);
                 return again(f);
@@ -4443,6 +4443,11 @@ bool Parser::expand_pattern_arg(Vec<TArg>& v, bool value, const TParamDef* tp, b
                     v.back().vty = et;
                     continue;
                 }
+            }
+            if (reads_dependent(e)) {
+                v.push_back({nullptr, dependent_value});
+                v.back().vph = 2;
+                continue;
             }
             v.push_back({nullptr, const_int(e)});
             if (Type* et = Types::unqual(e->ty); et->is_enum
@@ -6258,6 +6263,10 @@ Vec<TArg> Parser::template_args(TemplateDef* td, Vec<TArg> given, usize upto) {
             StringView n = interner().name(td->name);
             fatal(peek().loc(), "too few template arguments for '{}'", n);
         }
+        if (sfinae_ && sfinae_fail_ && !p.is_template) {  // (the first failure ends it: a later one may ask the same question again without end)
+            given.push_back({p.is_type ? int_type : nullptr, 0});
+            continue;
+        }
         SavedState st = save();
         split_pos_ = SIZE_MAX;
         push_scope();
@@ -6970,7 +6979,10 @@ Type* Parser::expand_alias(TemplateDef* td, Vec<TArg> args) {
                && diag_errors() + diag_warnings() == diags_before && !names_incomplete(args)) {
         td->alias_inst.emplace(std::move(context_free_key), surely ? &alias_fails_surely_ : &alias_fails_);
     }
-    if (in_pattern_ && !is_dependent(t) && any_dependent(args))
+    auto waits = [](const TArg& a) {  // (a pack's own type isn't dependent, what it holds may be)
+        return is_dependent(a.ty) || (a.ty && a.ty->pack && any_of(a.ty->params, [](Type* p) { return is_dependent(p); }));
+    };
+    if (in_pattern_ && !is_dependent(t) && any_of(args, waits))
         for (usize k = td->pos; toks_[k].kind != Tok::Semi && toks_[k].kind != Tok::Eof; ++k)
             if (toks_[k].kind == Tok::Ident && toks_[k].sym == S_decltype) return dep_type();
     return t;
@@ -9422,8 +9434,9 @@ bool Parser::eval_concept(ConceptDef* cd, Vec<TArg> args) {
     if (hit.td == td && same_inst_args(hit.args, args)) return hit.b;
     String key = std::to_string(reinterpret_cast<uintptr_t>(td)) + ":" + targ_key(args);
     auto [c, fresh] = concept_cache_.try_emplace(std::move(key), 2);
+    constexpr u8 no_args = 3;  // (its default arguments can't be formed: !C<T> doesn't hold then either)
     if (!fresh) {
-        if (c->second == 2 && !td->runtime) {
+        if ((c->second == 2 && !td->runtime) || c->second == no_args) {
             if (sfinae_) sfinae_fail_ = true;
             return false;
         }
@@ -9440,6 +9453,7 @@ bool Parser::eval_concept(ConceptDef* cd, Vec<TArg> args) {
     Type* tag = nullptr;
     if (lib_redirects_) [[unlikely]] post = concept_redirect(td, cd, args, tag);
     u8& slot = c->second;
+    bool formed = args.size() >= td->params.size();
     bool r = softly([&] {
         push_floor_scope();
         Type* sv_cls = cur_class_;
@@ -9450,16 +9464,21 @@ bool Parser::eval_concept(ConceptDef* cd, Vec<TArg> args) {
         Override in_c(in_concept_, true);
         cur_ns_ = td->ns;
         Vec<TArg> dflt;
-        if (args.size() < td->params.size()) dflt = template_args(td, args);
+        if (!formed) dflt = template_args(td, args), formed = !sfinae_fail_;
         const Vec<TArg>& full = args.size() < td->params.size() ? dflt : args;
         bind_params(td->params, full);
-        bool ok = constraint_value(cd->expr_pos, cd->expr_end);
+        bool ok = formed && constraint_value(cd->expr_pos, cd->expr_end);
         cur_class_ = sv_cls;
         this_var_ = sv_this;
         cur_ns_ = sv_ns;
         pop_scope();
         return ok;
     });
+    if (!formed) [[unlikely]] {
+        slot = no_args;
+        if (sfinae_) sfinae_fail_ = true;
+        return false;
+    }
     if (post && r) [[unlikely]] {
         Vec<TArg> on{TArg{Types::unqual(args[0].ty->kind == TypeKind::Ref ? Types::pointee(args[0].ty) : args[0].ty)}};
         if (tag) on.push_back(TArg{tag});
@@ -10245,7 +10264,12 @@ int Parser::constraint_cmp(Func* f, Func* g, bool* unordered) {
     bool equivalent = false;
     auto clause = [&](Func* h) {
         NormForm nf;
-        if (h->req_pos) norm_constraint(h->req_pos, requires_clause_end(h->req_pos), {}, nullptr, nf, 0);
+        if (h->req_pos) {  // (its names are those of the class's namespace, not of the call)
+            SavedState st = enter_template(h->cls && h->cls->is_struct() ? h->cls->sd->ns : h->ns);
+            norm_constraint(h->req_pos, requires_clause_end(h->req_pos), {}, nullptr, nf, 0);
+            pop_scope();
+            restore(st);
+        }
         return nf;
     };
     int o = ft ? subsumption_order(ft, gt, &equivalent) : subsumption_order(clause(f), clause(g), &equivalent);
@@ -10504,7 +10528,10 @@ bool Parser::alias_may_fail(u32 sym, u32 ns, int depth, const Type* owner) {
     const Entry* e = lookup(sym);
 #if FTLC_CUDA
 #endif
-    if (!e || e->kind != EntryKind::Template) e = lookup_in(ns, sym);
+    for (u32 n = ns; !e || e->kind != EntryKind::Template; n = nss_[n].parent) {  // (declared in an enclosing namespace)
+        e = lookup_in(n, sym);
+        if (!n) break;
+    }
 #if FTLC_CUDA
     const bool found = e && e->kind == EntryKind::Template;
     const TemplateDef* a = found ? static_cast<const TemplateDef*>(e->p) : member_template_of(owner, sym);
@@ -10584,7 +10611,7 @@ bool Parser::alias_body_may_fail(const TemplateDef* a, u32 sym, int depth) {
         }
         return false;
     };
-    if (any_of(a->params, dflt_may_fail)) return true;
+    if (a->constraints() || any_of(a->params, dflt_may_fail)) return true;
 #if FTLC_CUDA
     for (usize i = 0; i < a->params.size(); ++i)
         if (a->params[i].type_pos && nttp_type_names_earlier_param(a, i)) return true;
@@ -12251,6 +12278,21 @@ bool Parser::nothrow_special(Type* t, int which, bool base) {
     }
     for (const BaseSpec& b : sd->bases)
         if (!nothrow_special(b.ty, which, true)) return false;
+    // A member's default value is known as an expression only: its conversion to the member's type can throw too.
+    auto converts = [](const Field& f) { return (f.init || f.init_pos) && (f.uses_this || !f.ty->is_scalar()); };
+    if (bool nx = true; which == 0 && sd->user_class && any_of(sd->fields, converts)) {
+        trait_probe('i', {t}, [&] {
+            Expr* seq = int_lit(0, int_type);
+            for (const Field& f : sd->fields) {
+                if (!converts(f)) continue;
+                Expr* obj = lvalue_of(t);
+                Expr* e = f.uses_this ? field_init_on(f, t, obj, seq, SrcLoc{}) : field_init(f, t);
+                if (e) seq = comma(seq, f.ty->is_scalar() ? e : init_member(lvalue_of(f.ty), e, SrcLoc{}));
+            }
+            return seq;
+        }, &nx);
+        if (!nx) return false;
+    }
     const Field* checked = nullptr;
     for (const Field& f : sd->fields) {
         if (which == 0 && (f.init_throws || (f.init && !no_throw(f.init)))) return false;

@@ -1823,9 +1823,10 @@ Expr* Parser::unary_full() {
                     pos_ = save;
                     break;
                 }
+                const bool failed = sfinae_fail_, sure = sure_fail_;
                 t = type_name();
                 if (cxx() && (!is(Tok::RParen) || t->kind == TypeKind::Func)) {
-                    pos_ = save;
+                    pos_ = save, sfinae_fail_ = failed, sure_fail_ = sure;  // (no cast: what failed in reading it as one, as a pack not yet taken apart, says nothing)
                     break;
                 }
                 expect(Tok::RParen);
@@ -3024,8 +3025,13 @@ const Entry* Parser::udl_set_entry(u32 sym, const Entry* e, Expr* lit, bool char
     };
     bool str = lit->kind == ExprKind::Str || wide_len >= 0;
     int first = str ? 16 : char_lit ? 32 : lit->kind == ExprKind::Int ? 1 : 2, then = str ? 8 : char_lit ? 0 : 4 | 8;
+    if (forms(*e) & first) return e;
     Vec<Entry> set = directive_mates(sym, e);
-    if (set.empty() || forms(*e) & first) return e;
+    if (e->depth == 0)  // (std::literals: an inline namespace each for strings, durations, ...)
+        for (const Entry& o : table_[sym])
+            if (&o != e && !o.rt && o.depth == 0 && o.p != e->p && o.ns != e->ns && ns_effective(o.ns) == ns_effective(e->ns))
+                set.push_back(o);
+    if (set.empty()) return e;
     set.insert(set.begin(), *e);
     for (int w : {first, then})
         for (const Entry& x : set)
@@ -3081,7 +3087,7 @@ Expr* Parser::udl_suffix_slow(Expr* lit, SrcLoc loc, i64 wide_len) {
             Type* p0 = f->ty->params.size() > f->hidden ? f->ty->params[f->hidden] : nullptr;
             if (!p0 || fn_hidden(f)) continue;
             if (p0->kind == TypeKind::Ref && p0->copy_in) p0 = p0->base;
-            if (p0->kind == TypeKind::Ptr) raw = true;
+            if (p0->kind == TypeKind::Ptr) raw = raw || f->ty->params.size() - f->hidden == 1;
             else if (lit->kind == ExprKind::Int ? p0->is_integer() && p0->size == 8 && p0->is_unsigned()
                                                 : p0->is_float() || is_sf(p0))
                 cooked = true;
@@ -3928,6 +3934,10 @@ Expr* Parser::primary_member_paths(const Token& id, const Entry* e, bool qualifi
         for (Type* c = body_class_; c; c = c->sd->outer) {
             Vec<TemplateDef*> tds;
             static_member_templates(c, id.sym, tds);
+            if (tds.empty() && c->is_struct()) {
+                Override of(cur_class_, c);
+                tds = first_base_member_templates(id.sym, true);
+            }
             if (tds.empty()) continue;
             usize at = pos_;
             next();
@@ -5354,10 +5364,16 @@ Expr* Parser::primary_full() {
         };
 #if FTLC_CUDA
         bool usings = cxx() && !e->rt && (by_using || (found_in != UINT32_MAX && peek(1).kind != Tok::LParen))
-#else
-        bool usings = cxx() && e->ns != static_cast<Func*>(e->p)->ns && !e->rt
-#endif
             && any_of(table_[id.sym], [&](const Entry& o) { return sibling(o) && o.p != e->p; });
+#else
+        const bool by_using = e->ns != static_cast<Func*>(e->p)->ns;
+        bool usings = cxx() && !e->rt && table_[id.sym].size() > 1 && any_of(table_[id.sym], [&](const Entry& o) {
+            if (!sibling(o) || o.p == e->p) return false;
+            if (by_using || o.kind == EntryKind::Template) return true;
+            for (const Func* f = static_cast<Func*>(e->p); f; f = f->next_overload) if (f == o.p) return false;
+            return !o.rt;
+        });
+#endif
         if (usings && peek(1).kind == Tok::LParen) [[unlikely]] {
             auto args = call_args();
             adl_ = adl;

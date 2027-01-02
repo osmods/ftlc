@@ -122,12 +122,10 @@ static void finish_tokens(
     Vec<Pair<u8, String>> pack_stack;
     bool pack_unit_ended = false;
     static const u32 sym_tu_end = static_name("__ftl_tu_end");
-#if FTLC_CUDA
     Vec<usize> unit_ends;
     if (lex_options.unit_langs)
         for (usize k = base; k < toks.size(); ++k)
             if (toks[k].kind == Tok::Ident && toks[k].sym == sym_tu_end) unit_ends.push_back(k);
-#endif
     auto read_rank = [&](usize at) {
         const ProgramFiles* pf = lex_options.files;
         if (!pf || pf->out_at.empty()) return ~u32{0};
@@ -355,10 +353,8 @@ static void finish_tokens(
             StringView sv(spelling);
             Vec<Token> tk;
             RawLexer rl(sv, out, tk);
-#if FTLC_CUDA
             if (const Vec<u8>* langs = lex_options.unit_langs)
                 rl.cxx = (*langs)[min(usize(std::ranges::lower_bound(unit_ends, r) - unit_ends.begin()), langs->size() - 1)];
-#endif
             rl.relex_number(at.loc(), sv);
             u32 b = u32(relexed_toks.size());
             if (tk.size() >= 2 && (tk[0].kind == Tok::IntLit || tk[0].kind == Tok::FloatLit) && !tk[0].spelling

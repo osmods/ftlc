@@ -806,7 +806,13 @@ const Entry* Parser::lookup_in_ns(u32 ns, u32 sym, bool via_using, NsSeen* seen)
     const Entry *unnamed = nullptr, *friends = nullptr, *library = nullptr;
     bool hidden = false;
 #else
-    const Entry *unnamed = nullptr, *unread = nullptr;
+    const Entry *unnamed = nullptr, *unread = nullptr, *friends = nullptr;
+    auto hidden = [](const Entry& x) {  // (only friends defined in classes: not a name of the namespace)
+        if (x.kind != EntryKind::Func || x.rt) return false;
+        const Func* f = static_cast<const Func*>(x.p);
+        while (f && f->hidden_in && f->hidden_in->is_class()) f = f->next_overload;
+        return !f;
+    };
 #endif
     for (usize i = st.size(); i-- > 0;) {
         if (st[i].depth != 0 || type_lookup_hides(st[i])) continue;
@@ -844,13 +850,20 @@ const Entry* Parser::lookup_in_ns(u32 ns, u32 sym, bool via_using, NsSeen* seen)
 #endif
             continue;
         }
+#if !FTLC_CUDA
+        if (i && hidden(st[i])) {
+            if (!friends) friends = &st[i];
+            continue;
+        }
+        if (friends && (st[i].kind == EntryKind::Func || st[i].kind == EntryKind::Template)) return friends;
+#endif
         if (!via_unnamed) return &st[i];
         if (!unnamed) unnamed = &st[i];
     }
 #if FTLC_CUDA
     if (unnamed || friends) return unnamed ? unnamed : friends;
 #else
-    if (unnamed) return unnamed;
+    if (unnamed || friends) return unnamed ? unnamed : friends;
     if (unread) return unread;
 #endif
     if (via_using && !nss_[ns].usings.empty()) {
@@ -1299,6 +1312,7 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
 #else
         && !(view_filter_ && !stack.back().rt && (stack.back().kind == EntryKind::Type || class_template_entry(stack.back()))
              && view_hides(stack.back().p))
+        && !(view_filter_ && kind == EntryKind::Template && stack.back().kind == kind && fn_name_hidden(sym, stack.back()))
 #endif
         && !(
             (kind == EntryKind::Type || kind == EntryKind::Template || kind == EntryKind::EnumConst)

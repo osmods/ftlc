@@ -276,6 +276,7 @@ bool Parser::is_type_start(usize k) const {
                 case S___complex__: case S___thread: case S___typeof: return true;
                 case S__Thread_local: case S__Atomic: case S__BitInt: case S___auto_type: case S__Noreturn: return !cxx();
                 case S___remove_cv: case S___remove_reference: case S___remove_cvref: case S___remove_pointer:
+                case S___remove_extent: case S___remove_all_extents: case S___decay: case S___add_pointer: case S___add_lvalue_reference: case S___add_rvalue_reference:
                     return cxx() && peek(k + 1).kind == Tok::LParen;
                 case S_consteval: case S_constinit: case S_thread_local: case S_decltype: case S___underlying_type:
                     return cxx();
@@ -1375,6 +1376,24 @@ Expr* e = expression();
                         return b == x->base ? x : array(b, x->count);
                     };
                     base = n == "__remove_cv" || n == "__remove_cvref" ? plain(plain, t) : t;
+                    continue;
+                }
+                if ((n == "__decay" || n == "__add_pointer" || n == "__remove_extent" || n == "__remove_all_extents" || n == "__add_lvalue_reference"
+                     || n == "__add_rvalue_reference")
+                    && cxx() && peek(1).kind == Tok::LParen) {
+                    pos_ += 2;
+                    Type* t = type_name();
+                    expect(Tok::RParen);
+                    if (n == "__remove_extent" || n == "__remove_all_extents") {
+                        base = t->kind != TypeKind::Array ? t : n == "__remove_extent" ? t->base : t->elem();
+                    } else if (n == "__decay" || n == "__add_pointer") {
+                        if (t->kind == TypeKind::Ref) t = Types::qual(t->base, t->pcv);
+                        base = n == "__add_pointer" ? ptr(t) : t->kind == TypeKind::Array ? ptr(t->base) : t->kind == TypeKind::Func ? ptr(t) : Types::unqual(t);
+                    } else if (const bool rref = n == "__add_rvalue_reference"; t->kind == TypeKind::Ref) {
+                        base = collapse_ref(t, rref);
+                    } else if (base = t; t->kind != TypeKind::Void) {
+                        base = ref(t), base->rref = rref;
+                    }
                     continue;
                 }
                 if (n == "__underlying_type" && cxx() && peek(1).kind == Tok::LParen) {
@@ -5356,7 +5375,17 @@ void Parser::using_declaration() {
     if (!e)
         fatal(sym_loc, "'{}{}' has not been declared", ns_prefix(u32(q)),
               interner().name(sym));
-    merge(sym, e, sym_loc);
+    // The namespace's own overloads can stand in several entries, when it has a using-declaration of the name itself: all of them are brought here.
+    Vec<Entry> rest;
+    auto overload = [](const Entry& o) {
+        return o.kind == EntryKind::Func || (o.kind == EntryKind::Template && !static_cast<TemplateDef*>(o.p)->is_class);
+    };
+    if (cxx() && !lib && !in_runtime() && !e->rt && overload(*e) && (u32(q) != cur_ns_ || depth() > 0) && table_[sym].size() > 1)
+        for (const Entry& o : table_[sym])
+            if (o.p != e->p && o.ns == e->ns && o.depth == e->depth && !o.rt && !o.member && overload(o)) rest.push_back(o);
+    const Entry found = *e;
+    for (const Entry& o : rest) merge(sym, &o, sym_loc);
+    merge(sym, rest.empty() ? e : &found, sym_loc);
 }
 
 bool Parser::defer_runtime_decl() {
