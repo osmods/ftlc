@@ -73,6 +73,9 @@ int main() {
 //= 71
 extern "C" int printf(const char*, ...);
 int main() { printf("%d\n", from_hook_tests()); }
+//: --hook=source.number
+//= source.number 5hooked
+int main() { return sizeof 5hooked + 5hooked - 13; }
 //: --hook=source.tokens --hook=source.pointer
 //= source.tokens true
 //= source.pointer int
