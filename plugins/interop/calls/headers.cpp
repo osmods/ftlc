@@ -1,5 +1,4 @@
-// --libc=system: the system's C headers are read, and what they declare is the system's. So are the program's own declarations in an
-// .obj file (Windows, -nostdlib).
+// --libc=system: the system's C headers are read, and what they declare is the system's.
 namespace Ftl {
 namespace {
 
@@ -18,7 +17,7 @@ bool unseen_macro(const Preprocessor& pp, u32 name) {
 // Whether FTLC's function e makes place for the one that a header declares: 1 the system's is another one, 0 both are the
 // same, as it is built in. -1: e isn't a function of C.
 int PluginParser::system_declares(const Entry* e) const {
-    if (!(Ftlx::dyn.system || Ftlx::dyn.left_open()) || !e || e->kind != EntryKind::Func || in_runtime()) return -1;
+    if (!Ftlx::dyn.system || !e || e->kind != EntryKind::Func || in_runtime()) return -1;
     const Func* f = static_cast<const Func*>(e->p);
     if (!f->runtime || !(f->c_runtime || f->extern_c || !cxx())) return -1;
     return cxx() || !builtin_in_c(interner().name(f->name));

@@ -5,7 +5,6 @@ void unit_mode(Options& o) {
     Ftl::Ftlx::Dynamic& d = Ftl::Ftlx::dyn;
     d.libs.clear();
     system_libraries(d);
-    if (Ftl::Ftlx::windows && !d.none) Ftl::fatal("-fobject-code on Windows needs -nostdlib for now");
     d.unit = d.shared = o.link.pie = o.link.fn_addresses = Ftl::Ftlx::class_tables = Ftl::Plugin::objects.on = true;
     set_switches(d);
 }

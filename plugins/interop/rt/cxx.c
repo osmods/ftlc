@@ -16,11 +16,11 @@ static int __ftl_x_same(const long* a, const long* b) {
 // tab: the class table an object's word points to; cid: the place of that word in the static type; type: the class
 // wanted, 0 for the whole object. Returns the distance, or NOWHERE. down: bases that are not public count too.
 long __ftl_x_dcast(const long* tab, const long* type, long cid, int down) {
-  if (!type) return cid - tab[2];
-  const long* b = tab + 6 + tab[3];
+  if (!type) return cid - tab[-4];
+  const long* b = tab + tab[-3];
   for (long n = *b++; n > 0; --n, b += 2)
       if (__ftl_x_same((const long*)b[0], type))
-          return b[1] < 0 || (b[1] & 1 && !down) ? __FTL_X_NOWHERE : (b[1] >> 1) + cid - tab[2];
+          return b[1] < 0 || (b[1] & 1 && !down) ? __FTL_X_NOWHERE : (b[1] >> 1) + cid - tab[-4];
   return __FTL_X_NOWHERE;
 }
 // A base class under construction, whose virtual base lies elsewhere than in an object of its own: a table with that
@@ -34,21 +34,21 @@ struct __ftl_x_placed {
 static struct __ftl_x_placed* __ftl_x_placed_list;
 static int __ftl_x_placed_mu;
 const long* __ftl_x_place(const long* tab, long at) {
-  if (tab[2] == at) return tab;
+  if (tab[-4] == at) return tab;
   __ftl_mutex_lock(&__ftl_x_placed_mu);
   struct __ftl_x_placed* p = __ftl_x_placed_list;
   while (p && !(p->from == tab && p->at == at)) p = p->next;
   if (!p) {
-    long n = 6 + tab[3];
-    n += 1 + 2 * tab[n];
+    long n = tab[-3];
+    n += 7 + 2 * tab[n];
     p = (struct __ftl_x_placed*)malloc(sizeof *p + 8 * (unsigned long)n);
     if (!p) __ftl_out_of_memory();
-    memcpy(p->tab, tab, 8 * (unsigned long)n);
+    memcpy(p->tab, tab - 6, 8 * (unsigned long)n);
     p->from = tab, p->at = at, p->tab[2] = at, p->next = __ftl_x_placed_list;
     __ftl_x_placed_list = p;
   }
   __ftl_mutex_unlock(&__ftl_x_placed_mu);
-  return p->tab;
+  return p->tab + 6;
 }
 // An exception's record stands in the word before the object: type, destructor, header size, flags (1: nullptr),
 // type_info, name, count, then (type, code) of each type that catches it.

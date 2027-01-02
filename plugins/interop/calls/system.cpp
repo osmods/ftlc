@@ -27,23 +27,29 @@ bool PluginParser::has_wrapper(StringView n) {
         "vfwprintf", "vswprintf", "vwscanf", "vfwscanf", "vswscanf", "vsyslog", "vwarn", "vwarnx", "verr", "verrx"};
     // (ARM64: other compilers' long double in memory has another format than FTLC's)
     if (Ftlx::arm64 && !Ftlx::apple && (n == "modfl" || n == "sincosl")) return true;
-    return !Ftlx::apple && names.contains(n);
+    // (what is built into Microsoft's compiler: rt/intrinsics_windows.c)
+    if (Ftlx::windows) return n.starts_with('_') && find_runtime("__ftl_x_s_" + String(n));
+    return !Ftlx::own_runtime && names.contains(n);
 }
 
 // Whether FTLC's own code, which is compiled in, uses the system's function n in place of its own. On macOS only those
-// whose arguments mean the same to both: FTLC's C library has Linux's numbers and layouts there.
+// whose arguments mean the same to both: FTLC's C library has Linux's numbers and layouts there. So on Windows, where long
+// has other sizes in both too.
 bool PluginParser::systems_own(StringView n) {
     static const UnorderedSet<StringView> same = {"malloc", "free", "calloc", "realloc", "posix_memalign", "fopen",
         "freopen", "fdopen", "fclose", "fflush", "fread", "fwrite", "fgetc", "getc", "getchar", "ungetc", "fputc", "putc",
         "putchar", "fputs", "puts", "fgets", "getline", "getdelim", "fseek", "ftell", "rewind", "fseeko", "ftello", "feof",
         "ferror", "clearerr", "fileno", "setvbuf", "setbuf", "tmpfile", "popen", "pclose", "flockfile", "funlockfile",
         "printf", "fprintf", "scanf", "fscanf", "fgetwc", "ungetwc", "fputwc", "getenv", "setenv", "unsetenv", "exit"};
-    return Ftlx::apple ? same.contains(n) : offers(n);
+    static const UnorderedSet<StringView> microsofts = {"malloc", "realloc", "calloc", "fopen", "freopen", "fclose", "fflush", "fread",
+        "fwrite", "fgetc", "getc", "ungetc", "fputc", "putc", "fputs", "fgets", "rewind", "feof", "ferror", "clearerr", "setbuf",
+        "tmpfile", "getenv", "exit", "abort"};
+    return Ftlx::windows ? microsofts.contains(n) : Ftlx::apple ? same.contains(n) : offers(n);
 }
 
 // f's body: a call of another function with the same parameters.
 bool PluginParser::system_variadic(const Func* f) {
-    if (!(Ftlx::dyn.system || Ftlx::dyn.left_open()) || !f->ty->variadic || !f->c_runtime || f->user_def || in_runtime()) return false;
+    if (!Ftlx::dyn.system || !f->ty->variadic || !f->c_runtime || f->user_def || in_runtime()) return false;
     const StringView n = interner().name(f->name);
     if (Ftlx::dyn.left_open()) return !n.starts_with("__ftl") && !embedded(n);
     return !n.starts_with("__ftl") && !embedded(n) && systems_own(n) && !Ftlx::dyn.owns(n);
@@ -154,7 +160,7 @@ bool PluginParser::use_system() {
         if (n.starts_with("__ftl_x_g_")) {
             String symbol = n.substr(10);
             if (!f->referenced) continue;
-            if (!offers(symbol)) fatal(SrcLoc{}, "--libc=system: the system's C library has no '{}'", symbol);
+            if (!Ftlx::windows && !offers(symbol)) fatal(SrcLoc{}, "--libc=system: the system's C library has no '{}'", symbol);
             import_function(f, symbol);
             changed = true;
             continue;
@@ -178,7 +184,11 @@ bool PluginParser::use_system() {
                 changed = true;
                 continue;
             }
-        if (internal || embedded(n) || !systems_own(n)) {
+        // (Windows: FTLC's FILE is another one. What has none in Microsoft's library is missing in the link, by its name.)
+        const bool stream = Ftlx::windows && !internal && any_of(f->ty->params, [&](Type* t) {
+            return t->kind == TypeKind::Ptr && t->base->sd && interner().name(t->base->sd->name) == "__ftl_FILE";
+        });
+        if (!stream && (internal || embedded(n) || !systems_own(n))) {
             ext().settled_.insert(f);
             continue;
         }
@@ -198,6 +208,11 @@ bool PluginParser::use_system() {
     }
     for (Var* v : ext().rt_vars_) {
         String n(interner().name(v->name));
+        if (Ftlx::windows) {
+            if (n != "stdin" && n != "stdout" && n != "stderr") continue;
+            if (!x.var_calls.contains(v)) x.var_calls[v] = rt_func("__ftl_x_w_" + n), v->written = changed = true;
+            continue;
+        }
         if (Ftlx::apple) {
             if (x.var_imports.contains(v) || (n != "stdin" && n != "stdout" && n != "stderr")) continue;
             x.var_imports[v] = "__" + n + "p", v->written = changed = true;

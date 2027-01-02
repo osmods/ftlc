@@ -109,6 +109,10 @@ int main() { return from_itself; }
 #else
 const int from_itself = 0;
 #endif
+//: --on=library --hook=library.text -I.
+//= library.text ./case.cpp
+#include <case.cpp>
+int main() { return from_text - 42; }
 //: --on=library --on=library.c_only
 #include <cstdlib>
 int main() { return std::abs(-3) - 3; }

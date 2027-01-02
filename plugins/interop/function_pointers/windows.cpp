@@ -1,5 +1,7 @@
 // Calls as Windows x64 has them. The n-th argument is in the n-th of rcx, rdx, r8, r9 or xmm0 to xmm3, the others on the
 // stack behind 32 bytes that belong to the called function. What doesn't have 1, 2, 4 or 8 bytes is passed by address.
+// A member function returns every struct by an address, which comes after 'this'. That is done for virtual ones, through
+// the class's table: FTLC's own files have no other calls of them from outside.
 
 PluginParser::ArgPlace PluginParser::windows_arg(Type* t) {
     ArgPlace p;
@@ -26,7 +28,8 @@ PluginParser::CallLayout PluginParser::windows_layout(const Vec<Type*>& args, Ty
     l.ret = windows_arg(ret);
     if (l.ret.by_address) l.ret.kind = PassKind::Memory;
     if (l.ret.kind == PassKind::Regs) l.ret.pieces.push_back({u8(blk_rax), 0, long_type});
-    usize n = l.ret.kind == PassKind::Memory;
+    if (this_first_ && ret->is_aggregate()) l.ret.kind = PassKind::Memory, l.before_result = 1;
+    usize n = l.ret.kind == PassKind::Memory && !l.before_result;
     for (Type* t : args) {
         ArgPlace p = windows_arg(t);
         if (p.kind == PassKind::Float && n < 4) l.sse_used |= usize{1} << n;  // (a bit for each: windows_call)
@@ -39,6 +42,7 @@ PluginParser::CallLayout PluginParser::windows_layout(const Vec<Type*>& args, Ty
             ++n;
         }
         l.args.push_back(p);
+        n += l.before_result && l.args.size() == 1;
     }
     l.gp_used = n;
     return l;

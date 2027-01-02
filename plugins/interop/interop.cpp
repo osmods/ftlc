@@ -24,6 +24,7 @@
 //   shared/public_names.inc                  The names of FTLC's C runtime that a program offers to its libraries.
 //   calls/system.cpp                         The system's C library (--libc=system), or none (-nostdlib).
 //   calls/headers.cpp                        Its headers: a function they declare is the system's.
+//   calls/microsoft_headers.cpp              What is read in place of two of Microsoft's.
 //   calls/own.cpp                            Functions that stay FTLC's with the system's C library (--own).
 //   calls/stdio.cpp                          printf and the like when stdin, stdout or stderr may be assigned.
 //   calls/options.cpp                        The options --libc=system and --own.
@@ -79,6 +80,7 @@
 #include "interop/shared/imports_exports.cpp"
 #include "interop/calls/system.cpp"
 #include "interop/calls/headers.cpp"
+#include "interop/calls/microsoft_headers.cpp"
 #include "interop/calls/own.cpp"
 #include "interop/calls/stdio.cpp"
 #include "interop/complex_types/complex.cpp"
@@ -126,7 +128,7 @@ void topics() {
     Plugin::abi.on = Plugin::member_pointers.on = Plugin::float128.on = Ftlx::itanium;
     Plugin::abi.cookie_start = Plugin::abi.cxx11_pod = Ftlx::itanium && Ftlx::apple;
     Plugin::library_exceptions.on = Ftlx::other_std;
-    Plugin::library.on = Ftlx::other_std || Ftlx::dyn.system || Ftlx::dyn.left_open();
+    Plugin::library.on = Ftlx::other_std || Ftlx::dyn.system;
     Plugin::library.c_only = !Ftlx::other_std;
     Plugin::library.new_outside = Ftlx::other_std;
 }
@@ -149,13 +151,13 @@ constexpr Plugin::Hooks interop_hooks = {
     .source = {
         .on = true,
         .tokens = [](LexResult& lx, usize from, bool cxx) {
-            if (Ftlx::windows && cxx && Ftlx::dyn.none) fatal("-nostdlib on Windows is for C files only");
-            if (Ftlx::windows) microsoft_words(lx, from);
+            if (Ftlx::windows) microsoft_words(lx, from, cxx);
             P::visibility(lx, from, cxx);
             one_c_library(lx);
             if (Ftlx::other_std && cxx) P::rename_std(lx, from);
             if (Ftlx::apple && Ftlx::dyn.system) P::blocks(lx, from);
         },
+        .number = [](StringView n) { return Ftlx::windows ? microsoft_number(n) : String(); },
         .attribute = [](const LexResult& lx, StringView name, usize at) -> u32 {
             return Ftlx::itanium && (name == "abi_tag" || name == "__abi_tag__") ? P::abi_tag(lx, at) : 0;
         },
@@ -367,6 +369,7 @@ constexpr Plugin::Hooks interop_hooks = {
         .predefined = gnu_macros,
         .unseen = unseen_macro,
         .header = [](const String& dir, StringView name) { return Ftlx::apple ? framework_header(dir, name) : String(); },
+        .text = [](const String& path) { return Ftlx::windows ? microsoft_text(path) : StringView(); },
         .builtin_function = [](Parser& p, StringView name, SrcLoc loc) { return P::of(p).library_builtin(name, loc); },
         .owns = [](const Parser& p, const Entry* e) { return static_cast<const P&>(p).own_library(e); },
         .beside = [](Parser& p, Func* f, const Entry& was) { return P::of(p).beside_library(f, was); },

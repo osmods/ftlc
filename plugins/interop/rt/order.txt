@@ -7,5 +7,7 @@ own.c
 statics.c
 system.c
 system_mac.c
+system_windows.c
+intrinsics_windows.c
 windows.c
 va.c

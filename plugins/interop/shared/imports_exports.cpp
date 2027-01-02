@@ -155,7 +155,7 @@ bool PluginParser::offers(StringView n) {
 // its name: a linked library's, or in a library and a .o file whoever's is found. (Memory stays the runtime's: what
 // malloc hands out, free takes back.)
 bool PluginParser::not_c_library(const Func* f, StringView n) {
-    if (Ftlx::dyn.system || Ftlx::dyn.left_open()) return !builtin_in_c(n) && !Ftlx::dyn.owns(n);
+    if (Ftlx::dyn.system) return !builtin_in_c(n) && !Ftlx::dyn.owns(n);
     return !Ftlx::dyn.none && (is_replaced(n) || (Ftlx::dyn.shared && !Ftlx::is_memory(n)));
 }
 bool PluginParser::is_replaced(StringView n) {
@@ -372,6 +372,7 @@ void PluginParser::dynamic_start() {
                     r->expr = int_lit(0, int_type, loc);
                     main->body = block_of({main->body, r}, loc);
                 }
+                main->strict_noexcept = true;  // (an exception that nobody catches ends here)
                 ext().exported_.insert(main);
                 unit_name("_ftlx_main", false, true);
                 ext().exports.push_back({"_ftlx_main", fn_id(main)});
@@ -380,7 +381,10 @@ void PluginParser::dynamic_start() {
             Func* start = internal_func(interner().intern("main"), int_type, {});
             body_of(start, int_lit(0, int_type, loc));
             if (Ftlx::windows && !Ftlx::dyn.unit) dll_main(start);
-            if (Ftlx::windows && Ftlx::dyn.unit) ext().exports.push_back({"__ftl_x_unit_enter", fn_id(rt_func("__ftl_x_unit_enter"))});
+            if (Ftlx::windows && Ftlx::dyn.unit) {
+                ext().exports.push_back({"__ftl_x_unit_enter", fn_id(rt_func("__ftl_x_unit_enter"))});
+                ext().exports.push_back({"__ftl_x_unit_start", fn_id(start)});
+            }
         }
         Func* reg = rt(HookId::rt_statics_register);
         params_of(reg);
@@ -515,6 +519,10 @@ bool PluginParser::dynamic() {
         }
     }
     if (!Ftlx::dyn.libs.empty() && !Ftlx::dyn.system && !Ftlx::dyn.shared) changed |= replace_runtime();
+    // (.obj files start at the function with Windows' convention: also if FTLC has put its own around the start)
+    if (Ftlx::dyn.left_open() && statics_main_)
+        for (auto& [name, k] : x.exports)
+            if (name == "__ftl_x_unit_start" && k != fn_id(statics_main_)) k = fn_id(statics_main_), changed = true;
     // What a library refers to, or has its own version of, must come from the program if the program defines it.
     auto asked = [&](const String& n) {
         return ext().wanted_.contains(n) || (Ftlx::dyn.system && ext().offered_.contains(n));
@@ -550,6 +558,8 @@ bool PluginParser::dynamic() {
         // Only for calls in this file, like glibc's at -O2.
         if (c_inline && f->body && (cxx() ? (f->attrs & FnAttr::GnuInline) != 0 : gnu_inline_only_.contains(f)))
             continue;
+        // (Microsoft's headers: each file keeps what it uses. Exported, they would all be there, and ask for more functions.)
+        if (Ftlx::dyn.left_open() && c_inline && f->body && diag_line_in_system_header(f->loc.line)) continue;
         if (f->body) {
             const String twin = c_named(f) ? String() : gnu_twin(f);
             if (!Ftlx::dyn.shared && !Ftlx::dyn.export_all && !asked(n) && (twin.empty() || !asked(twin))) continue;
@@ -638,7 +648,7 @@ bool PluginParser::dynamic() {
     if (Ftlx::dyn.system) {
         changed |= thread_exit();
         changed |= order_statics();
-        if (!Ftlx::dyn.shared && !Ftlx::apple) changed |= system_entry();  // (macOS: FTLC's own start code)
+        if (!Ftlx::dyn.shared && !Ftlx::own_runtime) changed |= system_entry();  // (macOS: FTLC's own start code)
         changed |= use_system();
     } else if (Ftlx::dyn.shared && !Ftlx::dyn.none) {
         if (Func* f = runtime_func("__ftl_guard_release"); f && !contains(ext().kept_, f)) ext().kept_.push_back(f);
@@ -669,7 +679,7 @@ Type* PluginParser::outside_type(Func* f) {
 // The one that is called gets the address as one more argument and jumps there. Its name tells FTLC what it does.
 Expr* PluginParser::call_returning_twice(Func* f, Vec<Expr*>& args, SrcLoc loc) {
     if (Ftlx::dyn.left_open() && !f->body && !f->cls && !in_runtime() && IR::returns_twice(symbol_of(f)))
-        fatal(loc, "-nostdlib on Windows: '{}' of Microsoft's C library can't be called from here", interner().name(f->name));
+        fatal(loc, "on Windows '{}' of Microsoft's C library can't be called from here", interner().name(f->name));
     if (!Ftlx::dyn.system || f->runtime || f->body || f->cls || in_runtime()
         || args.size() != f->ty->params.size() || args.size() > 2)
         return nullptr;
@@ -693,6 +703,8 @@ Expr* PluginParser::call_returning_twice(Func* f, Vec<Expr*>& args, SrcLoc loc) 
 // A call of a variadic function another module may define: SysV needs to know the arguments' types.
 Expr* PluginParser::call_outside(Func* f, Vec<Expr*>& args, SrcLoc loc) {
     if (Expr* c = call_returning_twice(f, args, loc)) return c;
+    if (Ftlx::class_tables && f->ty->variadic && f->dispatch_of() && !unevaluated())
+        return call_variadic_virtual(f->dispatch_of(), args, loc);
     if (!defined_outside(f)) return nullptr;
     if (Ftlx::dyn.left_open() && system_variadic(f) && !ext().imports.contains(f)) import_address(f, String(interner().name(f->name)));
     return call_through_pointer(func_address(f, loc), outside_type(f), args, loc);

@@ -151,7 +151,7 @@ struct ElfObject {
             p = put(Rodata, reinterpret_cast<const u8*>(s.c_str()), s.size() + 1, 1);
         return p;
     }
-    const Function* run_first = nullptr;
+    const Function *run_first = nullptr, *run_next = nullptr;
     void start_function(StringView n, const Function* f) {
         define_in(locals.emplace_back(Symbol{name(n), Elf::Func}), code(f->text_pos), 0);
     }
@@ -166,6 +166,7 @@ struct ElfObject {
             if (own_name(n)) {
                 start_function(n, f);
                 if ((n == "__ftl_x_std_init" && Ftlx::dyn.system) || n == "__ftl_x_unit_enter") run_first = f;
+                if (n == "__ftl_x_unit_start") run_next = f;  // (Windows: with its convention)
                 continue;
             }
             define(n, code(f->text_pos), Elf::Func, code_size(f));
@@ -267,11 +268,11 @@ struct ElfObject {
         for (i32 g : ext(m).frames)
             if (global_at[usize(g)].section != None) write_frames(g);
         // (the library's own objects, as std::cout, in all files first)
-        auto run = [&](Kind k, const Function* f) {
+        auto start = [&](Kind k, const Function* f) {
             relocate(put(k, reinterpret_cast<const u8*>("\0\0\0\0\0\0\0"), 8, 8), Rel64, code(f->text_pos), 0);
         };
-        if (run_first) run(InitFirst, run_first);
-        if (m.main && Ftlx::dyn.foreign()) run(Init, m.main);
+        if (run_first) start(InitFirst, run_first);
+        if (m.main && Ftlx::dyn.foreign()) start(Init, run_next ? run_next : m.main);
         put(Info, reinterpret_cast<const u8*>(info.data()), info.size(), 1);
     }
 

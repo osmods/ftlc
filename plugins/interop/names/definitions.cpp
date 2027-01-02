@@ -243,6 +243,7 @@ Func* PluginParser::init_std() {
     if (Ftlx::dyn.system) {  // (std::cout needs the stream)
         Vec<Stmt*>& list = ext().std_init_->body->list();
         list.insert(list.begin(), expr_stmt(call(rt_func("__ftl_x_s_start"), {}, loc), loc));
+        if (Ftlx::windows) list.insert(list.begin(), expr_stmt(call(rt_func("__ftl_x_unit_enter"), {}, loc), loc));
     }
     return ext().std_init_;
 }

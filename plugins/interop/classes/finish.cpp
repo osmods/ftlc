@@ -86,6 +86,7 @@ void PluginParser::finish_tables() {
         d->attrs &= u16(~(FnAttr::Pure | FnAttr::Const));
         if (Ftlx::arm64) f = reads_double(f);
         const i64 slot = Ftlx::itanium ? gnu_slot(f) : TabFirst + f->vslot;
+        Override order(this_first_, Ftlx::windows);
         call_address(d, d->ty, d->params.size(), entry_of(table, slot));
         check_long_double(d, f->ty, entry_of(table, slot));
     }

@@ -88,6 +88,8 @@ struct CoffObject : ElfObject {
         for (const Symbol& s : globals)
             if (s.section && s.info >> 4 == Elf::Weak) outs[s.section].flags |= comdat;
         String options;  // (the linker's options in the file)
+        if (Ftlx::dyn.names_c_library)  // (as cl does; the last has the functions that are inline in <stdio.h>)
+            options += " /DEFAULTLIB:libcmt.lib /DEFAULTLIB:oldnames.lib /DEFAULTLIB:legacy_stdio_definitions.lib";
         for (const ImportLibrary& l : img.link.imports) {
             const StringView dll = l.dll, name = dll.starts_with("api-ms-win-core-synch") ? "synchronization" : dll.substr(0, dll.rfind('.'));
             if (!l.names.empty()) options += " /DEFAULTLIB:" + String(name) + ".lib";
