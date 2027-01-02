@@ -24,6 +24,7 @@ The examples below call it `ftlc-plugins`. Without the options on this page it c
 | `--own=NAMES` | With `--libc=system`: these functions stay FTLC's |
 | `-nostdlib` | No C library and no startup code |
 | `-ffreestanding` | `__STDC_HOSTED__` is 0 |
+| `-fclass-tables` | C++ classes and exceptions that other files of FTLC's can use; on by itself where needed |
 
 ## Function pointers
 
@@ -128,3 +129,42 @@ Keeping some of FTLC's functions with `--libc=system`:
 
 Limits: `-nostdlib` can't be combined with libraries on the command line or with `-pie`. With `--libc=system`, `std::cin` may hold one
 character that `scanf` or `getchar` then miss.
+
+## C++ across files
+
+Classes with virtual functions, `dynamic_cast`, exceptions, `std::function`, static variables of templates and `thread_local` variables
+work between a program and its libraries as if they had been compiled together. This needs `-fclass-tables`, which is on by itself with
+`-shared`, `-rdynamic` and C++ libraries; `-fno-class-tables` turns it off.
+
+```cpp
+// shape.h
+struct Shape { virtual double area() const = 0; virtual ~Shape() {} };
+struct Bad { int code; };
+Shape* square(double side);   // throws Bad
+```
+
+```cpp
+// shape.cpp
+#include "shape.h"
+struct Square : Shape { double s; Square(double s) : s(s) {} double area() const override { return s * s; } };
+Shape* square(double side) { if (side < 0) throw Bad{7}; return new Square(side); }
+```
+
+```cpp
+// area.cpp
+#include <cstdio>
+#include "shape.h"
+int main() {
+    Shape* s = square(3);
+    std::printf("%g\n", s->area());
+    delete s;
+    try { square(-1); } catch (const Bad& b) { std::printf("Bad %d\n", b.code); }
+}
+```
+
+```sh
+ftlc-plugins -shared shape.cpp -o libshape.so
+ftlc-plugins area.cpp ./libshape.so -o area && ./area     # 9, then Bad 7
+```
+
+- All files must come from the same version of FTLC.

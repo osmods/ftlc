@@ -4,6 +4,7 @@
 //   -shared                   write a shared library; -Wl,-soname,NAME  -Wl,-rpath,DIR
 //   libX.so[.N], -lX          link against a shared library
 //   --libc=system, --own=...  the system's C library, and what of it stays FTLC's; -nostdlib  none
+//   -fclass-tables            C++ classes, exceptions and names across files (on where libraries need it)
 //   -rdynamic                 with one of the above: export the program's functions and the C runtime's
 #include "interop/shared/elf.cpp"
 
@@ -15,6 +16,7 @@ constexpr const char* system_lib_dirs[] = {
 struct LinkArgs {
     Vec<String> files;
     bool export_all = false;
+    Optional<bool> tables;
     Vec<String> c_dirs;    // --libc=system: the system's
 };
 LinkArgs link_args;
@@ -33,6 +35,7 @@ bool interop_option(Options& o, int, char** argv, int& i) {
     }
     if (a == "-freal-function-pointers" || a == "-fno-real-function-pointers")
         return o.link.fn_addresses = a[2] == 'r', true;
+    if (a == "-fclass-tables" || a == "-fno-class-tables") return link_args.tables = a[2] == 'c', true;
     return dyn_option(o, a) || libc_option(o, a);
 }
 
@@ -65,6 +68,18 @@ void link_inputs(Options& o) {
     if (d.active())
         o.link.fn_addresses = Ftl::Ftlx::dynamic_image = true,
         Ftl::Plugin::whole.image_headers = Ftl::Backend::header_count;
+    // (a library made from C++ exports this one)
+    const String version = "@" + String(ftlc_public_version);
+    const bool cxx_library = any_of(d.libs, [&](const auto& l) {
+        if (l.defines.contains("__ftl_x_tls_init")) return true;
+        if (!d.system) return false;
+        for (const auto& [name, how] : l.defines)
+            if (name.ends_with(version)) return true;  // (with the system's C library only C++ has such names)
+        return false;
+    });
+    Ftl::Ftlx::class_tables =
+        link_args.tables.value_or(!d.none && (d.shared || d.export_all || cxx_library)) || Ftl::Ftlx::gnu;
+    if (Ftl::Ftlx::class_tables) o.link.fn_addresses = true;
     if (d.shared) o.link.pie = true;
     if (d.shared && !o.output_set) o.output = "a.out";
 }
@@ -76,7 +91,7 @@ void check_flags(const LinkFlags& l) {
     if (l.fn_addresses && !Ftl::Ftlx::supported)
         Ftl::fatal("-freal-function-pointers is supported on x86-64 Linux only");
     if (!l.glibc_bridge) return;
-    if (Ftl::Ftlx::dynamic_image || Ftl::Ftlx::dyn.none)
+    if (Ftl::Ftlx::dynamic_image || Ftl::Ftlx::dyn.none || Ftl::Ftlx::class_tables)
         Ftl::fatal(
             "-fdlopen can't be used with -shared, shared libraries, --libc=system or -nostdlib (a program linked with a shared library has dlopen without it)");
     if (l.fn_addresses) Ftl::fatal("-fdlopen can't be used with -freal-function-pointers");

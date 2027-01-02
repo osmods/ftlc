@@ -22,7 +22,6 @@ struct Function;
 namespace Ftl::Ftlx {
 
 bool same_type(const Type* a, const Type* b);
-inline bool tables = false;  // C++ classes, exceptions and names across files
 inline bool gnu_std = false;  // -stdlib=libstdc++: g++'s C++ library in place of ftlc's own
 inline bool gnu = false;     // -fabi=gnu: the same in the form of g++ and clang
 constexpr bool supported = target_is_x64 && target_os_linux;
@@ -30,6 +29,8 @@ constexpr bool supported = target_is_x64 && target_os_linux;
 // How the program is compiled. topics (interop.cpp) turns on what FTLC asks the plugin for it.
 inline bool fn_addresses = false;   // a pointer to a function is its address
 inline bool dynamic_image = false;  // what is written is linked with other files when it is loaded
+inline bool class_tables =
+    false;   // an object, an exception and a callable hold the address of a record, not a number of the program
 
 enum : u8 { ClsNone, ClsInteger, ClsSse, ClsSseUp, ClsX87, ClsMemory };
 

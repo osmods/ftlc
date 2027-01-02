@@ -25,9 +25,10 @@ String library_symbol(StringView name) {
     return s;
 }
 
-// FTLC drops the attribute visibility: notes the names declared with it, before the attributes are taken out.
+// FTLC drops the attribute visibility: notes the names declared with it, before the attributes are taken out. In C++
+// those at file scope and in namespaces, with the names' scope; members of classes are not read.
 // (#pragma GCC visibility is not read.)
-void PluginParser::visibility(const LexResult& lx, usize from) {
+void PluginParser::visibility(const LexResult& lx, usize from, bool cxx) {
     find_assigned();
     if (!Ftlx::dyn.shared) return;
     const Vec<Token>& t = lx.tokens;
@@ -42,10 +43,33 @@ void PluginParser::visibility(const LexResult& lx, usize from) {
             if (d += nesting(t[k].kind); d <= 0) return k + 1;
         return k;
     };
+    struct Scope {
+        bool named;
+        String prefix;
+    };
+    Vec<Scope> scopes;
+    // What the '{' at i begins: a namespace, extern "C", or a place whose names are not read.
+    auto opened = [&](usize i) -> Scope {
+        const String prefix = scopes.empty() ? String() : scopes.back().prefix;
+        if ((!scopes.empty() && !scopes.back().named) || i < from + 2) return {false, ""};
+        if (t[i - 1].kind == Tok::StrLit && t[i - 2].kind == Tok::KwExtern) return {true, prefix};
+        usize k = i;
+        while (k > from && !ends(k - 1) && t[k - 1].kind != Tok::KwNamespace) --k;
+        if (k == from || t[k - 1].kind != Tok::KwNamespace) return {false, ""};
+        String name;
+        for (; k < i; ++k) {
+            if (is_attr(k)) k = past(k + 1) - 1;
+            else if (t[k].kind == Tok::LBrack) k = past(k) - 1;
+            else if (t[k].kind == Tok::Ident) name += interner().name(t[k].sym), name += "::";
+        }
+        return {!name.empty(), prefix + name};
+    };
     for (usize i = from; i + 2 < t.size(); ++i) {
+        if (cxx && t[i].kind == Tok::LBrace) scopes.push_back(opened(i));
+        if (cxx && t[i].kind == Tok::RBrace && !scopes.empty()) scopes.pop_back();
         if (t[i].kind != Tok::Ident || t[i + 1].kind != Tok::LParen || t[i + 2].kind != Tok::StrLit) continue;
         StringView word = interner().name(t[i].sym);
-        if (word != "visibility" && word != "__visibility__") continue;
+        if ((word != "visibility" && word != "__visibility__") || (!scopes.empty() && !scopes.back().named)) continue;
         StringView how = lx.strings[t[i + 2].str];
         // The declaration's name: what stands before its first parameter list, or last.
         usize k = i;
@@ -58,6 +82,8 @@ void PluginParser::visibility(const LexResult& lx, usize from) {
             else if (t[k].kind == Tok::LParen || t[k].kind == Tok::LBrack) k = past(k);
             else name = t[k].kind == Tok::Ident ? t[k].sym : name, ++k;
         }
+        if (name && !scopes.empty() && !scopes.back().prefix.empty())
+            name = interner().intern(scopes.back().prefix + String(interner().name(name)));
         if (name) Ftlx::dyn.hidden_names[name] = how == "hidden" || how == "internal";
     }
 }
@@ -183,7 +209,7 @@ void PluginParser::import_function(Func* f, String symbol) {
     f->locals = f->params;
     f->lazy = nullptr;
     Expr* target = fn_word(f);
-    ext().quiet_ = Ftlx::tables && (f->is_noexcept || !can_raise(f));
+    ext().quiet_ = Ftlx::class_tables && (f->is_noexcept || !can_raise(f));
     if (needs_marshalling(f->ty, 0)) ext().marshalled.insert(f), marshal_call(f, f->ty, sret, n, target);
     else direct_call(f, f->ty, 0, n, target);
     ext().quiet_ = false;
@@ -292,7 +318,7 @@ void PluginParser::dynamic_start() {
                 ext().kept_.push_back(f);
                 ext().exports.push_back({h == HookId::rt_tls_init ? "__ftl_x_tls_init" : "__ftl_x_tls_fini", fn_id(f)});
             }
-        if (Ftlx::tables && (!system || Ftlx::dyn.unit) && (prog_.cxx || unit_langs_))
+        if (Ftlx::class_tables && (!system || Ftlx::dyn.unit) && (prog_.cxx || unit_langs_))
             ext().exports.push_back({"__ftl_x_std_init", fn_id(init_std())});
         if (!system) return;
     }
@@ -300,7 +326,7 @@ void PluginParser::dynamic_start() {
     {
         Override in_init(fn_, global_init_func());
         usize at = global_init_->body->list().size();
-        if (Ftlx::tables && !system)
+        if (Ftlx::class_tables && !system)
             global_init_->body->list().push_back(
                 expr_stmt(call(rt_func("__ftl_x_std_first"), {func_address(init_std(), loc)}, loc), loc));
         global_init_->body->list().push_back(
@@ -372,7 +398,7 @@ bool PluginParser::dynamic() {
         if (Ftlx::dyn.export_all && !Ftlx::dyn.shared && !Ftlx::dyn.system)
             for (StringView n : public_names)
                 ext().wanted_.insert(n.starts_with("__ftl_x_c_") ? String(n.substr(10)) : library_symbol(n));
-        if (Ftlx::tables && (prog_.cxx || unit_langs_)) init_exceptions();
+        if (Ftlx::class_tables && (prog_.cxx || unit_langs_)) init_exceptions();
         Vec<String> names;
         for (const String& s : ext().wanted_)
             if (!s.contains('(')) names.push_back(s);  // (the others are C++ functions)
@@ -430,7 +456,7 @@ bool PluginParser::dynamic() {
         if (!f->body && lx_.asm_labels.contains(u64{f->name} << 32 | f->loc.line)) n = symbol_of(f);
         else if (!c_named(f)) {
             other_form(f);
-            n = Ftlx::tables && (!f->body || !everywhere(f) || for_others(f)) ? cxx_name(f) : String();
+            n = Ftlx::class_tables && (!f->body || !everywhere(f) || for_others(f)) ? cxx_name(f) : String();
             if (n.empty()) continue;
         }
         const bool c_inline = f->declared_inline && c_named(f);
@@ -490,7 +516,7 @@ bool PluginParser::dynamic() {
             v->weak_undef = false, v->undefined = true, x.optional.insert(n);
         if (v->undefined) {
             if (!v->referenced || !(Ftlx::dyn.shared || ext().offered_.contains(n))) continue;
-            if (v->tls_undef && Ftlx::tables) touch_import(n);
+            if (v->tls_undef && Ftlx::class_tables) touch_import(n);
             v->undefined = v->tls_undef = false;
             x.var_imports[v] = n;
         } else {
@@ -499,11 +525,11 @@ bool PluginParser::dynamic() {
             if (Ftlx::dyn.meets()) unit_name(n, ext().weak_vars_.contains(v), Ftlx::dyn.hidden(v->name));
             if (!Ftlx::dyn.unit && Ftlx::dyn.shared && Ftlx::dyn.hidden(v->name)) continue;
             x.var_exports.push_back({n, v});
-            if (v->tls && Ftlx::tables) touch_export(n);
+            if (v->tls && Ftlx::class_tables) touch_export(n);
         }
         changed = true;
     }
-    if (Ftlx::tables) changed |= cxx_variables();
+    if (Ftlx::class_tables) changed |= cxx_variables();
     if (Ftlx::dyn.none) no_libc();
     if (Ftlx::dyn.system) {
         changed |= thread_exit();
@@ -566,7 +592,7 @@ bool PluginParser::defined_outside(const Func* f) {
     if (Ftlx::dyn.system && c_named(f) && Ftlx::dyn.owns(interner().name(f->name))) return false;  // (declared by the system's headers)
     // (what is compiled last, as destructors of thread_locals, finds the import's stub as its body)
     return Ftlx::dynamic_image && f->ty->variadic && !f->runtime && ((!f->body && !f->lazy) || ext().imports.contains(f))
-        && (Ftlx::tables || !f->cls);
+        && (Ftlx::class_tables || !f->cls);
 }
 
 }

@@ -20,12 +20,21 @@
 //   calls/stdio.cpp                          printf and the like when stdin, stdout or stderr may be assigned.
 //   calls/options.cpp                        The options --libc=system and --own.
 //   complex_types/complex.cpp                Complex numbers as the system's C library has them.
+//   names/names.cpp                          The names by which files know types, functions and variables of C++.
+//   names/definitions.cpp                    What several files define: inline variables, thread-locals, start code.
+//   instantiation/templates.cpp              Explicit instantiations and specializations other files count on.
+//   classes/tables.cpp                       A table for each class, whose address its objects hold.
+//   classes/finish.cpp                       What asked for a class's number reads its table; also in static data.
+//   callables/callables.cpp                  std::function across files.
+//   exceptions/exceptions.cpp                Exceptions across files: a record for each type that is thrown.
 //   rt/                                      What is added to FTLC's C runtime.
 
 #include "interop/interop.h"
 #include "interop/parser.h"
 #include "interop/shared/declared.cpp"
 #include "interop/function_pointers/static_data.cpp"
+#include "interop/names/names.cpp"
+#include "interop/instantiation/templates.cpp"
 #include "interop/function_pointers/function_pointers.cpp"
 #include "interop/shared/imports_exports.cpp"
 #include "interop/calls/system.cpp"
@@ -33,6 +42,11 @@
 #include "interop/calls/own.cpp"
 #include "interop/calls/stdio.cpp"
 #include "interop/complex_types/complex.cpp"
+#include "interop/names/definitions.cpp"
+#include "interop/classes/tables.cpp"
+#include "interop/exceptions/exceptions.cpp"
+#include "interop/callables/callables.cpp"
+#include "interop/classes/finish.cpp"
 #include "interop/shared/lower.cpp"
 #include "interop/shared/elf.cpp"
 #include "interop/driver/driver.cpp"
@@ -47,6 +61,8 @@ void topics() {
     Plugin::function_pointers.on = Ftlx::fn_addresses;
     Plugin::shared.on = Ftlx::dynamic_image;
     Plugin::calls.on = Ftlx::fn_addresses || Ftlx::dyn.foreign();
+    Plugin::names.on = Plugin::instantiation.on = Plugin::classes.on = Plugin::callables.on = Plugin::exceptions.on =
+        Ftlx::class_tables;
     Plugin::library.on = Plugin::library.c_only = Ftlx::dyn.system;
 }
 
@@ -66,14 +82,20 @@ constexpr Plugin::Hooks interop_hooks = {
     },
     .source = {
         .on = true,
-        .tokens = [](LexResult& lx, usize from, bool) {
-            P::visibility(lx, from);
+        .tokens = [](LexResult& lx, usize from, bool cxx) {
+            P::visibility(lx, from, cxx);
             one_c_library(lx);
         },
     },
     .whole = {
         .on = true,
         .finish = [](Parser& p) { return P::of(p).prepare_module(); },
+        .finished = [](Parser& p) {
+            if (Ftlx::class_tables) P::of(p).finish_classes();
+        },
+        .start_code = [](Parser& p) {
+            if (Ftlx::class_tables) P::of(p).init_once();
+        },
         .globals = IR::module_data,
         .functions = IR::entries,
         .image = Backend::dynamic_segment,
@@ -121,13 +143,71 @@ constexpr Plugin::Hooks interop_hooks = {
         },
     },
     .shared = {
-        .declared = [](Parser& p, Var* v, u32 ns, bool, bool local) {
-            local ? P::of(p).note_extern(v, ns) : P::of(p).note_global(v);
+        .declared = [](Parser& p, Var* v, u32 ns, bool is_inline, bool local) {
+            local ? P::of(p).note_extern(v, ns) : P::of(p).note_global(v, is_inline);
         },
         .elsewhere = [](Parser& p, const Func* f, StringView n) { return P::of(p).not_c_library(f, n); },
         .thread_object = [](Parser& p, SrcLoc loc) { return P::of(p).thread_object(loc); },
         .address = [](IR::Lowerer& l, i64 id) { return static_cast<IR::PluginLowerer&>(l).outside_addr(id); },
         .live = Backend::mark_kept,
+    },
+    .names = {
+        .type = [](Parser& p, const Type* t, StructDef* owner, u32 name, bool alias) {
+            alias ? P::of(p).note_typedef(t, name) : P::of(p).note_enum(t, owner, name);
+        },
+        .inline_member = [](Parser& p, const Func* f) { P::of(p).note_inline(f, true); },
+        .static_member = [](Parser& p, const Var* v, StructDef* of, u32 name) { P::of(p).note_member(v, of, name); },
+        .function_instance = [](Parser& p, const Func* f, TemplateDef* td, const Vec<TArg>& args) {
+            P::of(p).note_instance(f, nullptr, td, args);
+        },
+        .variable_instance = [](Parser& p, const Var* v, TemplateDef* td, const Vec<TArg>& args) {
+            P::of(p).note_instance(nullptr, v, td, args);
+        },
+        .constant_instance = [](Parser& p, TemplateDef* td, const Vec<TArg>& args) {
+            P::of(p).note_instance(nullptr, nullptr, td, args);
+        },
+        .constant_object = [](Parser& p, const Var* v) { P::of(p).note_instance(nullptr, v, nullptr, {}); },
+        .specialized = [](Parser& p, Type* cls, Func* f, Var* v, usize from, bool is_inline) {
+            if (v) return P::of(p).note_special(cls, v, from);
+            if (!cls) from ? P::of(p).note_special(f, from) : P::of(p).note_special(f, is_inline);
+            for (const Type* c = cls; c && c->is_struct(); c = c->sd->outer)
+                if (c->sd->tmpl) P::of(p).note_special(f, from);
+            return false;
+        },
+        .late_value = [](Parser& p, const Var* v) { P::of(p).ext().late_members_.insert(v); },
+        .type_info = [](Parser& p, Var* g, Type* t) { P::of(p).ext().typeids_[g] = t; },
+    },
+    .instantiation = {
+        .declaration = [](Parser& p, usize at) { return P::of(p).instantiate_member(at); },
+        .function = [](Parser& p, Type* cls, u32 name, Type* fty) {
+            if (!Plugin::instantiation.reading) return false;
+            cls ? P::of(p).instantiate(cls, name, fty) : P::of(p).instantiate(name);
+            return true;
+        },
+        .instance = [](Parser& p, TemplateDef* m, const Vec<TArg>& args) {
+            return Plugin::instantiation.reading && P::of(p).instantiate(m, args);
+        },
+        .specialization = [](Parser& p, TemplateDef* m, const Vec<TArg>& args) { P::of(p).define_special(m, args); },
+        .asked = [](Parser& p, Func* f) { P::of(p).instantiated(f); },
+        .asked_member = [](Parser& p, Func* f) { return P::of(p).instantiates(f); },
+    },
+    .classes = {
+        .store = [](Parser& p, Type* cls, Expr* obj) { return P::of(p).store_words(cls, obj); },
+        .place = [](Parser& p, Type* from, Var* v, SrcLoc loc) { return P::of(p).whole_object(from, v, loc); },
+        .finish = [](Parser& p) { P::of(p).finish_tables(); },
+    },
+    .callables = {
+        .value = [](Parser& p, Type* cls, Type* fty, i64 number) { return P::of(p).callable(cls, fty, number); },
+        .entry = [](Parser& p, Func* d, Stmt* body, usize entry) { P::of(p).callable_entry(d, body, entry); },
+    },
+    .exceptions = {
+        .alloc = [](Parser& p, Var* v, Type* t, SrcLoc loc) {
+            return P::of(p).ext().marking_ ? nullptr : P::of(p).alloc_exception(v, t, loc);
+        },
+        .number = [](Parser& p, int id) { return P::of(p).exception_number(id); },
+        .may_raise = [](Parser& p, const Func* f) { return P::can_raise(f) && f != P::of(p).ext().aside_; },
+        .current = [](Parser& p) { P::of(p).exc_current(); },
+        .finish = [](Parser& p) { P::of(p).exc_finish(); },
     },
     .library = {
         .unit = [](bool cxx, bool, Vec<String>*, String& macros) { system_unit(cxx, macros); },
