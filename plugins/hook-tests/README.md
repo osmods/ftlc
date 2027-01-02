@@ -11,7 +11,7 @@ sh plugins/build.sh
 bash plugins/hook-tests/run.sh
 ```
 
-The last line gives the result: `85 runs, 0 failed`. `run.sh words.cpp` runs the cases of one file. `FTLC=path` names another compiler
+The last line gives the result: `93 runs, 0 failed` (on macOS 92). `run.sh words.cpp` runs the cases of one file. `FTLC=path` names another compiler
 than `./ftlc-plugins`; it has to be built with this plugin and no other that has hooks.
 
 ## How it works
@@ -28,7 +28,7 @@ than `./ftlc-plugins`; it has to be built with this plugin and no other that has
 Most hooks also do something when they are watched, so that the program's output shows that FTLC uses the answer. For example, a pointer to a
 function is `0x100000 + 16 * its number`, and virtual calls compare the addresses of tables. `effects` in `hook-tests.cpp` has all of it.
 
-With `--stop` a case shows only that FTLC calls the hook, and when. 14 runs are like that, because what follows needs more than a test:
+With `--stop` a case shows only that FTLC calls the hook, and when. 15 runs are like that, because what follows needs more than a test:
 another C++ library, or a plugin that keeps what it read.
 
 The other files have the cases:
@@ -59,7 +59,7 @@ int main() { printf("%d\n", answer()); }
 ```
 
 - `//:` begins a run and has the compiler's options. Several runs can share one program. `NAME=VALUE` in front of the options sets a
-  variable of the environment.
+  variable of the environment, and `ONLY=macos` or `ONLY=linux` leaves it out on the other system.
 - `//=` is a line that the compiler, and then the program, has to print.
 - `//! 1` is the status with which the run has to end, if it isn't 0.
 

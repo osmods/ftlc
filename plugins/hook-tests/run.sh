@@ -3,13 +3,15 @@
 #   echo '#include "hook-tests/hook-tests.cpp"' > plugins/ftlc_plugins.inc; sh plugins/build.sh; bash plugins/hook-tests/run.sh [FILE...]
 # FTLC names another compiler than ./ftlc-plugins.
 # A case is some lines "//: OPTIONS", each followed by what the compiler and then the program print ("//= LINE") and how they end if
-# that isn't 0 ("//! STATUS"), and the program. OPTIONS can begin with a variable of the environment (NAME=VALUE).
+# that isn't 0 ("//! STATUS"), and the program. OPTIONS can begin with a variable of the environment (NAME=VALUE) or with ONLY=linux or ONLY=macos.
 cd "$(dirname "$0")" || exit 2
 ftlc=$(realpath "${FTLC:-../../ftlc-plugins}"); mkdir -p "${WORK:=../../build}"; work=$(realpath "$(mktemp -d -p "$WORK")") || exit 2; trap 'rm -r "$work"' EXIT
 unset FTLC_NOCACHE; export FTLC_CACHE_DIR=$work/cache; ran=0 failed=0; shopt -s extglob
+system=linux; [ "$(uname)" != Darwin ] || system=macos
 bad() { failed=$((failed + 1)); echo "FAILED: $*"; }
 one() {  # OPTIONS EXPECTED STATUS: program $code
   local std=-std=c++23 options=$1 var= status; [ $kind = cpp ] || std=
+  case $options in ONLY=*) [ "${options%% *}" = ONLY=$system ] || return 0; options=${options#* } ;; esac
   case $options in [A-Z]*=*) var=${options%% *} options=${options#* } ;; esac
   ran=$((ran + 1)); rm -f "$work/out"; printf '%s' "$code" > "$work/case.$kind"
   (cd "$work" && env $var "$ftlc" $std -w $options case.$kind -o out || exit; [ ! -x out ] || ./out) > "$work/got" 2>&1; status=$?
@@ -22,8 +24,8 @@ for f in "${@:-"!(hook-tests).c*"}"; do for f in $f; do
   while IFS= read -r line; do
     case $line in
     //:*) [ -z "$code" ] || all; options+=("${line#//: }") want+=("") ends+=(0) ;;
-    //=*) line=${line#//=}; want[-1]+=${line# }$'\n' ;;
-    //!*) ends[-1]=${line#//! } ;;
+    //=*) line=${line#//=}; want[${#want[@]} - 1]+=${line# }$'\n' ;;
+    //!*) ends[${#ends[@]} - 1]=${line#//! } ;;
     *) [ ${#options[@]} = 0 ] || code+=$line$'\n' ;;
     esac
   done < "$f"; all

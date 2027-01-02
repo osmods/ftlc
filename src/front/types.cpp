@@ -32,7 +32,7 @@ Vec<Stmt*>& Stmt::list_slow() {
     return *items;
 }
 bool Type::empty_class() const {
-    if (!is_struct() || sd->polymorphic || sd->is_union || !sd->vbases.empty() || sd->lib_base || sd->is_closure)
+    if (!is_struct() || sd->polymorphic || sd->is_union || !sd->vbases.empty() || sd->lib_base || (sd->is_closure && !(Plugin::abi.on && sd->complete)))
         return false;
     for (const auto& [i, w] : sd->unnamed_bits)
         if (w) return false;
