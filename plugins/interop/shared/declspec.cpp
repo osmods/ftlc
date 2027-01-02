@@ -18,9 +18,14 @@ void microsoft_words(LexResult& lx, usize from) {
     }();
     static const u32 int64 = interner().intern("__int64"), int32 = interner().intern("__int32"), int16 = interner().intern("__int16"),
                      int8 = interner().intern("__int8"), forced = interner().intern("__forceinline");
+    static const u32 wide = interner().intern("wchar_t");
     Vec<Token>& t = lx.tokens;
+    // <stddef.h>'s wchar_t is FTLC's. (Not if the program has a typedef of its own.)
+    bool own_wide = !Plugin::short_wchar();
+    for (usize k = from + 1; k + 1 < t.size(); ++k)
+        own_wide |= t[k].kind == Tok::Ident && t[k].sym == wide && t[k + 1].kind == Tok::Semi && t[k - 1].kind != Tok::Star && t[k - 1].kind != Tok::LParen;
     if (none_of(t.begin() + isize(from), t.end(), [&](const Token& x) {
-            return x.kind == Tok::Ident && (x.sym == declspec || x.sym == forced || (x.sym >= int64 && x.sym <= int8) || nothing.contains(x.sym));
+            return x.kind == Tok::Ident && (x.sym == declspec || x.sym == forced || (x.sym == wide && !own_wide) || (x.sym >= int64 && x.sym <= int8) || nothing.contains(x.sym));
         }))
         return;
     Vec<Token> out;
@@ -39,6 +44,7 @@ void microsoft_words(LexResult& lx, usize from) {
         if (x.sym == int16) { put(x, Tok::KwShort); continue; }
         if (x.sym == int8) { put(x, Tok::KwChar); continue; }
         if (x.sym == forced) { put(x, Tok::KwInline); continue; }
+        if (x.sym == wide && !own_wide) { put(x, Tok::KwUnsigned), put(x, Tok::KwShort); continue; }
         if (x.sym != declspec || k + 1 >= t.size() || t[k + 1].kind != Tok::LParen) { out.push_back(x); continue; }
         Optional<Token> imported;
         const Tok before = out.empty() ? Tok::Semi : out.back().kind;

@@ -58,6 +58,9 @@ void microsoft_types(Options& o) {
              {"UINTPTR_TYPE", "unsigned long long"}, {"INT64_TYPE", "long long"}, {"UINT64_TYPE", "unsigned long long"},
              {"INTMAX_TYPE", "long long"}, {"UINTMAX_TYPE", "unsigned long long"}})
         text += std::format("#undef __{0}__\n#define __{0}__ {1}\n", name, value);
+    // (in place of what <limits.h> and <stdint.h> have for FTLC's library)
+    text += "#define LONG_MAX __LONG_MAX__\n#define LONG_MIN (-LONG_MAX - 1)\n#define ULONG_MAX (LONG_MAX * 2ul + 1)\n"
+            "#define WCHAR_MAX __WCHAR_MAX__\n#define WCHAR_MIN 0\n";
     o.predefs = text + o.predefs;
 }
 
@@ -89,6 +92,8 @@ void link_inputs(Options& o) {
         d.system |= d.shared || link_args.export_all || Ftl::Ftlx::other_std || (o.compile_only && link_args.object_code);
         if (d.shared && d.soname.empty()) d.soname = o.output_set ? o.output : "a.out";
     }
+    // (as with gcc, where -nostdlib is the link's: a .o file is made for the system's C library and its headers)
+    if (Ftl::target_os_linux && d.none && o.compile_only && link_args.object_code) d.none = false, d.system = true;
     if (Ftl::Ftlx::windows) {
         if (d.system || link_args.std || link_args.tables || Ftl::Ftlx::itanium || link_args.own_abi || link_args.export_all)
             Ftl::fatal("on Windows the interop plugin is for C: it has -nostdlib, with -shared or -c -fobject-code, and takes DLLs");

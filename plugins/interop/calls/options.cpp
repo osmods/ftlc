@@ -52,6 +52,14 @@ void system_unit(bool cxx, String& predefs) {
 // All files of a program have one C library: a jmp_buf or a FILE of FTLC's is another one than the system's. A .o file
 // has its source and the directories it was compiled with.
 void one_c_library(const Ftl::LexResult& lx) {
+    // FTLC's headers describe FTLC's library: another stderr, errno and struct tm than Microsoft's.
+    static constexpr StringView no_library[] = {"float.h", "iso646.h", "limits.h", "stdalign.h", "stdarg.h", "stdatomic.h", "stdbool.h",
+                                                "stddef.h", "stdint.h", "stdnoreturn.h"};
+    if (Ftl::Ftlx::windows && Ftl::Ftlx::dyn.left_open())
+        for (const String& h : lx.includes)
+            if (!std::ranges::contains(no_library, h) && Ftl::builtin_header(h, false))
+                Ftl::fatal("-nostdlib on Windows: <%s> is for FTLC's C library: declare the functions you use yourself, as in "
+                           "int printf(const char*, ...);", h.c_str());
     if (!Ftl::Ftlx::dyn.system) {
         if (Ftl::interner().find("__ftlx_system_headers") >= 0)
             Ftl::fatal("a .o file here was compiled with --libc=system: link with --libc=system too");

@@ -668,6 +668,8 @@ Type* PluginParser::outside_type(Func* f) {
 // The system's setjmp and its like return a second time, to where they were called: no function of ours may be between.
 // The one that is called gets the address as one more argument and jumps there. Its name tells FTLC what it does.
 Expr* PluginParser::call_returning_twice(Func* f, Vec<Expr*>& args, SrcLoc loc) {
+    if (Ftlx::dyn.left_open() && !f->body && !f->cls && !in_runtime() && IR::returns_twice(symbol_of(f)))
+        fatal(loc, "-nostdlib on Windows: '{}' of Microsoft's C library can't be called from here", interner().name(f->name));
     if (!Ftlx::dyn.system || f->runtime || f->body || f->cls || in_runtime()
         || args.size() != f->ty->params.size() || args.size() > 2)
         return nullptr;

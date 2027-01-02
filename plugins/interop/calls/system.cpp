@@ -260,7 +260,9 @@ bool PluginParser::no_libc() {
             String n(interner().name(c->name));
             if (n == "__ftl_printf" || n == "__ftl_scanf") n = n.substr(6);
             if (n.starts_with("__ftl_alloc")) n = n == "__ftl_alloc_exc" ? "throw" : "new";
-            if (!stateful.contains(c) || c->user_def || n.starts_with("__ftlx") || contains(missing, n)) continue;
+            // (FTLC's wchar_t has 4 bytes, Microsoft's 2; C keeps these names for such functions)
+            const bool wide = Ftlx::windows && c->c_runtime && (n.starts_with("wcs") || n.starts_with("wmem"));
+            if (!(wide || stateful.contains(c)) || c->user_def || n.starts_with("__ftlx") || contains(missing, n)) continue;
             if (Ftlx::dyn.unit && c->c_runtime && !n.starts_with("__")) {
                 if (Func* o = const_cast<Func*>(c); !contains(outside, o)) outside.push_back(o);
                 continue;

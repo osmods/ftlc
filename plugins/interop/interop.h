@@ -107,7 +107,7 @@ struct Dynamic {
         return it == hidden_names.end() ? hidden_default : it->second;
     }
     bool foreign() const { return system || none; }  // printf is not the runtime's
-    bool left_open() const { return none && unit; }  // (the link finds printf, as the program declares it)
+    bool left_open() const { return none && unit; }  // (Windows: Microsoft's linker adds the C library)
     bool active() const { return shared || export_all || system || !libs.empty(); }
     bool main_in_object = false;  // one of objects_of_others has it
     bool from_ftlc = false;       // one of them is by ftlc

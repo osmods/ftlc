@@ -310,8 +310,7 @@ gcc use_sum.c sum.o -o use_sum && ./use_sum     # sum 6
 
 - All files made by FTLC must come from the same version.
 - Nothing is inlined across files, so a program can be slower than one built whole.
-- With `-nostdlib`, the C library's functions are left to the link, for example with `gcc`. Arrays of variable length are refused, as they need
-  FTLC's `malloc`.
+- With `-c`, `-nostdlib` changes nothing, as with gcc: the file is for the system's C library.
 - Not together with a program's own `malloc` in a `.o` file. The files have no debug information.
 
 ## ARM64
@@ -386,7 +385,18 @@ xcodebuild -scheme App -destination 'generic/platform=iOS Simulator' ARCHS=arm64
 ## Windows
 
 On Windows the plugin is for C on x86-64. DLLs and `.obj` files of FTLC's work with Microsoft's compiler and linker, and the other way round.
-The option `-nostdlib` is needed, so the C library is the one that Microsoft's linker adds.
+The option `-nostdlib` is needed, so the C library is the one that Microsoft's linker adds. An `.obj` file declares the functions it uses itself,
+as FTLC's `<stdio.h>` and the like describe FTLC's library:
+
+```c
+// sum.c
+int printf(const char*, ...);
+void print_sum(int n, const int* v) {
+    int s = 0;
+    for (int i = 0; i < n; i++) s += v[i];
+    printf("sum %d\n", s);
+}
+```
 
 ```bat
 ftlc-plugins -O2 -nostdlib -c -fobject-code sum.c -o sum.obj
@@ -417,6 +427,8 @@ cl /LD area.obj libcmt.lib
 - Such a program, in C or C++, can name DLLs on the command line: `ftlc-plugins main.c area.dll`. Declare a `long` of the DLL's as `int` there.
 - `__declspec` (`dllexport`, `dllimport`, `thread`, `align`, `noreturn`, `noinline`, `selectany`), `__int64` and the words for calls, such as
   `__stdcall`, are known. Without any `dllexport`, a DLL offers all its functions.
+- Headers without functions, such as `<stddef.h>`, `<stdint.h>` and `<limits.h>`, can be included in an `.obj` file's source; others are refused.
+  So are `setjmp` and arrays of variable length. A DLL has the functions of FTLC's library that only compute, but none for `wchar_t`.
 - `DllMain` and variables of each thread work. C++ exceptions, `longjmp` and `__try` of Microsoft's compiler get through FTLC's functions.
 - FTLC's code uses the thread's slots 46 to 63 of `TlsAlloc`. If another part of the program has one of them already, a DLL of FTLC's isn't
   loaded. With `.obj` files the program ends at its start.

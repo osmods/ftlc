@@ -126,7 +126,7 @@ void topics() {
     Plugin::abi.on = Plugin::member_pointers.on = Plugin::float128.on = Ftlx::itanium;
     Plugin::abi.cookie_start = Plugin::abi.cxx11_pod = Ftlx::itanium && Ftlx::apple;
     Plugin::library_exceptions.on = Ftlx::other_std;
-    Plugin::library.on = Ftlx::other_std || Ftlx::dyn.system;
+    Plugin::library.on = Ftlx::other_std || Ftlx::dyn.system || Ftlx::dyn.left_open();
     Plugin::library.c_only = !Ftlx::other_std;
     Plugin::library.new_outside = Ftlx::other_std;
 }
