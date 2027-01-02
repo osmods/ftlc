@@ -196,6 +196,7 @@ template <> constexpr Plugin::Source effects<Plugin::Source> = {
         for (auto& p : lx.pragma_targets)
             if (p.first >= from) p.first += u32(own.tokens.size());
     },
+    .number = [](StringView n) { return n.ends_with("hooked") ? String(n.substr(0, n.size() - 6)) + "ull" : String(); },
     .attribute = [](const LexResult&, StringView name, usize) -> u32 { return name == "hooked" ? 7 : 0; },
     .attributed = [](Parser&, const Func*, const StructDef*, u32, u32 v) { hook_test.say("value " + std::to_string(v)); },
     .pointer = [](Parser&, Ftl::Type* to) { return to; },
@@ -304,6 +305,7 @@ template <> constexpr Plugin::Library effects<Plugin::Library> = {
     .unit = [](bool, bool, Vec<String>*, String& macros) { macros += "#define HOOKED 1\n"; },
     .unseen = [](const Preprocessor&, u32 name) { return interner().name(name) == "HOOKED"; },
     .header = [](const String& dir, StringView name) { return name.starts_with("hooked/") ? dir + String(name.substr(6)) : String(); },
+    .text = [](const String& path) { return path.ends_with("case.cpp") ? StringView("enum { from_text = 42 };\n") : StringView(); },
     .builtin_function = [](Parser& p, StringView name, SrcLoc) {
         return name == "strlen" ? static_cast<Func*>(PluginParser::of(p).named("length", EntryKind::Func)) : nullptr;
     },
@@ -379,6 +381,7 @@ Plugin::Hooks watched_hooks() {
         TOPIC(source, Source)
         t.on = true;
         HOOK(tokens)
+        HOOK(number)
         HOOK(attribute)
         HOOK(attributed)
         HOOK(pointer)
@@ -522,6 +525,7 @@ Plugin::Hooks watched_hooks() {
         HOOK(predefined)
         HOOK(unseen)
         HOOK(header)
+        HOOK(text)
         HOOK(builtin_function)
         HOOK(owns)
         HOOK(beside)

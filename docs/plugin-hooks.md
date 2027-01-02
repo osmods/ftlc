@@ -162,7 +162,7 @@ The [reference](#reference) below describes each hook. Its parameters are in `sr
 | Topic | What it means | What it makes possible | Hooks |
 |---|---|---|---|
 | `driver` | The command line and the build cache | Options of your own | `option`, `options`, `flags`, `key` |
-| `source` | The program's text before it is parsed, and attributes of your own | Attributes such as `visibility`; a word of the program that means something else; types written like pointers | `tokens`, `attribute`, `attributed`, `pointer` |
+| `source` | The program's text before it is parsed, and attributes of your own | Attributes such as `visibility`; a word of the program that means something else; types written like pointers; suffixes of numbers | `tokens`, `number`, `attribute`, `attributed`, `pointer` |
 | `whole` | The program or module as a whole, from the end of its parse to the file | Functions, data and parts of the executable that FTLC doesn't make | `finish`, `finished`, `start_code`, `globals`, `functions`, `link`, `code`, `image` |
 | `calls` | Calls of functions by their names | Calls that go elsewhere, or become other code | `target`, `make`, `builtin`, `stdio` |
 | `function_pointers` | A pointer to a function is its address. Normally it is a number that FTLC gives the function. | Callbacks between FTLC's code and that of other compilers | `put`, `variable`, `number`, `dispatcher`, `call_variadic`, `next_argument`, `address`, `constant_load`, `position` |
@@ -177,7 +177,7 @@ The [reference](#reference) below describes each hook. Its parameters are in `sr
 | `abi` | The layout of classes of g++ and clang (the Itanium C++ ABI), and what goes with it | Classes shared with code of g++ or clang | `place_virtual_bases`, `primary_base`, `new_slot`, `virtual_base`, `pass_tables`, `enter_tables`, `part`, `adjusted_this`, `caught_base`, `type_id`, `delete_object`, `static_guard`, `labelled` |
 | `member_pointers` | Pointers to members as g++ and clang have them | Pointers to members shared with such code | `inside`, `nulls`, `put`, `call`, `cast`, `load`, `store`, `set_null` |
 | `exact_words` | The exact words of a template's declaration, for the names of its instances | The names g++ gives to instances, which repeat the template's declaration | `lost`, `decltype_`, `array_size`, `argument`, `auto_`, `constraints` |
-| `library` | The C library, or that and the C++ library, is in the program's own headers, not FTLC's | glibc, libstdc++ or libc++ instead of FTLC's library | `opened`, `unit`, `predefined`, `unseen`, `header`, `builtin_function`, `owns`, `beside`, `ordering_kind`, `ordering_in`, `ordering_out` |
+| `library` | The C library, or that and the C++ library, is in the program's own headers, not FTLC's | glibc, libstdc++ or libc++ instead of FTLC's library | `opened`, `unit`, `predefined`, `unseen`, `header`, `text`, `builtin_function`, `owns`, `beside`, `ordering_kind`, `ordering_in`, `ordering_out` |
 | `library_exceptions` | That library throws, counts and frees the exceptions | Exceptions that libstdc++ and libc++ throw and catch | `thrown`, `rethrow`, `begin_catch`, `caught`, `end_catch`, `hold`, `release`, `held`, `rethrow_held`, `bad_typeid`, `bad_cast` |
 | `complex_types` | Complex types that FTLC doesn't have | Complex numbers passed to other C libraries | `is`, `type`, `make`, `convert`, `function` |
 | `float128` | `__float128` is another type than `_Float128` | Overloads and names with `__float128`, as in g++ | `type`, `retyped` |
@@ -266,6 +266,7 @@ May all be left out, except `pointer` if `tokens` marks a `*`.
 | Hook | When | What it gets and returns |
 |---|---|---|
 | `tokens` | Once, when all source texts are split into tokens, and their attributes are still there | The tokens, which it may change; the program's own begin at `from`, before them is FTLC's library. `cxx`: it is C++. It may replace them, and insert some at `from`; then it has to clear `lx.marks` (`begin = end = 0`) and move the positions in `lx.pragma_targets` and `lx.plugin_uses`. |
+| `number` | For a number that isn't a plain integer such as `12`, `0x1f` or `5ull`, once for each spelling | How it is written in the source. Returns how FTLC writes it, as `5ll` for another compiler's `5i64`, or an empty string if it can stay. |
 | `attribute` | For each word in an attribute that FTLC doesn't handle itself, as it does `packed` or `aligned`. In `[[a::b]]` both words are asked; in `__attribute__` the name comes without `__` around it | The word and its token `at`, from where it can read the arguments. A value other than 0 marks the declaration, 0 ignores the word. If several words of a list give a value, the last one counts. |
 | `attributed` | A function, a class with a name, or a namespace has such a mark: at each declaration of a function, and where a namespace is first opened. A mark on anything else is ignored without a message | The value, and what has it: a function, a class or the number of a namespace. The other two are null or 0. |
 | `pointer` | A declaration has a `*` whose `Token::suffix` was set by `tokens`; the lexer leaves it 0 | The type on its left, for `void (*f)(int)` the function's. Returns the type it makes of that, instead of a pointer to it. |
@@ -470,6 +471,7 @@ sets `std_ns` to its number. `opened` may be left out.
 | `predefined` | The preprocessor has FTLC's own macros, only for C++ | The preprocessor, to add and remove macros. |
 | `unseen` | `#ifdef`, `#ifndef` or `defined` names a macro | `true` if it is not to be found there, although it is defined. |
 | `header` | `#include`, `#include_next` or `__has_include` names a header that none of the directories has | Asked once for each of them, in their order, with the name as it is written. Returns another path where it may be, or an empty string. FTLC looks whether there is such a file, and takes the first. |
+| `text` | A header is going to be read | The path of its file. Returns what is read instead, which has to stay in memory, or an empty text for the file itself. It may be asked several times for one file, so the answer must always be the same. |
 | `builtin_function` | A builtin's name is called that the program didn't declare as a C function, and that FTLC doesn't handle itself | The name, without `__builtin_`. Returns the function to call, whose arguments FTLC reads, or null to go on as usual. |
 | `owns` | A function is declared | What has the name already, or null: then return false. True: it belongs to FTLC's library, and the new function doesn't overload it. |
 | `beside` | After that | The program's new function, and what had the name before. Returns the function to use. |
