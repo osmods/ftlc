@@ -149,6 +149,7 @@ bool PluginParser::offers(StringView n) {
 // its name: a linked library's, or in a library and a .o file whoever's is found. (Memory stays the runtime's: what
 // malloc hands out, free takes back.)
 bool PluginParser::not_c_library(const Func* f, StringView n) {
+    if (Ftlx::apple && Ftlx::dyn.system) return !builtin_in_c(n) && !Ftlx::dyn.owns(n);
     if (Ftlx::dyn.system && f->extern_c && !(unit_langs_ ? f->c_linkage == 1 : !cxx())) return true;
     return !Ftlx::dyn.none && (is_replaced(n) || (Ftlx::dyn.shared && !Ftlx::is_memory(n)));
 }
@@ -348,7 +349,10 @@ void PluginParser::dynamic_start() {
         f->locals = f->params;
     };
     const bool system = Ftlx::dyn.system;
-    ext().tls_get_addr = rt_func(system ? "__ftl_x_g___tls_get_addr" : "__tls_get_addr");
+    // (macOS: a thread-local's descriptor begins with the function that finds it. ldr x16, [x0]; br x16)
+    ext().tls_get_addr = Ftlx::apple
+        ? naked("__ftlx_tls", ptr(void_type), {ptr(void_type)}, {0xF9400010u, 0xD61F0200u}, true)
+        : rt_func(system ? "__ftl_x_g___tls_get_addr" : "__tls_get_addr");
     rt_func("__ftl_thread_create");  // any module may start threads: keeps the runtime's locks
     if (Ftlx::dyn.shared || system) {
         Func* main = nullptr;
@@ -541,13 +545,13 @@ bool PluginParser::dynamic() {
                 changed = true;
                 continue;
             }
-            if (Ftlx::dyn.meets())
+            if (Ftlx::dyn.meets() || Ftlx::apple)
                 unit_name(
                     n, for_others(f) || c_inline, Ftlx::dyn.hidden(f->name));  // (several files may have an instance)
             if (!Ftlx::dyn.unit && Ftlx::dyn.shared && Ftlx::dyn.hidden(f->name)) continue;
             x.exports.push_back({n, fn_id(f)});
             if (!twin.empty() && twin != n) {
-                if (Ftlx::dyn.meets()) unit_name(twin, for_others(f), Ftlx::dyn.hidden(f->name));
+                if (Ftlx::dyn.meets() || Ftlx::apple) unit_name(twin, for_others(f), Ftlx::dyn.hidden(f->name));
                 x.exports.push_back({twin, fn_id(is_split(f) ? gnu_part(f) : f)});
             }
             changed = true;
@@ -571,9 +575,10 @@ bool PluginParser::dynamic() {
                 x.var_exports.push_back({n, v});
                 changed = true;
             }
-    for (Var* v : prog_.globals) {
+    for (usize i = 0; i < prog_.globals.size(); ++i) {  // (sharing a thread_local may add one)
+        Var* v = prog_.globals[i];
         if (!v || !ext().user_vars_.contains(v) || (Ftlx::dyn.system && ext().rt_vars_.contains(v))
-            || x.var_imports.contains(v) || ext().exported_.contains(v))
+            || x.var_imports.contains(v) || x.var_calls.contains(v) || ext().exported_.contains(v))
             continue;
         String n(interner().name(v->name));
         // (std::string s; is _Z1sB5cxx11)
@@ -584,20 +589,20 @@ bool PluginParser::dynamic() {
             v->weak_undef = false, v->undefined = true, x.optional.insert(n);
         const bool refused = long_double_in(v->ty);
         if (v->undefined) {
-            if (!v->referenced || !(Ftlx::dyn.shared || ext().offered_.contains(n))) continue;
+            if (!v->referenced || !(Ftlx::dyn.shared || ext().offered_.contains(n) || by_wrapper(v, n, ext().offered_))) continue;
             if (refused) refuse_long_double(v->loc, n);
-            if (v->tls_undef && Ftlx::class_tables) touch_import(n);
+            if (v->tls && Ftlx::class_tables) import_thread_local(v, n);
+            else x.var_imports[v] = n;
             v->undefined = v->tls_undef = false;
-            x.var_imports[v] = n;
         } else {
-            if (v->weak_undef || (!Ftlx::dyn.shared && !Ftlx::dyn.export_all && !asked(n))) continue;
+            if (v->weak_undef || (!Ftlx::dyn.shared && !Ftlx::dyn.export_all && !asked(n) && !by_wrapper(v, n, ext().wanted_))) continue;
             ext().exported_.insert(v);
             if (refused && ext().weak_vars_.contains(v)) continue;
             if (refused && !Ftlx::dyn.hidden(v->name)) refuse_long_double(v->loc, n);
-            if (Ftlx::dyn.meets()) unit_name(n, ext().weak_vars_.contains(v), Ftlx::dyn.hidden(v->name));
+            if (Ftlx::dyn.meets() || Ftlx::apple) unit_name(n, ext().weak_vars_.contains(v), Ftlx::dyn.hidden(v->name));
             if (!Ftlx::dyn.unit && Ftlx::dyn.shared && Ftlx::dyn.hidden(v->name)) continue;
             x.var_exports.push_back({n, v});
-            if (v->tls && Ftlx::class_tables) touch_export(n);
+            if (v->tls && Ftlx::class_tables) touch_export(n), export_thread_local(v, n);
         }
         changed = true;
     }
@@ -606,7 +611,7 @@ bool PluginParser::dynamic() {
     if (Ftlx::dyn.system) {
         changed |= thread_exit();
         changed |= order_statics();
-        if (!Ftlx::dyn.shared) changed |= system_entry();
+        if (!Ftlx::dyn.shared && !Ftlx::apple) changed |= system_entry();  // (macOS: FTLC's own start code)
         changed |= use_system();
     } else if (Ftlx::dyn.shared && !Ftlx::dyn.none) {
         if (Func* f = runtime_func("__ftl_guard_release"); f && !contains(ext().kept_, f)) ext().kept_.push_back(f);
@@ -634,7 +639,25 @@ Type* PluginParser::outside_type(Func* f) {
     return func(f->ty->base, std::move(ps), true);
 }
 // A call of a variadic function another module may define: SysV needs to know the arguments' types.
+// The system's setjmp and its like return a second time, to where they were called: no function of ours may be between.
+// The one that is called gets the address as one more argument and jumps there. Its name tells FTLC what it does.
+Expr* PluginParser::call_returning_twice(Func* f, Vec<Expr*>& args, SrcLoc loc) {
+    if (!Ftlx::apple || !Ftlx::dyn.system || f->runtime || f->body || f->cls || in_runtime()
+        || !IR::returns_twice(String(interner().name(f->name))) || args.size() != f->ty->params.size() || args.size() > 2)
+        return nullptr;
+    const u32 n = u32(args.size());
+    Vec<Type*> types(f->ty->params.begin(), f->ty->params.end());
+    types.push_back(long_type);
+    static constexpr const char* names[] = {"__ftlx_vfork", "__ftlx_setjmp", "__ftlx_sigsetjmp"};
+    // mov x16, xN; br x16 (a function's first instruction may allow only x16 and x17)
+    Func* jump = naked(names[n], f->ty->base, types, {0xAA0003F0u | n << 16, 0xD61F0200u}, true);
+    jump->name = interner().intern(n == 0 ? "vfork" : n == 1 ? "setjmp" : "sigsetjmp");
+    jump->attrs |= FnAttr::Internal;  // (the name isn't the program's: others don't get it)
+    args.push_back(fn_word(f));
+    return call(jump, std::move(args), loc);
+}
 Expr* PluginParser::call_outside(Func* f, Vec<Expr*>& args, SrcLoc loc) {
+    if (Expr* c = call_returning_twice(f, args, loc)) return c;
     return defined_outside(f) ? call_through_pointer(func_address(f, loc), outside_type(f), args, loc) : nullptr;
 }
 bool PluginParser::defined_outside(const Func* f) {
@@ -642,6 +665,7 @@ bool PluginParser::defined_outside(const Func* f) {
     if (f->ty->variadic && f->c_runtime && !f->user_def && !f->cls && !in_runtime() && !Ftlx::dyn.libs.empty()
         && is_replaced(interner().name(f->name)))
         return true;
+    if (Ftlx::apple && c_named(f) && Ftlx::dyn.owns(interner().name(f->name))) return false;  // (declared by Apple's headers)
     // (what is compiled last, as destructors of thread_locals, finds the import's stub as its body)
     return Ftlx::dynamic_image && f->ty->variadic && !f->runtime && ((!f->body && !f->lazy) || ext().imports.contains(f))
         && (Ftlx::class_tables || !f->cls);

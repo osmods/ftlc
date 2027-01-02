@@ -64,12 +64,21 @@ bool PluginParser::needs_marshalling(const Type* fty, usize from) {
         if (passed_by_value(fty->params[i]) || Ftlx::two_words(fty->params[i]) || Ftlx::data_member(fty->params[i])
             || only_in_block(fty->params[i], false))
             return true;
-    return false;
+    return packs_stack(fty, from);
 }
 
 Expr* PluginParser::word_of(Var* a, usize k, Type* t) {
     SrcLoc loc{};
     Expr* at = addr_of(index(var_ref(a, loc), int_lit(i64(k), long_type, loc), loc));
+    return pun(un(ExprKind::Deref, t, cast(at, ptr(t))));
+}
+
+// An argument on the stack. (Apple's may begin at any multiple of its own alignment.)
+Expr* PluginParser::stack_word(Var* a, u32 bytes, Type* t) {
+    if (bytes % 8 == 0) return word_of(a, bytes / 8, t);
+    SrcLoc loc{};
+    Expr* first = cast(addr_of(index(var_ref(a, loc), int_lit(0, long_type, loc), loc)), ptr(char_type));
+    Expr* at = addr_of(index(first, int_lit(i64(bytes), long_type, loc), loc));
     return pun(un(ExprKind::Deref, t, cast(at, ptr(t))));
 }
 
@@ -87,7 +96,7 @@ Expr* PluginParser::copy_value(Expr* to, Expr* from, Type* t) {
 
 // d's body: d's parameters [first, end) go where SysV wants them; the target's address is d's parameter fp_id, or
 // target.
-void PluginParser::marshal_call(Func* d, Type* fty, usize first, usize end, Expr* target) {
+void PluginParser::marshal_call(Func* d, Type* fty, usize first, usize end, Expr* target, usize named) {
     SrcLoc loc{};
     Override in_d(fn_, d);
     Override keep_ret(ret_slot_, static_cast<Var*>(nullptr));
@@ -95,7 +104,7 @@ void PluginParser::marshal_call(Func* d, Type* fty, usize first, usize end, Expr
     Type* rt = fty->base;
     Vec<Type*> types;
     for (usize i = first; i < end; ++i) types.push_back(d->params[i]->ty);
-    CallLayout l = call_layout(types, rt);
+    CallLayout l = call_layout(types, rt, named);
     Stmt* body = mk_stmt(StmtKind::Block, loc);
     auto emit = [&](Expr* e) { body->list().push_back(expr_stmt(e, loc)); };
     Var* b = new_temp(array(long_type, i64(blk_words)), loc);
@@ -113,19 +122,19 @@ void PluginParser::marshal_call(Func* d, Type* fty, usize first, usize end, Expr
     for (usize i = first; i < end; ++i) {
         Var* v = d->params[i];
         const ArgPlace& p = l.args[i - first];
-        Var* to = p.on_stack ? st : b;
-        usize at = p.on_stack ? p.at : p.reg[0];
+        auto to = [&](Type* t) { return p.on_stack ? stack_word(st, p.at, t) : word_of(b, p.reg[0], t); };
         if (p.kind == PassKind::None) continue;
-        if (Ftlx::data_member(v->ty)) emit(assign(word_of(to, at, Types::unqual(v->ty)), var_ref(v, loc)));
+        if (Ftlx::data_member(v->ty)) emit(assign(to(Types::unqual(v->ty)), var_ref(v, loc)));
         else if (p.by_address) {
             Var* t = new_temp(array(long_type, i64((p.t->size + 7) / 8)), loc);
             emit(copy_value(word_of(t, 0, p.t), pointee(v, p.t), p.t));
-            emit(assign(word_of(to, at, long_type), cast(address(t), long_type)));
-        } else if (p.kind == PassKind::Int) emit(assign(word_of(to, at, long_type), word(v)));
+            emit(assign(to(long_type), cast(address(t), long_type)));
+        } else if (p.kind == PassKind::Int && p.packed) emit(assign(to(Types::unqual(v->ty)), var_ref(v, loc)));
+        else if (p.kind == PassKind::Int) emit(assign(to(long_type), word(v)));
         else if (p.quad)
-            emit(call(rt_func("__ftl_x_to_quad"), {addr_of(word_of(to, at, long_type)), var_ref(v, loc)}, loc));
-        else if (p.kind == PassKind::Float) emit(assign(word_of(to, at, Types::unqual(v->ty)), var_ref(v, loc)));
-        else if (p.on_stack) emit(copy_value(word_of(st, at, p.t), pointee(v, p.t), p.t));
+            emit(call(rt_func("__ftl_x_to_quad"), {addr_of(to(long_type)), var_ref(v, loc)}, loc));
+        else if (p.kind == PassKind::Float) emit(assign(to(Types::unqual(v->ty)), var_ref(v, loc)));
+        else if (p.on_stack) emit(copy_value(to(p.t), pointee(v, p.t), p.t));
         else {
             Var* t = new_temp(array(long_type, value_words), loc);
             emit(copy_value(word_of(t, 0, p.t), pointee(v, p.t), p.t));
@@ -241,19 +250,17 @@ Func* PluginParser::entry_stub(Func* f) {
         Var* st = new_temp(ptr(long_type), loc);
         emit(assign(var_ref(st, loc), word_of(b, blk_stack, ptr(long_type))));
         for (const ArgPlace& p : l.args) {
-            Var* from = p.on_stack ? st : b;
-            usize at = p.on_stack ? p.at : p.reg[0];
+            auto from = [&](Type* t) { return p.on_stack ? stack_word(st, p.at, t) : word_of(b, p.reg[0], t); };
             if (p.kind == PassKind::Int && p.t->kind == TypeKind::Ref) {
-                c->args().push_back(word_of(from, at, ptr(p.t->base)));
+                c->args().push_back(from(ptr(p.t->base)));
             } else if (p.by_address) {
-                c->args().push_back(word_of(from, at, ptr(p.t)));
+                c->args().push_back(from(ptr(p.t)));
             } else if (p.quad) {
-                c->args().push_back(call(rt_func("__ftl_x_from_quad"), {addr_of(word_of(from, at, long_type))}, loc));
+                c->args().push_back(call(rt_func("__ftl_x_from_quad"), {addr_of(from(long_type))}, loc));
             } else if (p.kind == PassKind::Int || p.kind == PassKind::Float) {
-                c->args().push_back(word_of(from, at, Types::unqual(p.t)));
+                c->args().push_back(from(Types::unqual(p.t)));
             } else if (p.on_stack) {
-                c->args().push_back(
-                    Ftlx::two_words(p.t) ? word_of(st, at, Types::unqual(p.t)) : addr_of(word_of(st, at, p.t)));
+                c->args().push_back(Ftlx::two_words(p.t) ? from(Types::unqual(p.t)) : addr_of(from(p.t)));
             } else {
                 Var* t = new_temp(array(long_type, value_words), loc);
                 for (const Piece& q : p.pieces) emit(assign(piece_of(t, q), word_of(b, q.reg, q.as)));
@@ -324,7 +331,7 @@ Expr* PluginParser::call_variadic_address(Expr* fp, Type* fty, Vec<Expr*>& args,
         d->fp_id = u8(all.size() - 1);
         d->dispatcher = true;
         if (sret) d->params[0]->name = sym_ret_;
-        ext().variadics_.push_back({d, sig});
+        ext().variadics_.push_back({d, sig, fty->params.size()});
     }
     return call_dispatcher(d, fp, args, loc);
 }
@@ -393,7 +400,7 @@ bool PluginParser::prepare_module() {
     if (Ftlx::dyn.unit) unit_inline();
     for (; ext().variadics_built_ < ext().variadics_.size(); ++ext().variadics_built_) {
         VariadicCall v = ext().variadics_[ext().variadics_built_];
-        marshal_call(v.fn, v.sig, v.fn->hidden, v.fn->fp_id);
+        marshal_call(v.fn, v.sig, v.fn->hidden, v.fn->fp_id, nullptr, v.named);
         changed = true;
     }
     for (Func* f : ext().naked_) f->may_throw = exc_active_ != nullptr;

@@ -12,7 +12,9 @@
 //   shared/imports_exports.cpp               What a module imports and exports.
 //   shared/lower.cpp                         Where the code finds functions and variables of other files.
 //   shared/elf.cpp                           Writes what the system's loader needs: symbols, relocations, segments.
+//   shared/macho.cpp                         The same for macOS: FTLC's writer writes it.
 //   shared/libraries.cpp                     Reads shared libraries and linker scripts.
+//   shared/dylib.cpp                         Reads macOS's libraries, and where Apple's SDK is.
 //   shared/public_names.inc                  The names of FTLC's C runtime that a program offers to its libraries.
 //   calls/system.cpp                         The system's C library (--libc=system), or none (-nostdlib).
 //   calls/own.cpp                            Functions that stay FTLC's with the system's C library (--own).
@@ -47,6 +49,7 @@
 //   objects/unit.cpp                         What a .o file offers to the others.
 //   objects/executable.cpp                   With all machine code made: the .o file, or the link with those of others.
 //   object_link/foreign.h                    Reads .o and .a files of other compilers.
+//   object_link/macho_object.h               Those of macOS, in the form of Linux's.
 //   object_link/foreign.cpp                  Links them: their data and code become parts of the program.
 //   object_link/link.cpp                     Links .o files of FTLC's own, or those that have the program's main.
 //   object_link/options.cpp                  .o and .a files on the command line.
@@ -92,6 +95,7 @@
 #include "interop/objects/unit.cpp"
 #include "interop/shared/lower.cpp"
 #include "interop/shared/elf.cpp"
+#include "interop/shared/macho.cpp"
 #include "interop/driver/driver.cpp"
 #include "interop/objects/executable.cpp"
 #include "interop/object_link/link.cpp"
@@ -108,7 +112,11 @@ void topics() {
     Plugin::names.on = Plugin::instantiation.on = Plugin::classes.on = Plugin::callables.on = Plugin::exceptions.on =
         Ftlx::class_tables;
     Plugin::abi.on = Plugin::member_pointers.on = Plugin::float128.on = Ftlx::itanium;
-    Plugin::library.on = Plugin::library_exceptions.on = Ftlx::other_std;
+    Plugin::abi.cookie_start = Plugin::abi.cxx11_pod = Ftlx::itanium && Ftlx::apple;
+    Plugin::library_exceptions.on = Ftlx::other_std;
+    Plugin::library.on = Ftlx::other_std || (Ftlx::apple && Ftlx::dyn.system);
+    Plugin::library.c_only = !Ftlx::other_std;
+    Plugin::library.new_outside = Ftlx::other_std && Ftlx::apple;
 }
 
 constexpr Plugin::Hooks interop_hooks = {
@@ -215,6 +223,9 @@ constexpr Plugin::Hooks interop_hooks = {
         .stays_call = [](const Backend::FuncGen& g, const IR::Inst* i) {
             return static_cast<const Backend::PluginFuncGen&>(g).tls_address(i);
         },
+        .plan = Backend::mach_plan,
+        .section = Backend::mach_section,
+        .fill = Backend::mach_fill,
     },
     .objects = {
         .write = Backend::PluginExecutable::object,
@@ -337,6 +348,7 @@ constexpr Plugin::Hooks interop_hooks = {
         },
         .unit = std_unit,
         .predefined = gnu_macros,
+        .unseen = unseen_macro,
         .builtin_function = [](Parser& p, StringView name, SrcLoc loc) { return P::of(p).library_builtin(name, loc); },
         .owns = [](const Parser& p, const Entry* e) { return static_cast<const P&>(p).own_library(e); },
         .beside = [](Parser& p, Func* f, const Entry& was) { return P::of(p).beside_library(f, was); },

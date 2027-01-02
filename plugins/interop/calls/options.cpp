@@ -14,11 +14,14 @@ void settle_own(Ftl::Ftlx::Dynamic& d) {
             named.c_str());
         d.own_memory = true;
     }
+    if (d.own_memory && Ftl::Ftlx::apple)
+        Ftl::fatal("--own=memory needs Linux: macOS's libraries keep their own malloc, and programs free what they return");
     if (d.own_memory && d.shared)
         Ftl::fatal("--own=memory is for programs: a library uses the allocator of the program it is loaded into");
 }
 
 void system_libraries(Ftl::Ftlx::Dynamic& d) {
+    if (Ftl::Ftlx::apple) return d.system ? system_dylib() : void();
     if (d.system)
         for (const char* name : {"libc.so.6", "libm.so.6", Ftl::Ftlx::loader_name}) {
             usize before = d.libs.size();

@@ -221,8 +221,12 @@ bool PluginParser::gnu_dep_name(Type* t, const String& key, GnuSymbol& o) {
     if (const DepNode* n = t->kind == TypeKind::Dep ? t->dep() : nullptr) {
         String of;
         if (!put_type(n->qual, of)) return false;
-        if (!substitute_seen(o, of) && !gnu_dep_name(n->qual, of, o)) return false;
-        return word_to(o, interner().name(n->sym)), o.seen.push_back(key), true;
+        // (clang writes T::in in full in T::in::type, and doesn't count it)
+        const bool in_full = Ftlx::apple && n->qual->kind == TypeKind::Dep && n->qual->dep();
+        if (in_full ? !gnu_dep_name(n->qual, "", o) : !substitute_seen(o, of) && !gnu_dep_name(n->qual, of, o)) return false;
+        word_to(o, interner().name(n->sym));
+        if (!key.empty()) o.seen.push_back(key);
+        return true;
     }
     if (t->kind == TypeKind::Dep && is_expr(t->count))
         return gnu_expr(t->count, o) && (key == "Da" || key == "Dc" || (o.seen.push_back(key), true));
@@ -300,7 +304,8 @@ bool PluginParser::gnu_symbol_type(Type* t, GnuSymbol& o) {
         if (m != "n" && m != "o" && m != "e" && m != "DF128_" && m != "DF16_" && m != "DF16b") return false;
         return o.r += Plugin::float128.own && t->sd == Plugin::float128.own->sd ? "g" : m, true;
     }
-    if (!t->cv && !t->mem_of && t->is_float() && t->size == 16) return o.r += 'e', true;  // (long double on ARM64)
+    if (!t->cv && !t->mem_of && t->is_float() && (t->size == 16 || (Ftlx::apple && t->kind == TypeKind::Double && t->alt == 1)))
+        return o.r += 'e', true;  // (long double on ARM64)
     if (!t->cv && !t->mem_of && t->alt
         && (t->kind == TypeKind::Float
             || (t->kind == TypeKind::Double && t->alt != 1)))  // (_Float32, _Float64, _Float32x)
@@ -556,7 +561,7 @@ Func* PluginParser::gnu_part(Func* f) {
     ps.insert(ps.begin() + 1, long_type);
     Func* h = internal_func(interner().intern("__ftlx_part<" + gnu_symbol(f, '2') + ">"), void_type, ps);
     h->hidden = 1;
-    ext().two_in_one.insert(gnu_symbol(f));
+    ext().gives_this.insert(h), ext().two_in_one.insert(gnu_symbol(f));
     Override in_h(fn_, h);
     Vec<Expr*> args;
     for (usize i = 0; i < h->params.size(); ++i)
@@ -664,7 +669,7 @@ Expr* PluginParser::gnu_adjusted(Var* p, SrcLoc loc) {
 bool PluginParser::gnu_offer(const String& name, Func* f, bool weak) {
     if (!is_exported(name)) return false;
     use(f);
-    if (Ftlx::dyn.meets()) unit_name(name, weak, false);
+    if (Ftlx::dyn.meets() || Ftlx::apple) unit_name(name, weak, false);
     ext().exports.push_back({name, fn_id(f)});
     return true;
 }

@@ -6,7 +6,7 @@
 //   --libc=system, --own=...  the system's C library, and what of it stays FTLC's; -nostdlib  none
 //   -fclass-tables            C++ classes, exceptions and names across files (on where libraries need it)
 //   -fabi=gnu                 classes and names as g++ and clang have them
-//   -stdlib=libstdc++         g++'s C++ library, its headers and libraries
+//   -stdlib=libstdc++         g++'s C++ library, its headers and libraries; on macOS -stdlib=libc++, clang's
 //   -c -fobject-code          .o files with machine code; .o and .a files of other compilers can be linked too
 //   -rdynamic                 with one of the above: export the program's functions and the C runtime's
 #include "interop/shared/elf.cpp"
@@ -25,8 +25,9 @@ struct LinkArgs {
     Vec<Pair<String, usize>> files;  // and how many sources stand before it
     bool export_all = false, object_code = false;
     Optional<bool> tables;
+    Optional<bool> std;    // -stdlib: another library than FTLC's
     bool own_abi = false;  // -fabi=ftlc stands there
-    Vec<String> cxx_dirs;  // -stdlib=libstdc++: g++'s headers
+    Vec<String> cxx_dirs;  // that one's headers
 };
 LinkArgs link_args;
 
@@ -39,36 +40,42 @@ LinkArgs link_args;
 void set_switches(const Ftl::Ftlx::Dynamic& d) {
     Ftl::Plugin::whole.other_malloc =
         d.system && !d.own_memory;  // the system's calloc knows which memory is zero already
-    Ftl::Plugin::whole.system_threads = d.system;
+    Ftl::Plugin::whole.system_threads = d.system && !Ftl::Ftlx::apple;
     if (d.active()) Ftl::Ftlx::dynamic_image = true, Ftl::Plugin::whole.image_headers = Ftl::Backend::header_count;
 }
 
 #include "interop/objects/options.cpp"
 
 // Takes argv[i] (and what follows it) if it is one of ours.
-bool interop_option(Options& o, int, char** argv, int& i) {
-    if (!Ftl::target_os_linux) return false;
+bool interop_option(Options& o, int argc, char** argv, int& i) {
     const StringView a = argv[i];
+    if (Ftl::Ftlx::supported && (a == "-freal-function-pointers" || a == "-fno-real-function-pointers"))
+        return o.link.fn_addresses = a[2] == 'r', true;
+    if (!Ftl::Ftlx::supported) return false;
     if (!a.starts_with("-")) {
         if (o.lang != Options::Lang::ByExtension || !(is_library(argv[i]) || is_foreign(argv[i]))) return false;
         link_args.files.push_back({argv[i], o.inputs.size()});
         return true;
     }
-    if (a == "-freal-function-pointers" || a == "-fno-real-function-pointers")
-        return o.link.fn_addresses = a[2] == 'r', true;
     if (a == "-fclass-tables" || a == "-fno-class-tables") return link_args.tables = a[2] == 'c', true;
     if (a == "-fabi=gnu" || a == "-fabi=ftlc")
         return Ftl::Ftlx::itanium = a.ends_with("gnu"), link_args.own_abi = !Ftl::Ftlx::itanium, true;
     if (a.starts_with("-fabi=")) Ftl::fatal("%s: the choices are -fabi=ftlc (the default) and -fabi=gnu", a.data());
-    return std_option(o, a) || object_option(o, a) || dyn_option(o, a) || libc_option(o, a);
+    return std_option(o, a) || object_option(o, a) || dylib_option(argc, argv, i) || dyn_option(o, a) || libc_option(o, a);
 }
 
 // After all options are known: finds -lX as libX.so and settles the mode.
 void link_inputs(Options& o) {
     Ftl::Ftlx::Dynamic& d = Ftl::Ftlx::dyn;
-    if (!Ftl::target_os_linux) return;
-    if (Ftl::Ftlx::other_std) gnu_std(o);
+    if (!Ftl::Ftlx::supported) return;
+    if (Ftl::Ftlx::apple) {
+        if (d.none) Ftl::fatal("-nostdlib needs Linux: on macOS every program and library is linked with libSystem");
+        d.system |= d.shared || link_args.export_all || Ftl::Ftlx::other_std || (o.compile_only && link_args.object_code);
+        if (d.shared && d.soname.empty()) d.soname = o.output_set ? o.output : "a.out";
+    }
+    if (Ftl::Ftlx::other_std && !Ftl::Ftlx::apple) gnu_std(o);
     if (o.compile_only || o.preprocess || o.syntax_only) {
+        if (Ftl::Ftlx::apple && d.system) apple_system(o);
         // (as gcc does: libraries and -shared matter when linking. The .o has the source: whose C library it is, the
         // link says.)
         d.shared = false;
@@ -79,6 +86,10 @@ void link_inputs(Options& o) {
     settle_own(d);
     for (const auto& [f, place] : link_args.files) read_library(f), foreign_place(place);
     find_libraries(o);
+    if (Ftl::Ftlx::apple) {
+        d.system |= !d.libs.empty();  // (with other files the C library is always the system's)
+        if (d.system) apple_system(o);
+    }
     if (d.none) {
         // (-lgcc is usual here: its functions are built in)
         std::erase_if(o.libs, [](const auto& l) { return l.second == "gcc"; });
@@ -89,7 +100,7 @@ void link_inputs(Options& o) {
         o.reactor = true;  // (FTLC's word for: main may be missing)
     }
     system_libraries(d);
-    if (d.system && !d.objects_of_others.empty()) {
+    if (d.system && !Ftl::Ftlx::apple && !d.objects_of_others.empty()) {
         for (const char* dir : system_lib_dirs)
             if (String a = String(dir) + "/libc_nonshared.a"; d.objects_of_others_last.empty() && file_exists(a))
                 d.objects_of_others_last.push_back(a);
@@ -121,7 +132,7 @@ void link_inputs(Options& o) {
 void check_flags(const LinkFlags& l) {
     Ftl::Ftlx::fn_addresses = l.fn_addresses;
     if (l.fn_addresses && !Ftl::Ftlx::supported)
-        Ftl::fatal("-freal-function-pointers is supported on x86-64 and arm64 Linux only");
+        Ftl::fatal("-freal-function-pointers is supported on x86-64 and arm64 Linux and arm64 macOS only");
     if (!l.glibc_bridge) return;
     if (Ftl::Ftlx::dynamic_image || Ftl::Ftlx::dyn.none || Ftl::Ftlx::class_tables)
         Ftl::fatal(

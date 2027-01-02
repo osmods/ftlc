@@ -1,6 +1,25 @@
 // Variable arguments of callers (code of other compilers).
 // Nothing here may use the runtime's state: libraries for programs of other compilers contain it.
-#if defined(__aarch64__)
+#if defined(__APPLE__)
+// Apple has everything behind the '...' on the stack, and its va_list is the address there. A cursor is that with bit 63
+// set. va_arg, flags: 1 the caller wants a pointer to a pointer, 2 aligned to 16, 8 its address is passed.
+static char* __ftl_x_cursor(unsigned long at) { return (char*)(1UL << 63 | at); }
+char* __ftl_x_va_begin(long* b, long gp, long fp, long st) { return __ftl_x_cursor((unsigned long)((long*)b[25] + st)); }
+void* __ftl_x_va_next(char** ap, int c0, int c1, long size, long step, void** tmp, int flags) {
+  unsigned long v = (unsigned long)*ap;
+  if (!(v >> 63)) {
+    *ap += step;
+    return (void*)v;
+  }
+  v = v << 1 >> 1;
+  if (flags & 2) v = (v + 15) & -16UL;
+  *ap = __ftl_x_cursor(v + (flags & 8 ? 8 : ((unsigned long)size + 7) & -8UL));
+  void* at = flags & 8 ? *(void**)v : (void*)v;
+  if (!(flags & 1)) return at;
+  tmp[0] = at;
+  return tmp;
+}
+#elif defined(__aarch64__)
 // A cursor is a va_list with bit 63 set: the address of the saved registers (8 general, 8 vector of 2 words, word 25:
 // the stack arguments) and how many general registers, vector registers and stack words are used up.
 static char* __ftl_x_cursor(long* b, unsigned long gp, unsigned long fp, unsigned long st) {
@@ -178,6 +197,9 @@ static long __ftl_x_kinds(const char* f, int scan, unsigned char* kinds, long ca
       big |= *f == 'L';
       if (*f++ == 'w') f = __ftl_x_digits(f + (*f == 'f'), &n);
     }
+#if defined(__APPLE__)
+    big = 0;  // (long double is double)
+#endif
     char c = *f;
     if (!c) break;
     f++;
@@ -232,7 +254,9 @@ char* __ftl_x_va_plain(const char* f, char* ap, int scan, long* room) {
   }
   return (char*)room;
 }
-#if defined(__aarch64__)
+#if defined(__APPLE__)
+char* __ftl_x_va_c(void* list, long* b) { return __ftl_x_cursor((unsigned long)list); }
+#elif defined(__aarch64__)
 // C's own va_list, as a cursor over a copy (26 words).
 char* __ftl_x_va_c(void* list, long* b) {
   struct { long *stack, *gp_end, *fp_end; int gp, fp; }* c = list;

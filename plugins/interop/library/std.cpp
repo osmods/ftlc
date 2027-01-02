@@ -80,8 +80,12 @@ Expr* PluginParser::std_handle(SrcLoc loc) {
 }
 // A function of the program with the name of one of FTLC's library: a chain of its own, so that none of the library's
 // C++ overloads takes part. A C function's declaration (int abs(int)) stays the library's own, which is the system's.
+// (macOS: a C function that Apple's headers declare is the system's, and FTLC's of that name another one.)
 bool PluginParser::own_library(const Entry* e) const {
-    if (!e || !cxx() || in_runtime()) return false;
+    if (!e || in_runtime()) return false;
+    if (Ftlx::apple && e->kind == EntryKind::Func && static_cast<const Func*>(e->p)->c_runtime)
+        return cxx() || !builtin_in_c(interner().name(static_cast<const Func*>(e->p)->name));
+    if (!cxx()) return false;
     if (e->kind == EntryKind::Func) return static_cast<const Func*>(e->p)->runtime;
     return e->kind == EntryKind::Template && static_cast<const TemplateDef*>(e->p)->runtime
         && !static_cast<const TemplateDef*>(e->p)->is_class;
@@ -89,7 +93,7 @@ bool PluginParser::own_library(const Entry* e) const {
 Func* PluginParser::beside_library(Func* f, const Entry& was) {
     if (f->extern_c) ext().c_functions_.try_emplace(f->name, f);
     if (const u32 label = lx_.asm_labels.empty() ? 0 : asm_label(f->name, f->loc)) return ext().labels_[f] = label, f;
-    if (f->extern_c && was.kind == EntryKind::Func && !is(Tok::LBrace))
+    if ((!Ftlx::apple || builtin_in_c(interner().name(f->name))) && f->extern_c && was.kind == EntryKind::Func && !is(Tok::LBrace))
         for (Func* l = static_cast<Func*>(was.p); l; l = l->next_overload)
             if (l->c_runtime && same_signature(l->ty, f->ty) && same_type(l->ty->base, f->ty->base))
                 return f->link = l, c_lib_prototyped_.insert(l), f;

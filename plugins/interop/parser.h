@@ -22,8 +22,9 @@ struct PluginParser : Parser {
         u8 reg[2] = {0, 0};
         u8 floats = 0;            // (ARM64) how many floating-point registers
         bool by_address = false;  // (ARM64) the address of a copy
+        bool packed = false;      // (Apple) less than 8 bytes on the stack
         bool quad = false;        // (ARM64) a long double: ftlc's has the precision of double, others' 128 bits
-        u32 at = 0;
+        u32 at = 0;  // on the stack: how many bytes before it
         Type* t = nullptr;
         Vec<Piece> pieces;
     };
@@ -36,16 +37,22 @@ struct PluginParser : Parser {
     struct VariadicCall {
         Func* fn;
         Type* sig;
+        usize named;  // how many arguments stand before the '...'
     };
     bool plain_copy(Type* t);
     bool passed_by_value(const Type* p);
     bool needs_marshalling(const Type* fty, usize from);
     ArgPlace classify_arg(Type* t);
-    CallLayout call_layout(const Vec<Type*>& args, Type* ret);
+    CallLayout call_layout(const Vec<Type*>& args, Type* ret, usize named = ~usize{0});
+    bool systems_own(StringView n);
+    static bool builtin_in_c(StringView n);
+    bool packs_stack(const Type* fty, usize from);
+    Expr* stack_word(Var* a, u32 bytes, Type* t);
     usize assemble_text(StringView text);
     Func* naked(StringView name, Type* ret, ListRef<Type*> ps, StringView text, bool nothrow = false);
     Func* naked(StringView name, Type* ret, ListRef<Type*> ps, const Vec<u32>& code, bool nothrow = false);
     void tls_descriptor();
+    Func* keeping_registers(Func* f);
     usize stub_code(Func* half, bool throws);
     struct VaPlace {
         int c0 = 0, c1 = 0, flags = 0;
@@ -58,7 +65,8 @@ struct PluginParser : Parser {
     Expr* word_of(Var* a, usize k, Type* t);
     Expr* piece_of(Var* value, const Piece& p);
     Expr* copy_value(Expr* to, Expr* from, Type* t);
-    void marshal_call(Func* d, Type* fty, usize first, usize end, Expr* target = nullptr);
+    void marshal_call(
+        Func* d, Type* fty, usize first, usize end, Expr* target = nullptr, usize named = ~usize{0});
     void direct_call(Func* d, Type* fty, usize first, usize end, Expr* target = nullptr);
     Func* entry_stub(Func* f);
     Expr* call_variadic_address(Expr* fp, Type* fty, Vec<Expr*>& args, SrcLoc loc);
@@ -94,6 +102,7 @@ struct PluginParser : Parser {
     bool order_statics();
     bool dynamic();
     UnorderedSet<const Func*> stateful_functions(UnorderedSet<const Func*>* direct = nullptr) const;
+    Expr* call_returning_twice(Func* f, Vec<Expr*>& args, SrcLoc loc);
     Expr* call_outside(Func* f, Vec<Expr*>& args, SrcLoc loc);
     bool defined_outside(const Func* f);
     Type* outside_type(Func* f);
@@ -184,6 +193,9 @@ struct PluginParser : Parser {
     bool cxx_variables();
     void touch_import(const String& name);
     void touch_export(const String& name);
+    bool by_wrapper(const Var* v, const String& name, const UnorderedSet<String>& in) const;
+    void import_thread_local(Var* v, const String& name);
+    void export_thread_local(Var* v, const String& name);
     void once_list(Vec<Stmt*>& from, bool tls);
     Func* init_std();
     void init_once();
@@ -263,6 +275,7 @@ struct PluginParser : Parser {
         char part = '1');  // of a constructor or destructor: '1' of a whole object, '2' of a part, '0' and frees it
     String gnu_symbol(Var* v);
     String gnu_twin(Func* f);
+    Func* gnu_key(const Type* c) const;
     void other_form(Func* f);
     i64 gnu_slot(const Func* f);
     // Virtual bases (abi/tables.cpp).
@@ -336,6 +349,7 @@ struct PluginParser : Parser {
     Vec<ExprPiece> read_list(Tok end);
     Vec<ExprPiece> read_primary();
     Vec<ExprPiece> read_postfix();
+    Vec<ExprPiece> read_member_of(usize at);
     Vec<ExprPiece> read_unary();
     Vec<ExprPiece> read_binary(int least);
     Vec<ExprPiece> read_ternary();
@@ -528,5 +542,9 @@ struct PluginParser : Parser {
 
 }
 
+// Constructors and destructors, and the functions that stand for them outside.
+inline bool Ftlx::gives_this(const ProgramExt& x, const Func* f) {
+    return (f->cls && f->cls->is_struct() && (f->is_ctor || f->method == S_dtor)) || x.gives_this.contains(f);
+}
 inline Ftlx::ProgramExt& ext(const Program& p) { return p.plugin.as<PluginParser::State>(); }
 }

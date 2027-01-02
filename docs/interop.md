@@ -1,7 +1,7 @@
 # Working with other compilers' code
 
 The plugin `plugins/interop` lets programs built with FTLC work together with code from gcc, g++ and clang. It is for Linux on x86-64 and
-ARM64; what differs [on ARM64](#arm64) is at the end.
+ARM64, and for macOS on ARM64. The page describes Linux; what differs [on ARM64](#arm64) and [on macOS](#macos) is at the end.
 FTLC's own way to open a library while a program runs, `-fdlopen`, is described in [shared libraries](shared-libraries.md). It can't be
 combined with the options here; the compiler says so.
 
@@ -314,3 +314,31 @@ All of the above works on ARM64 Linux too. The differences:
 - An object can't be given to other compilers' functions if a virtual function of its class takes a `long double` by reference.
 - With `--libc=system`, the functions of `<math.h>` are FTLC's and don't set `errno`.
 - FTLC has no inline assembly for ARM64, so a program with `-nostdlib` can't make system calls by itself. Libraries work.
+
+## macOS
+
+On macOS the plugin works on Apple's processors. A program that is linked with other files always uses the system's libraries there: the C
+library and, for C++, clang's library libc++, both with Apple's own headers. So `--libc=system`, `-fabi=gnu` and `-stdlib=libc++` needn't be
+given. They are on with a library on the command line, with `.o` files of other compilers, and with `-shared`, `-rdynamic` and
+`-c -fobject-code`. Apple's SDK has to be installed: `xcode-select --install`.
+
+```sh
+clang++ -shared animal.cpp -o libanimal.dylib
+ftlc-plugins duck.cpp ./libanimal.dylib -o duck && ./duck     # quack from 2 legs
+clang++ -std=c++20 -c words.cpp -o words.o
+ftlc-plugins count.cpp words.o -o count && ./count     # 3 words, then caught: no text
+ftlc-plugins -shared words.cpp -o libwords.dylib
+clang++ -std=c++20 count.cpp ./libwords.dylib -o count && ./count     # 3 words, then caught: no text
+```
+
+- Libraries are `.dylib` files. The `.tbd` files of the SDK, which stand for the system's own, work too.
+- clang's options for them: `-dynamiclib` (the same as `-shared`), `-bundle`, `-install_name NAME`, `-current_version X.Y.Z`,
+  `-compatibility_version X.Y.Z` and `-undefined dynamic_lookup`.
+- `-stdlib=ftlc` takes FTLC's C++ library instead. Its types and exceptions can't be passed to clang's code. `--own=NAMES` keeps single
+  functions of FTLC's C library.
+- The plugin links `.o` and `.a` files itself, without Apple's linker. Files with Objective-C or Swift code are refused.
+- Apple's linker takes the files that `-c -fobject-code` writes, as it does clang's.
+- Not there: `-nostdlib`, `--own=memory`, and a `thread_local` reference that another file defines.
+- Objects at file scope with constructors: those of other compilers' `.o` files are constructed before those of FTLC's sources, whatever
+  their order on the command line.
+- `long double` is the same as `double` for all compilers there, so its limits on ARM64 Linux don't exist.

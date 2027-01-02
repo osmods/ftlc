@@ -22,14 +22,14 @@ static bool direct_tls(Vec<u8>& code, u64 at, u64 left) {
     return true;
 }
 
-u32 ForeignLink::reloc_bytes(u32 type) { return type == 257 || type == 260 ? 8 : type == 259 || type == 262 ? 2 : 4; }
+u32 ForeignLink::reloc_bytes(u32 type) { return type == 257 || type == 260 || type == 1029 ? 8 : type == 259 || type == 262 ? 2 : 4; }
 void ForeignLink::Use::fill() {
     // The instruction at this place is another now.
     auto becomes = [&](u32 w) { std::memcpy(&l.text[at.at], &w, 4); };
     auto through = [&](i32 g, bool page) { fix(page ? Fix::Page21 : Fix::Low12, {Target::Data, g, 0}, r.addend); };
     static constexpr const char* outside = "a thread-local variable of a library, or in one: compile it with -fPIC";
     const bool code = at.kind == Target::Text;
-    if (!code && r.type > 262 && r.type != 314) no("in data");
+    if (!code && r.type > 262 && r.type != 314 && r.type != 315 && r.type != 1029) no("in data");
     switch (r.type) {
         case 257: word(); break;                                  // ABS64
         case 258: direct(Fix::Abs32); break;                      // ABS32
@@ -46,6 +46,8 @@ void ForeignLink::Use::fill() {
         case 280: direct(Fix::Imm19, true); break;                // CONDBR19
         case 282: case 283: direct(Fix::Call26, true); break;     // JUMP26, CALL26
         case 311: case 312: through(l.got_of(n, t), r.type == 311); break;  // ADR_GOT_PAGE, LD64_GOT_LO12_NC
+        case 315: fix(Fix::Pc32, {Target::Data, l.got_of(n, t), 0}, r.addend); break;  // GOTPCREL32
+        case 1029: is_tls(), fix(Fix::DtpOff64); break;           // TLS_DTPREL64
         case 313: {  // LD64_GOTPAGE_LO15: from the start of one table's page
             const i32 g = l.small_got();
             const u32 offset = l.small_got_of(n, t);

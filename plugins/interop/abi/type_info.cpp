@@ -42,6 +42,17 @@ Var* PluginParser::gnu_outside(const String& symbol) {
     return v;
 }
 
+// The function whose file has the tables and the type_info of its class; null: every file that needs them has its own.
+Func* PluginParser::gnu_key(const Type* c) const {
+    if (!c->sd->tmpl && !c->sd->spec_of)
+        for (Func* m : c->sd->methods)
+            if (m->is_virtual && !m->is_pure && !m->is_ctor && !m->implicit && !everywhere(m)) return m;
+    return nullptr;
+}
+// Apple's type_info, on ARM64: two objects for one type are the same if both have this bit in the address of their name;
+// else their names' addresses are compared.
+static constexpr i64 apple_many = i64(u64{1} << 63);
+
 // type_info of any type. libstdc++ has those of the fundamental types and of pointers to them; the others are made
 // here, as g++ does.
 Var* PluginParser::gnu_type_info(Type* t) {
@@ -102,7 +113,8 @@ Var* PluginParser::gnu_type_info(Type* t) {
     data_words(made, w);
     made->relocs().push_back({0, -1, gnu_outside(kind), 16});
     made->relocs().push_back(
-        {8, i32(str_literal((named && complete ? "" : "*") + (named ? o.r.substr(4) : mangle(t)), SrcLoc{})->ival)});
+        {8, i32(str_literal(((named && complete) || Ftlx::apple ? "" : "*") + (named ? o.r.substr(4) : mangle(t)), SrcLoc{})->ival), nullptr,
+            Ftlx::apple && named && complete ? apple_many : 0});
     if (named && complete) ext().gnu_infos_named_.push_back({made, o.r});
     return made;
 }
@@ -186,7 +198,8 @@ Var* PluginParser::gnu_type(Type* c) {
     }
     data_words(made, w);
     made->relocs().push_back({0, -1, gnu_outside(kind), 16});
-    made->relocs().push_back({8, i32(str_literal(named ? o.r : "*" + mangle(c), SrcLoc{})->ival)});
+    made->relocs().push_back({8, i32(str_literal(named ? o.r : (Ftlx::apple ? "" : "*") + mangle(c), SrcLoc{})->ival), nullptr,
+        Ftlx::apple && named && !gnu_key(c) ? apple_many : 0});
     return made;
 }
 

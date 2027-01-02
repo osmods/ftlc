@@ -57,9 +57,8 @@ String dir_with(const char* file, InitList<String> dirs) {
 const char* const gnu_mode_macros =
     "#define __GLIBCXX_TYPE_INT_N_0 __int128\n#define __GLIBCXX_BITSIZE_INT_N_0 128\n#define linux 1\n#define unix 1\n";
 const char* const gnu_source_macro = "#define _GNU_SOURCE 1\n";
-// -stdlib=libstdc++: g++'s headers and libraries, of the gcc that g++ is (its .o files are meant to fit), else of the
-// newest.
-void gnu_std(Options& o) {
+// What both of the other C++ libraries need: their classes and names, on top of the system's C library.
+void other_std_modes() {
     if (const i64 y = Ftl::Ftlx::cxx_year)
         Ftl::Ftlx::cxx_standard = y < 2014 ? 201103
             : y < 2017                     ? 201402
@@ -67,8 +66,36 @@ void gnu_std(Options& o) {
             : y < 2023                     ? 202002
             : y < 2026                     ? 202302
                                            : 202400;
-    if (link_args.own_abi) Ftl::fatal("-fabi=ftlc: the C++ library used here, libstdc++, needs -fabi=gnu");
+    if (link_args.own_abi)
+        Ftl::fatal("-fabi=ftlc: the C++ library used here, %s, needs -fabi=gnu%s", Ftl::Ftlx::apple ? "libc++" : "libstdc++",
+            Ftl::Ftlx::apple ? " (-stdlib=ftlc takes FTLC's)" : "");
     Ftl::Ftlx::itanium = Ftl::Ftlx::dyn.system = true;
+}
+bool has_cxx(const Options& o) {
+    bool cxx = o.inputs.empty();
+    for (usize k = 0; k < o.inputs.size(); ++k) {
+        const StringView in = o.inputs[k];
+        cxx |= o.input_langs[k] == Options::Lang::ByExtension
+                   ? !in.ends_with(".c") && !in.ends_with(".i") && !in.ends_with(".h") && !is_object_path(in)
+                   : o.input_langs[k] == Options::Lang::Cxx;
+    }
+    return cxx;
+}
+// macOS: what of the system a program that is linked with other files is compiled with: Apple's headers, and for C++
+// clang's library, libc++, unless -stdlib=ftlc says otherwise.
+void apple_system(Options& o) {
+    Ftl::Ftlx::other_std = link_args.std.value_or(has_cxx(o));
+    if (Ftl::Ftlx::other_std) {
+        other_std_modes();
+        link_args.cxx_dirs = {sdk() + "/usr/include/c++/v1"};
+        if (has_cxx(o)) o.system_dirs.push_back(link_args.cxx_dirs[0]);
+    }
+    system_headers(o);
+}
+// -stdlib=libstdc++: g++'s headers and libraries, of the gcc that g++ is (its .o files are meant to fit), else of the
+// newest.
+void gnu_std(Options& o) {
+    other_std_modes();
     const String real = canonical_path("/usr/bin/g++");
     const GccPlace gcc = find_gcc(real.contains("g++-") ? real.substr(real.rfind('-') + 1) : String());
     if (gcc.dir.empty()) Ftl::fatal("-stdlib=libstdc++: no gcc found in /usr/lib/gcc or /usr/lib64/gcc");
@@ -92,14 +119,7 @@ void gnu_std(Options& o) {
     if (const String own = "/usr/include/" + gcc.triple; file_exists(own + "/bits/types.h"))
         link_args.cxx_dirs.push_back(own);
     link_args.cxx_dirs.push_back("/usr/include");
-    bool cxx = o.inputs.empty();
-    for (usize k = 0; k < o.inputs.size(); ++k) {
-        const StringView in = o.inputs[k];
-        cxx |= o.input_langs[k] == Options::Lang::ByExtension
-                   ? !in.ends_with(".c") && !in.ends_with(".i") && !in.ends_with(".h") && !is_object_path(in)
-                   : o.input_langs[k] == Options::Lang::Cxx;
-    }
-    if (!cxx) return;
+    if (!has_cxx(o)) return;
     for (const String& d : link_args.cxx_dirs) o.system_dirs.push_back(d);
     o.predefs += gnu_source_macro;
 }
@@ -112,14 +132,19 @@ void c_unit(Vec<String>& dirs, String& predefs) {
 
 // The macros and directories of one file.
 void std_unit(bool cxx, bool strict, Vec<String>* dirs, String& predefs) {
-    if (cxx && !strict) predefs.insert(0, gnu_mode_macros);
+    if (cxx && !strict && !Ftl::Ftlx::apple) predefs.insert(0, gnu_mode_macros);
+    // What every C++ file has without a header; here they are the library's.
+    if (cxx && Ftl::Plugin::library.new_outside)
+        predefs += "void* operator new(__SIZE_TYPE__); void* operator new[](__SIZE_TYPE__); void operator delete(void*) "
+                   "noexcept; void operator delete[](void*) noexcept; void operator delete(void*, __SIZE_TYPE__) noexcept; "
+                   "void operator delete[](void*, __SIZE_TYPE__) noexcept;\n";
     if (!cxx && dirs) c_unit(*dirs, predefs);
 }
 
 // The options of this file: true if A was one.
 bool std_option([[maybe_unused]] Options& o, StringView a) {
-    if (a == "-stdlib=libstdc++" || a == "-stdlib=ftlc") return Ftl::Ftlx::other_std = a.ends_with("++"), true;
-    if (a.starts_with("-stdlib="))
-        Ftl::fatal("%s: the choices are -stdlib=ftlc (the default) and -stdlib=libstdc++", a.data());
+    const char* const other = Ftl::Ftlx::apple ? "-stdlib=libc++" : "-stdlib=libstdc++";
+    if (a == other || a == "-stdlib=ftlc") return link_args.std = Ftl::Ftlx::other_std = a == other, true;
+    if (a.starts_with("-stdlib=")) Ftl::fatal("%s: the choices are -stdlib=ftlc and %s", a.data(), other);
     return false;
 }

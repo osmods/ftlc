@@ -90,7 +90,7 @@ int link_objects(Options& opt, const std::function<int(const char*, const std::f
         if (!defined.contains(n)) needs.insert(n);
     lib.needs.assign(needs.begin(), needs.end());
     String decls, std_init, init, tls_init, tls_fini;
-    bool cxx = false;
+    bool cxx = Ftl::Ftlx::apple && Ftl::Ftlx::other_std;
     int level = 0, number = 0;
     for (usize k = 0; k < all.size(); ++k) {
         if (!used[k]) continue;

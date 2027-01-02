@@ -89,11 +89,30 @@ static bool embedded(StringView n) {
         || n.starts_with("pthread_rwlockattr_");
 }
 
+// What a compiler has built in, and compiles in place of a call: the result is the same whoever has it.
+bool PluginParser::builtin_in_c(StringView n) {
+    static const UnorderedSet<StringView> names = {"memcpy", "memmove", "memset", "memcmp", "memchr", "bcmp", "bzero",
+        "strlen", "strcmp", "strncmp", "strcpy", "strncpy", "strcat", "strncat", "stpcpy", "strchr", "strrchr", "strstr",
+        "strspn", "strcspn", "strpbrk", "abs", "labs", "llabs", "ffs", "ffsl", "ffsll"};
+    return names.contains(n);
+}
+
+// Whether FTLC's own code, which is compiled in, uses the system's function n in place of its own. On macOS only those
+// whose arguments mean the same to both: FTLC's C library has Linux's numbers and layouts there.
+bool PluginParser::systems_own(StringView n) {
+    static const UnorderedSet<StringView> same = {"malloc", "free", "calloc", "realloc", "posix_memalign", "fopen",
+        "freopen", "fdopen", "fclose", "fflush", "fread", "fwrite", "fgetc", "getc", "getchar", "ungetc", "fputc", "putc",
+        "putchar", "fputs", "puts", "fgets", "getline", "getdelim", "fseek", "ftell", "rewind", "fseeko", "ftello", "feof",
+        "ferror", "clearerr", "fileno", "setvbuf", "setbuf", "tmpfile", "popen", "pclose", "flockfile", "funlockfile",
+        "printf", "fprintf", "scanf", "fscanf", "fgetwc", "ungetwc", "fputwc", "getenv", "setenv", "unsetenv", "exit"};
+    return Ftlx::apple ? same.contains(n) : offers(n);
+}
+
 // f's body: a call of another function with the same parameters.
 bool PluginParser::system_variadic(const Func* f) {
     if (!Ftlx::dyn.system || !f->ty->variadic || !f->c_runtime || f->user_def || in_runtime()) return false;
     const StringView n = interner().name(f->name);
-    return !n.starts_with("__ftl") && !embedded(n) && offers(n) && !Ftlx::dyn.owns(n);
+    return !n.starts_with("__ftl") && !embedded(n) && systems_own(n) && !Ftlx::dyn.owns(n);
 }
 
 void PluginParser::forward_to(Func* f, Func* to) {
@@ -224,7 +243,7 @@ bool PluginParser::use_system() {
                 changed = true;
                 continue;
             }
-        if (internal || embedded(n) || !offers(n)) {
+        if (internal || embedded(n) || !systems_own(n)) {
             ext().settled_.insert(f);
             continue;
         }
@@ -245,6 +264,11 @@ bool PluginParser::use_system() {
     }
     for (Var* v : ext().rt_vars_) {
         String n(interner().name(v->name));
+        if (Ftlx::apple) {
+            if (x.var_imports.contains(v) || (n != "stdin" && n != "stdout" && n != "stderr")) continue;
+            x.var_imports[v] = "__" + n + "p", v->written = changed = true;
+            continue;
+        }
         if (n.starts_with("__ftl") || x.var_imports.contains(v) || x.var_calls.contains(v)) continue;
         if (n == "errno" || n == "h_errno")
             x.var_calls[v] = rt_func(n == "errno" ? "__ftl_x_g___errno_location" : "__ftl_x_g___h_errno_location");

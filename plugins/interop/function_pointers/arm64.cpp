@@ -1,5 +1,6 @@
 #pragma once
-// Calls as ARM64 has them (AAPCS64): where arguments and results are, and the code that puts them there.
+// Calls as ARM64 has them (AAPCS64, and Apple's variant of it): where arguments and results are, and the code that puts
+// them there.
 #include "arch/a64/a64_asm.h"
 
 namespace Ftl {
@@ -11,7 +12,7 @@ constexpr usize blk_gp = 0, blk_sse = 8, blk_rax = 0, blk_result = 24, blk_stack
                 blk_words = 32;
 constexpr usize value_words = 8;            // the longest value in registers: four of 16 bytes
 constexpr bool result_address_back = false;  // a result in memory: only the caller knows its address
-constexpr bool narrow_extended = false;      // the upper bits of an argument of less than 32 bits are anything
+constexpr bool narrow_extended = Ftlx::apple;  // the upper bits of an argument of less than 32 bits: others, anything
 constexpr usize va_words = 5;                // what va_next needs to put an argument together
 // Passed in another way than ftlc does: the address of a result goes into x8, a long double has 128 bits.
 bool only_in_block(const Type* t, bool result) {
@@ -93,6 +94,7 @@ PluginParser::ArgPlace PluginParser::classify_arg(Type* t) {
     }
     p.kind = PassKind::Memory;
     if (!plain_copy(t)) return p;
+    if (Ftlx::apple && t->empty_class()) return p.kind = PassKind::None, p;
     u32 n = 0;
     if (const u32 size = same_floats(t, n); size && n <= 4 && n * size == t->size) {
         p.kind = PassKind::Regs, p.floats = u8(n);
@@ -106,14 +108,17 @@ PluginParser::ArgPlace PluginParser::classify_arg(Type* t) {
     return p;
 }
 
-// Where AAPCS64 puts each argument.
-PluginParser::CallLayout PluginParser::call_layout(const Vec<Type*>& args, Type* ret) {
+// Where each argument is. On the stack AAPCS64 gives each at least 8 bytes. Apple's variant packs them there, lets a pair
+// of registers begin at an odd number, and has everything behind the '...' on the stack, in steps of 8 bytes.
+PluginParser::CallLayout PluginParser::call_layout(const Vec<Type*>& args, Type* ret, usize named) {
     CallLayout l;
     l.ret = classify_arg(ret);
     for (Piece& c : l.ret.pieces) c.reg = u8(l.ret.floats ? blk_sse + c.reg : c.at / 8);
     usize gp = 0, sse = 0;
-    for (Type* t : args) {
-        ArgPlace p = classify_arg(t);
+    u32 bytes = 0;
+    for (usize i = 0; i < args.size(); ++i) {
+        ArgPlace p = classify_arg(args[i]);
+        const bool dots = Ftlx::apple && i >= named;
         if (p.kind == PassKind::Memory) p.kind = PassKind::Int, p.by_address = true;
         const bool fp = p.kind == PassKind::Float || p.floats;
         const bool pairs = p.quad || (!p.by_address && p.kind == PassKind::Regs && members_align(p.t) >= 16);
@@ -123,13 +128,18 @@ PluginParser::CallLayout PluginParser::call_layout(const Vec<Type*>& args, Type*
             l.args.push_back(p);
             continue;
         }
-        if (!fp && pairs) used += used & 1;
-        if (used + regs > 8) {
-            used = 8;
+        if (!fp && pairs && !Ftlx::apple) used += used & 1;
+        if (dots || used + regs > 8) {
+            if (!dots) used = 8;
             p.on_stack = true;
-            if (pairs) l.stack_words += l.stack_words & 1;
-            p.at = u32(l.stack_words);
-            l.stack_words += p.kind == PassKind::Regs ? (p.t->size + 7) / 8 : p.quad ? 2 : 1;
+            u32 size = p.kind == PassKind::Regs ? (p.t->size + 7) / 8 * 8 : p.quad ? 16 : 8, align = pairs ? 16 : 8;
+            if (Ftlx::apple && !dots && !p.by_address) {
+                if (p.floats) size = p.t->size, align = size / p.floats;
+                else if (p.kind != PassKind::Regs && p.t->kind != TypeKind::Ref) size = align = p.t->size;
+                p.packed = size < 8;
+            }
+            p.at = bytes = (bytes + align - 1) / align * align;
+            bytes += size;
         } else {
             p.reg[0] = u8(fp ? blk_sse + 2 * used : blk_gp + used);
             for (Piece& c : p.pieces) c.reg = u8(p.reg[0] + (fp ? c.reg : c.at / 8));
@@ -137,8 +147,14 @@ PluginParser::CallLayout PluginParser::call_layout(const Vec<Type*>& args, Type*
         }
         l.args.push_back(p);
     }
-    l.sse_used = sse, l.gp_used = gp;
+    l.sse_used = sse, l.gp_used = gp, l.stack_words = (bytes + 7) / 8;
     return l;
+}
+// Whether the stack has an argument where FTLC's own functions don't look for it.
+bool PluginParser::packs_stack(const Type* fty, usize from) {
+    if (!Ftlx::apple || fty->params.size() - from <= 8) return false;
+    const CallLayout l = call_layout({fty->params.begin() + from, fty->params.end()}, void_type);
+    return any_of(l.args, [](const ArgPlace& p) { return p.packed; });
 }
 
 Func* PluginParser::naked(StringView name, Type* ret, ListRef<Type*> ps, const Vec<u32>& code, bool nothrow) {
@@ -192,9 +208,9 @@ Vec<u32> leave_with_block() {
     return joined({load_x(0, 1, SP, 0), load_q(0, SP, floats), load_q(2, SP, floats + 32)}, leave());
 }
 
-// x0: a thread-local's descriptor (rt/dl.c). Only x0 and x30 change.
-constexpr u32 descriptor_call = 4 * 29;  // (where it calls __ftl_x_tls_distance)
-Vec<u32> tls_descriptor() {
+// Calls a function and keeps what it changes, except x0 and x30. at: where the call is. descriptor: x0 is that of a
+// thread-local (rt/dl.c), whose second word is the argument.
+Vec<u32> keeping_registers(bool descriptor, u32& at) {
     constexpr u32 q = 160, size = q + 32 * 16;
     Vec<u32> save, load;
     for (u32 r = 1; r < 19; r += 2)
@@ -203,8 +219,8 @@ Vec<u32> tls_descriptor() {
         save.push_back(store_q(r, SP, i32(q + 16 * r))), load.push_back(load_q(r, SP, i32(q + 16 * r)));
     Vec<u32> code{sub_imm(1, SP, SP, size), store_x(FP, LR, SP, 0), mov_sp(FP, SP)};
     code.insert(code.end(), save.begin(), save.end());
-    code.push_back(load_one(0, 0, 8));
-    if (code.size() * 4 != descriptor_call) fatal("internal: arm64: the length of tls_descriptor");
+    if (descriptor) code.push_back(load_one(0, 0, 8));
+    at = u32(code.size() * 4);
     code.push_back(call_of);
     code.insert(code.end(), load.begin(), load.end());
     for (u32 w : {load_x(FP, LR, SP, 0), add_imm(1, SP, SP, size), ret()}) code.push_back(w);
@@ -238,12 +254,23 @@ constexpr u32 start_call = 16;
 // The body of rt/dl.c's function for descriptors of thread-locals.
 void PluginParser::tls_descriptor() {
     Func* f = rt_func("__ftl_x_tls_descriptor");
-    const Vec<u32> code = Arm::tls_descriptor();
+    u32 call_at = 0;
+    const Vec<u32> code = Arm::keeping_registers(true, call_at);
     lx_.strings.emplace_back(reinterpret_cast<const char*>(code.data()), code.size() * 4);
     const usize at = lx_.strings.size() - 1;
-    prog_.asm_refs[i64(at)] = {{rt_func("__ftl_x_tls_distance"), nullptr, 0, Arm::descriptor_call, 'j'}};
+    prog_.asm_refs[i64(at)] = {{rt_func("__ftl_x_tls_distance"), nullptr, 0, call_at, 'j'}};
     f->lazy = nullptr, f->body = asm_defined_body(f, at);
     ext().kept_.push_back(f);
+}
+
+// A function without arguments that calls f and changes no other registers than x0: clang's code relies on that where it
+// asks for the address of a thread_local.
+Func* PluginParser::keeping_registers(Func* f) {
+    u32 call_at = 0;
+    const Vec<u32> code = Arm::keeping_registers(false, call_at);
+    Func* out = naked("__ftlx_keeping<" + String(interner().name(f->name)) + ">", f->ty->base, {}, code, true);
+    prog_.asm_refs[i64(lx_.strings.size() - 1)] = {{f, nullptr, 0, call_at, 'j'}};
+    return out;
 }
 
 // The code of entry_stub's stub, and where it names `half` and `common`. (Its last word is never run: adr gives its

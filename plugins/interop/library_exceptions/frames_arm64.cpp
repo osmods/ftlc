@@ -32,9 +32,9 @@ Var* PluginParser::gnu_lsda() {
     code_words(c.bytes, {A64::cbz(1, 0, 16), mov_reg(1, 16, 0), load_one(0, FP, free_word), Arm::call(16)});
     code_words(c.bytes, leave());
     Func* land = code_frame("__ftlx_land", void_type, {}, std::move(c), nullptr, false);
-    // LPStart, aligned (0x50): land; types: absolute (0), their end 22 behind; calls: uleb128 (1), 7 bytes: from 0,
+    // LPStart, aligned (0x50; libc++abi doesn't read that: for it the table begins 7 bytes later, with 0, an address): land; types: absolute (0), their end 22 behind; calls: uleb128 (1), 7 bytes: from 0,
     // 0xfffffff long, landing 4, action 1; the action: type 1, no other; the type: 0, catch (...)
-    data_words(made, {0x50, land, i64(0xffff'ff00'0701'1600), i64(0x0001'0104'7f), 0});
+    data_words(made, {Ftlx::apple ? 0 : 0x50, land, i64(0xffff'ff00'0701'1600), i64(0x0001'0104'7f), 0});
     return made;
 }
 

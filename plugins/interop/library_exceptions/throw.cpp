@@ -101,7 +101,9 @@ Expr* PluginParser::gnu_held(Expr* obj, SrcLoc loc) {
 }
 Expr* PluginParser::gnu_count(Expr* obj, bool more, SrcLoc loc) {
     Var* w = new_temp(ptr(void_type), loc);
-    Expr* c = gnu_call(more ? "_ZNSt15__exception_ptr13exception_ptr9_M_addrefEv"
+    Expr* c = Ftlx::apple ? gnu_call(more ? "__cxa_increment_exception_refcount" : "__cxa_decrement_exception_refcount",
+                                void_type, {ptr(void_type)}, {var_ref(w, loc)}, loc)
+                          : gnu_call(more ? "_ZNSt15__exception_ptr13exception_ptr9_M_addrefEv"
                             : "_ZNSt15__exception_ptr13exception_ptr10_M_releaseEv",
         void_type, {ptr(void_type)}, {cast(addr_of(var_ref(w, loc)), ptr(void_type))}, loc);
     return comma(assign(var_ref(w, loc), gnu_held(obj, loc)),
@@ -111,7 +113,8 @@ Expr* PluginParser::gnu_rethrow_held(Expr* held, Type* pt, SrcLoc loc) {
     Func*& f = ext().gnu_fns_["__ftlx_throw_held"];
     if (!f) {
         Func* made = f = internal_func(interner().intern("__ftlx_throw_held"), void_type, {ptr(void_type)});
-        import_function(made, "_ZSt17rethrow_exceptionNSt15__exception_ptr13exception_ptrE");
+        import_function(made, Ftlx::apple ? "_ZSt17rethrow_exceptionSt13exception_ptr"
+                                          : "_ZSt17rethrow_exceptionNSt15__exception_ptr13exception_ptrE");
     }
     Var* w = new_temp(ptr(void_type), loc);
     Expr* seq = assign(var_ref(w, loc),
@@ -237,7 +240,9 @@ bool PluginParser::lets_exceptions_out(const Func* f) {
 // __ftlx_raise as if it had been called in its place.
 Func* PluginParser::gnu_entry(Func* f, usize k) {
     SrcLoc loc{};
-    Type* const rt = f->ty->base->is_aggregate() ? void_type
+    const bool self = Ftlx::apple && Ftlx::gives_this(ext(), f);
+    Type* const rt = self                        ? ptr(void_type)
+        : f->ty->base->is_aggregate()            ? void_type
         : f->ty->base->kind == TypeKind::Ref     ? ptr(f->ty->base->base)
                                                  : f->ty->base;
     Func* const out =
@@ -247,7 +252,7 @@ Func* PluginParser::gnu_entry(Func* f, usize k) {
     Override no_check(no_exc_check_, true);
     Override keep_ret(ret_slot_, static_cast<Var*>(nullptr));
     out->locals.resize(out->params.size());
-    Expr* c = mk(ExprKind::Call, rt, loc);
+    Expr* c = mk(ExprKind::Call, self ? void_type : rt, loc);
     c->fn = f, c->bit_offset = Expr::never_inline_call;  // (f's own variables would keep the jump from being one)
     use(f);
     for (Var* p : out->params) c->args().push_back(var_node(p, p->ty, loc));
@@ -255,7 +260,9 @@ Func* PluginParser::gnu_entry(Func* f, usize k) {
     raise->expr = mk(ExprKind::Call, rt, loc);
     raise->expr->fn = gnu_raise_as(rt), raise->expr->bit_offset = Expr::musttail_call;
     thrown->expr = bin(ExprKind::Ne, int_type, var_ref(exc_active_, loc), int_lit(0, int_type)), thrown->body = raise;
-    if (rt->kind == TypeKind::Void) {
+    if (self) {
+        out->body = block_of({expr_stmt(c, loc), thrown, return_of(cast(var_ref(out->params[0], loc), rt), loc)}, loc);
+    } else if (rt->kind == TypeKind::Void) {
         out->body = block_of({expr_stmt(c, loc), thrown, mk_stmt(StmtKind::Return, loc)}, loc);
     } else {
         Var* r = new_temp(rt, loc);

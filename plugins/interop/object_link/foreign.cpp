@@ -265,6 +265,12 @@ struct ForeignLink {
             const StringView name = e.name(s);
             if (name == ".eh_frame" && !Ftlx::dyn.system) continue;  // (nobody reads it)
             if (name == ".init" || name == ".fini") continue;  // (pieces)
+            if (Ftlx::apple && name == Ftlx::MachObjectReader::frame) {
+                Vec<u8>& all = ext(m).foreign.frames;
+                in.places[k].to = {Target::Frames, 0, all.size()};
+                all.insert(all.end(), e.bytes(s).begin(), e.bytes(s).end());
+                continue;
+            }
             if (s.type == Elf::PreinitArray && s.size) e.bad("section " + String(name) + ": not supported");
             if (s.size > 0x7fffffff || s.align > 4096)
                 e.bad("section " + String(name) + ": too large, or aligned to more than 4096 bytes");
@@ -285,6 +291,8 @@ struct ForeignLink {
             to.data.assign(bytes.begin(), bytes.end());
             in.places[k].to = {Target::Data, g, 0};
             if (name == ".eh_frame") ext(m).frames.push_back(g);
+            if (Ftlx::apple && name == Ftlx::MachObjectReader::functions) ext(m).foreign.sections[g] = Ftlx::StartFunctions;
+            if (Ftlx::apple && name == Ftlx::MachObjectReader::variables) ext(m).foreign.sections[g] = Ftlx::ThreadVars;
         }
     }
     // Sections .init and .fini: pieces of one function over all files.
@@ -336,8 +344,10 @@ struct ForeignLink {
         static const String program = "the program";
         for (const auto& [name, k] : ext(m).exports)
             define(name, {{Target::Fn, i32(k), 0}, &program, ext(m).weak.contains(name)});
-        for (const auto& [name, g] : ext(m).var_exports)
-            define(name, {{Target::Data, g, 0}, &program, ext(m).weak.contains(name)});
+        for (const auto& [name, g] : ext(m).var_exports) {  // (macOS: a thread-local's name means its descriptor)
+            auto d = m.globals[g].tls ? ext(m).descriptors.find(g) : ext(m).descriptors.end();
+            define(name, {{Target::Data, d == ext(m).descriptors.end() ? g : d->second, 0}, &program, ext(m).weak.contains(name)});
+        }
         struct Size {
             u64 size, align;
         };
@@ -362,7 +372,7 @@ struct ForeignLink {
                 names[n] = {
                     {Target::Data, global(".common", u32(common[n].size), u32(common[n].align)), 0}, &program, false};
         if (!names.contains("__dso_handle"))
-            names["__dso_handle"] = {{Target::Data, global("__dso_handle", 8, 8), 0}, &program, false};
+            names["__dso_handle"] = {{Target::Data, global("__dso_handle", 8, 8), 0}, &program, false, true};
         // The first and last byte of the sections whose names are C identifiers.
         for (Input& in : inputs)
             for (const Elf::Symbol& s : in.elf->symbols)
@@ -417,7 +427,7 @@ struct ForeignLink {
             // (in a library, a variable that other modules may have too keeps its name: all use the first one loaded)
             const Definition& d = it->second;
             const bool shared = Ftlx::dyn.shared && !d.hidden && !s.hidden && d.to.kind == Target::Data
-                && (d.weak || !m.globals[d.to.index].tls);
+                && (d.weak || (!Ftlx::apple && !m.globals[d.to.index].tls));  // (macOS: only weak names)
             return {shared ? Target() : d.to, shared, nullptr, s.name};
         }
         if (const Ftlx::Library* l = library(s.name)) {
@@ -578,6 +588,7 @@ struct ForeignLink {
 
     // Functions that run before main and after exit: one array each, by priority, then in the order of the files.
     void arrays() {
+        if (Ftlx::apple) return;  // (the loader goes through all sections of their type)
         struct Part {
             u32 priority;
             i32 global;
@@ -649,6 +660,7 @@ struct ForeignLink {
                 const Target t = it->second.to;
                 if (t.kind == Target::Text) ext(m).exports.push_back({String(s.name), fn(t.at)});
                 else if (t.kind == Target::Data) ext(m).foreign.vars.push_back({String(s.name), t.index, t.at, s.size});
+                if (Ftlx::apple && it->second.weak) ext(m).weak.insert(String(s.name));
             }
     }
 

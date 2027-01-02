@@ -180,10 +180,13 @@ inline bool read_thin(const String& path, StringView d, Vec<ForeignObject>& to) 
     return to.size() > before;
 }
 
+inline bool read_mach_objects(const String& path, StringView whole, Vec<ForeignObject>& to);  // macho_object.h
+
 // Reads a .o file or an archive of another compiler; false: it is none.
 inline bool read_foreign(const String& path, Vec<ForeignObject>& to) {
     String data;
     if (!read_regular_file(path, data)) return false;
+    if (apple) return read_mach_objects(path, data, to);
     if (data.starts_with("!<thin>\n")) return read_thin(path, data, to);
     const bool archive = data.starts_with("!<arch>\n");
     if (!archive && !is_foreign_object(data)) return false;
