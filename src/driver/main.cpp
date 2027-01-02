@@ -4090,7 +4090,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Backend::CodegenOptions co;
     co.optimize = opt.opt_level > 0;
     co.isa = opt.isa;
-    co.debug = opt.link.debug, co.input = opt.input, co.cxx = cxx;
+    co.debug = opt.link.debug || (Plugin::shared.on && Plugin::shared.frame_rows), co.input = opt.input, co.cxx = cxx;
     co.symbols = opt.assembly;
     co.stack_protector = Ftl::stack_protector;
     co.frame_pointer = opt.link.frame_pointer;
