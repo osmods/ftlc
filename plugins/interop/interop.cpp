@@ -1,0 +1,80 @@
+#pragma once
+// Function pointers that are addresses, so that code of other compilers and FTLC's can call each other.
+// The table at the end says which function answers which of FTLC's hooks, by the topics of src/plugin/hooks.h.
+//
+// A directory for each topic of src/plugin/hooks.h, as far as it needs more than a line in that table:
+//   interop.h                                The modes of the command line, and data shared by the stages of FTLC.
+//   parser.h                                 The plugin's functions on FTLC's parser, and what it knows of a program.
+//   driver/driver.cpp                        The options, and which files and libraries the program is linked with.
+//   function_pointers/function_pointers.cpp  Calls through addresses, and functions that other code can call.
+//   function_pointers/static_data.cpp        Functions' addresses in static data, and the runtime's functions by name.
+//   shared/declared.cpp                      Notes the global variables that other files may share.
+//   shared/lower.cpp                         Where the code finds functions and variables of other files.
+//   rt/                                      What is added to FTLC's C runtime.
+
+#include "interop/interop.h"
+#include "interop/parser.h"
+#include "interop/shared/declared.cpp"
+#include "interop/function_pointers/static_data.cpp"
+#include "interop/function_pointers/function_pointers.cpp"
+#include "interop/shared/lower.cpp"
+#include "interop/driver/driver.cpp"
+
+namespace Ftl {
+namespace {
+
+using P = PluginParser;
+
+// Which topics are on (src/plugin/hooks.h), by the modes the command line asks for.
+void topics() {
+    Plugin::function_pointers.on = Ftlx::fn_addresses;
+}
+
+constexpr Plugin::Hooks interop_hooks = {
+    .driver = {
+        .on = true,
+        .option = interop_option,
+        .flags = [](const LinkFlags& l) {
+            check_flags(l);
+            topics();
+        },
+    },
+    .whole = {
+        .on = true,
+        .finish = [](Parser& p) { return P::of(p).prepare_module(); },
+        .globals = IR::module_data,
+        .functions = IR::entries,
+    },
+    .function_pointers = {
+        .put = [](Parser& p, Var* in, u32 offset, i64 id) { P::of(p).put_fn(in, offset, id); },
+        .variable = [](Parser& p, i64 id) { return P::of(p).fn_var(id); },
+        .number = [](const Program& p, const Var* v) -> i64 {
+            const auto& vars = ext(p).fn_vars;
+            const auto f = v ? vars.find(v) : vars.end();
+            return f == vars.end() ? 0 : Ftlx::first_fn + i64(f->second);
+        },
+        .dispatcher = [](Parser& p, Func* d, Type* fty, const String& key, bool open, const UnorderedMap<Func*,
+                Vec<Type*>>& via_base) {
+            return P::of(p).fill_dispatcher(d, fty, key, open, via_base);
+        },
+        .call_variadic = [](Parser& p, Expr* fp, Type* fty, Vec<Expr*>& args, SrcLoc loc) {
+            return P::of(p).call_variadic_address(fp, fty, args, loc);
+        },
+        .next_argument = [](Parser& p, Expr* ap, Type* t, i64 step, SrcLoc loc) {
+            return P::of(p).va_next(ap, t, step, loc);
+        },
+        .address = [](IR::Lowerer& l, i64 id, const Type*) {
+            return static_cast<IR::PluginLowerer&>(l).function_addr(id);
+        },
+        .constant_load = IR::address_load,
+        .position = [](const IR::Module& m, i64 id) -> i64 {
+            const IR::Function* f = id < 0 ? nullptr : ext(m).fns[usize(id - Ftlx::first_fn)];
+            return f ? f->text_pos : -1;
+        },
+    },
+};
+
+}
+}
+
+FTLC_PLUGIN({.name = "interop", .hooks = &Ftl::interop_hooks})
