@@ -1388,7 +1388,8 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     if (--k > from && t[k - 1].kind == Tok::Ident) decl = &t[k - 1];
                 }
                 // (without C++'s name)
-                if (decl && (interner().name(decl->sym) != label || (Plugin::abi.on && cxx && prev.kind == Tok::RParen)))
+                const bool no_mangling = (Plugin::abi.on || Plugin::shared.on) && cxx && prev.kind == Tok::RParen;
+                if (decl && (interner().name(decl->sym) != label || no_mangling))
                     lx.asm_labels[u64{decl->sym} << 32 | decl->line] = interner().intern(label);
                 if (prev.kind == Tok::Ident) {
                     for (usize k = w; k > from; --k) {

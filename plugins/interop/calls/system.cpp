@@ -2,91 +2,32 @@
 namespace Ftl {
 namespace {
 
-// Kept in the program although the system has them: they depend on nothing but their arguments, or their types differ
-// (setjmp, posix_spawn, contexts, termios speeds, pthread_rwlockattr_t).
+// What a compiler has built in, and compiles in place of a call: the result is the same whoever has it.
+bool PluginParser::builtin_in_c(StringView n) {
+    static const UnorderedSet<StringView> names = {"memcpy", "memmove", "memset", "memcmp", "memchr", "bcmp", "bzero",
+        "strlen", "strcmp", "strncmp", "strcpy", "strncpy", "strcat", "strncat", "stpcpy", "strchr", "strrchr", "strstr",
+        "strspn", "strcspn", "strpbrk", "abs", "labs", "llabs", "ffs", "ffsl", "ffsll"};
+    return names.contains(n);
+}
+
+// What of FTLC's C library stays in the program: what is built in, and what works on FTLC's own form of a type. No
+// program can name the latter with the system's headers, only FTLC's C++ library has them (std::jmp_buf).
 static bool embedded(StringView n) {
-    static const UnorderedSet<StringView> names = {
-        "memcpy",
-        "memmove",
-        "memset",
-        "memcmp",
-        "memchr",
-        "memrchr",
-        "memmem",
-        "memccpy",
-        "mempcpy",
-        "bcmp",
-        "bcopy",
-        "bzero",
-        "strlen",
-        "strnlen",
-        "strcmp",
-        "strncmp",
-        "strcpy",
-        "strncpy",
-        "strcat",
-        "strncat",
-        "stpcpy",
-        "stpncpy",
-        "strchr",
-        "strrchr",
-        "strchrnul",
-        "strstr",
-        "strspn",
-        "strcspn",
-        "strpbrk",
-        "strsep",
-        "strtok_r",
-        "strlcpy",
-        "strlcat",
-        "ffs",
-        "ffsl",
-        "ffsll",
-        "abs",
-        "labs",
-        "llabs",
-        "imaxabs",
-        "div",
-        "ldiv",
-        "lldiv",
-        "imaxdiv",
-        "bsearch",
-        "qsort",
-        "qsort_r",
-        "htons",
-        "htonl",
-        "ntohs",
-        "ntohl",
-        "tcgetattr",
-        "tcsetattr",
-        "setjmp",
-        "_setjmp",
-        "sigsetjmp",
-        "__sigsetjmp",
-        "longjmp",
-        "_longjmp",
-        "siglongjmp",
-        "getcontext",
-        "setcontext",
-        "makecontext",
-        "swapcontext",
-        "sprintf",
-        "snprintf",
-        "vsprintf",
-        "vsnprintf",
-        "asprintf",
-        "vasprintf",
-        "dprintf",
-        "vdprintf",
-        "sscanf",
-        "vsscanf",
-        "swprintf",
-        "vswprintf",
-        "swscanf",
-        "vswscanf",
-    };
-    return names.contains(n) || n.starts_with("posix_spawn") || n.starts_with("cfset") || n.starts_with("cfget")
-        || n.starts_with("pthread_rwlockattr_");
+    static const UnorderedSet<StringView> names = {"setjmp", "_setjmp", "sigsetjmp", "__sigsetjmp", "longjmp", "_longjmp",
+        "siglongjmp", "getcontext", "setcontext", "makecontext", "swapcontext", "tcgetattr", "tcsetattr"};
+    return PluginParser::builtin_in_c(n) || names.contains(n) || n.starts_with("posix_spawn") || n.starts_with("cfset")
+        || n.starts_with("cfget") || n.starts_with("pthread_rwlockattr_");
+}
+
+// What the program calls through a function of rt/system.c: libc.so.6 doesn't have it, a thread has to begin with this
+// module's thread-locals, or it takes a va_list, which is another one in FTLC's code.
+bool PluginParser::has_wrapper(StringView n) {
+    static const UnorderedSet<StringView> names = {"atexit", "at_quick_exit", "pthread_atfork", "pthread_create", "thrd_create",
+        "vprintf", "vfprintf", "vdprintf", "vsprintf", "vsnprintf", "vasprintf", "vscanf", "vfscanf", "vsscanf", "vwprintf",
+        "vfwprintf", "vswprintf", "vwscanf", "vfwscanf", "vswscanf", "vsyslog", "vwarn", "vwarnx", "verr", "verrx"};
+    // (ARM64: other compilers' long double in memory has another format than FTLC's)
+    if (Ftlx::arm64 && (n == "modfl" || n == "sincosl")) return true;
+    return names.contains(n);
 }
 
 // f's body: a call of another function with the same parameters.
@@ -194,7 +135,6 @@ void PluginParser::main_tls() {
 bool PluginParser::use_system() {
     Ftlx::ProgramExt& x = ext();
     bool changed = false;
-    UnorderedSet<const Func*> stateful = stateful_functions();
     for (usize i = 0; i < prog_.funcs.size(); ++i) {
         Func* f = prog_.funcs[i];
         if (!f->c_runtime || f->cls || x.imports.contains(f) || ext().settled_.contains(f)) continue;
@@ -215,6 +155,8 @@ bool PluginParser::use_system() {
             changed = true;
             continue;
         }
+        // (long double functions, x86-64: the system's sinl for __ftl_x87_sinl)
+        if (const String plain = n.starts_with("__ftl_x87_") ? n.substr(10) : ""; plain.ends_with('l') && offers(plain)) n = plain;
         bool internal = n.starts_with("__ftl_");
         if (!n.starts_with("__ftl_x_"))
             if (Func* to = find_runtime("__ftl_x_s_" + n)) {
@@ -233,7 +175,6 @@ bool PluginParser::use_system() {
         const bool in_double =
             x87_ld() && (is_ld(f->ty->base) || any_of(f->ty->params, [&](Type* t) { return is_ld(t); }));
         if (in_double && !f->referenced) continue;
-        if (ext().math_.contains(n) && !stateful.contains(f) && !in_double) continue;
         if (f->ty->variadic) {
             // Only its address is the system's: the runtime's own calls were compiled for the embedded one.
             if (func_ids_.contains(f)) import_address(f, n), changed = true;
