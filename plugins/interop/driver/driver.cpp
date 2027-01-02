@@ -18,6 +18,7 @@ struct LinkArgs {
     Vec<String> files;
     bool export_all = false;
     Optional<bool> tables;
+    Vec<String> c_dirs;    // --libc=system: the system's
 };
 LinkArgs link_args;
 
@@ -45,10 +46,10 @@ bool interop_option(Options& o, int, char** argv, int& i) {
 void link_inputs(Options& o) {
     Ftl::Ftlx::Dynamic& d = Ftl::Ftlx::dyn;
     if (!Ftl::target_os_linux) return;
+    if (d.system) system_headers(o);
     if (o.compile_only || o.preprocess || o.syntax_only) {
-        // (as gcc does: libraries and -shared matter when linking. The .o has the source: whose C library it is, the
-        // link says.)
-        d.shared = d.system = false;
+        // (as gcc does: libraries and -shared matter when linking)
+        d.shared = false;
         return;
     }
     settle_own(d);

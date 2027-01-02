@@ -15,6 +15,7 @@
 //   shared/libraries.cpp                     Reads shared libraries and linker scripts.
 //   shared/public_names.inc                  The names of FTLC's C runtime that a program offers to its libraries.
 //   calls/system.cpp                         The system's C library (--libc=system), or none (-nostdlib).
+//   calls/headers.cpp                        Its headers: a function they declare is the system's.
 //   calls/own.cpp                            Functions that stay FTLC's with the system's C library (--own).
 //   calls/stdio.cpp                          printf and the like when stdin, stdout or stderr may be assigned.
 //   calls/options.cpp                        The options --libc=system and --own.
@@ -43,6 +44,7 @@
 #include "interop/function_pointers/function_pointers.cpp"
 #include "interop/shared/imports_exports.cpp"
 #include "interop/calls/system.cpp"
+#include "interop/calls/headers.cpp"
 #include "interop/calls/own.cpp"
 #include "interop/calls/stdio.cpp"
 #include "interop/complex_types/complex.cpp"
@@ -73,6 +75,7 @@ void topics() {
     Plugin::names.on = Plugin::instantiation.on = Plugin::classes.on = Plugin::callables.on = Plugin::exceptions.on =
         Ftlx::class_tables;
     Plugin::abi.on = Plugin::member_pointers.on = Plugin::float128.on = Ftlx::itanium;
+    Plugin::library.on = Plugin::library.c_only = Ftlx::dyn.system;
 }
 
 constexpr Plugin::Hooks interop_hooks = {
@@ -91,7 +94,10 @@ constexpr Plugin::Hooks interop_hooks = {
     },
     .source = {
         .on = true,
-        .tokens = [](LexResult& lx, usize from, bool cxx) { P::visibility(lx, from, cxx); },
+        .tokens = [](LexResult& lx, usize from, bool cxx) {
+            P::visibility(lx, from, cxx);
+            one_c_library(lx);
+        },
         .attribute = [](const LexResult& lx, StringView name, usize at) -> u32 {
             return Ftlx::itanium && (name == "abi_tag" || name == "__abi_tag__") ? P::abi_tag(lx, at) : 0;
         },
@@ -269,6 +275,17 @@ constexpr Plugin::Hooks interop_hooks = {
             return P::of(p).note_auto(t, cv, decltype_auto);
         },
         .constraints = [](Parser& p, TemplateDef* td) { P::of(p).note_constraints(td); },
+    },
+    .library = {
+        .unit = [](bool cxx, bool, Vec<String>*, String& macros) { system_unit(cxx, macros); },
+        .predefined = [](Preprocessor&) {},
+        .unseen = unseen_macro,
+        .builtin_function = [](Parser&, StringView, SrcLoc) -> Func* { return nullptr; },
+        .owns = [](const Parser& p, const Entry* e) { return static_cast<const P&>(p).system_declares(e) > 0; },
+        .beside = [](Parser& p, Func* f, const Entry& was) { return P::of(p).beside_builtin(f, was); },
+        .ordering_kind = [](const Parser& p, const Type* t) { return p.ordering_kind(t); },
+        .ordering_in = [](Parser&, Expr* e) { return e; },
+        .ordering_out = [](Parser&, Expr* e, Type*) { return e; },
     },
     .complex_types = {
         .on = true,
