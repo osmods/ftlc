@@ -20,6 +20,7 @@ struct LinkArgs {
     Vec<Pair<String, usize>> files;  // and how many sources stand before it
     bool export_all = false, object_code = false;
     Optional<bool> tables;
+    bool own_abi = false;  // -fabi=ftlc stands there
     Vec<String> cxx_dirs;  // -stdlib=libstdc++: g++'s headers
 };
 LinkArgs link_args;
@@ -50,7 +51,8 @@ bool interop_option(Options& o, int, char** argv, int& i) {
     if (a == "-freal-function-pointers" || a == "-fno-real-function-pointers")
         return o.link.fn_addresses = a[2] == 'r', true;
     if (a == "-fclass-tables" || a == "-fno-class-tables") return link_args.tables = a[2] == 'c', true;
-    if (a == "-fabi=gnu" || a == "-fabi=ftlc") return Ftl::Ftlx::itanium = a.ends_with("gnu"), true;
+    if (a == "-fabi=gnu" || a == "-fabi=ftlc")
+        return Ftl::Ftlx::itanium = a.ends_with("gnu"), link_args.own_abi = !Ftl::Ftlx::itanium, true;
     if (a.starts_with("-fabi=")) Ftl::fatal("%s: the choices are -fabi=ftlc (the default) and -fabi=gnu", a.data());
     return std_option(o, a) || object_option(o, a) || dyn_option(o, a) || libc_option(o, a);
 }

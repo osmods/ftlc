@@ -67,6 +67,7 @@ void gnu_std(Options& o) {
             : y < 2023                     ? 202002
             : y < 2026                     ? 202302
                                            : 202400;
+    if (link_args.own_abi) Ftl::fatal("-fabi=ftlc: the C++ library used here, libstdc++, needs -fabi=gnu");
     Ftl::Ftlx::itanium = Ftl::Ftlx::dyn.system = true;
     const String real = canonical_path("/usr/bin/g++");
     const GccPlace gcc = find_gcc(real.contains("g++-") ? real.substr(real.rfind('-') + 1) : String());

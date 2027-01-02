@@ -128,13 +128,14 @@ Expr* PluginParser::gnu_typeid(Type* t, Type* as, SrcLoc loc) {
         }
     return un(ExprKind::Deref, as, cast(addr_of(index(at, int_lit(1, long_type), loc)), ptr(as)));
 }
-// typeid(*null)
-Expr* PluginParser::gnu_bad_typeid(SrcLoc loc) {
-    if (!ext().gnu_bad_typeid_) {
-        ext().gnu_bad_typeid_ = internal_func(interner().intern("__ftlx_bad_typeid"), void_type, {});
-        import_function(ext().gnu_bad_typeid_, "__cxa_bad_typeid");
+// The library throws: typeid(*null), and a dynamic_cast to a reference that can't be.
+Expr* PluginParser::gnu_bad(const char* symbol, SrcLoc loc) {
+    Func*& f = ext().gnu_bad_[symbol];
+    if (!f) {
+        f = internal_func(interner().intern("__ftlx" + String(symbol)), void_type, {});
+        import_function(f, symbol);
     }
-    return call(ext().gnu_bad_typeid_, {}, loc);
+    return call(f, {}, loc);
 }
 
 // type_info of a class: the address of the table of its kind in libstdc++, the name ('*' in front if no other file can

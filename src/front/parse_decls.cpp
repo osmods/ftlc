@@ -276,6 +276,7 @@ bool Parser::is_type_start(usize k) const {
                 case S___complex__: case S___thread: case S___typeof: return true;
                 case S__Thread_local: case S__Atomic: case S__BitInt: case S___auto_type: case S__Noreturn: return !cxx();
                 case S___remove_cv: case S___remove_reference: case S___remove_cvref: case S___remove_pointer:
+                case S___remove_extent: case S___remove_all_extents: case S___decay: case S___add_pointer: case S___add_lvalue_reference: case S___add_rvalue_reference:
                     return cxx() && peek(k + 1).kind == Tok::LParen;
                 case S_consteval: case S_constinit: case S_thread_local: case S_decltype: case S___underlying_type:
                     return cxx();
@@ -1380,6 +1381,24 @@ Expr* e = expression();
                         return b == x->base ? x : array(b, x->count);
                     };
                     base = n == "__remove_cv" || n == "__remove_cvref" ? plain(plain, t) : t;
+                    continue;
+                }
+                if ((n == "__decay" || n == "__add_pointer" || n == "__remove_extent" || n == "__remove_all_extents" || n == "__add_lvalue_reference"
+                     || n == "__add_rvalue_reference")
+                    && cxx() && peek(1).kind == Tok::LParen) {
+                    pos_ += 2;
+                    Type* t = type_name();
+                    expect(Tok::RParen);
+                    if (n == "__remove_extent" || n == "__remove_all_extents") {
+                        base = t->kind != TypeKind::Array ? t : n == "__remove_extent" ? t->base : t->elem();
+                    } else if (n == "__decay" || n == "__add_pointer") {
+                        if (t->kind == TypeKind::Ref) t = Types::qual(t->base, t->pcv);
+                        base = n == "__add_pointer" ? ptr(t) : t->kind == TypeKind::Array ? ptr(t->base) : t->kind == TypeKind::Func ? ptr(t) : Types::unqual(t);
+                    } else if (const bool rref = n == "__add_rvalue_reference"; t->kind == TypeKind::Ref) {
+                        base = collapse_ref(t, rref);
+                    } else if (base = t; t->kind != TypeKind::Void) {
+                        base = ref(t), base->rref = rref;
+                    }
                     continue;
                 }
                 if (n == "__underlying_type" && cxx() && peek(1).kind == Tok::LParen) {
@@ -11070,7 +11089,7 @@ Expr* Parser::new_expr(SrcLoc loc) {
                 if (arr_fn->is_noexcept) arr_head = r, arr_raw = raw, r = nullptr;
                 r = comma(r, assign(var_ref(p, loc), cast(binary(ExprKind::Add, var_ref(raw, loc), int_lit(cookie, long_type), loc), ptr(t))));
                 if (cookie) {
-                    Expr* at = cast(binary(ExprKind::Sub, cast(var_ref(p, loc), ptr(char_type)), int_lit(8, long_type), loc), ptr(long_type));
+                    Expr* at = cast(binary(ExprKind::Sub, cast(var_ref(p, loc), ptr(char_type)), int_lit(Plugin::abi.cookie_start ? cookie - 8 : 8, long_type), loc), ptr(long_type));
                     r = comma(r, assign(deref(at, loc), var_ref(pcnt, loc)));
                 }
                 if (del_fn) {
@@ -11334,7 +11353,7 @@ u32 Parser::array_cookie(Type* t) {
         }
         need = sized && !unsized;
     }
-    return need ? max<u32>(8, t->align) : 0;
+    return need ? max<u32>(Plugin::abi.cookie_start ? 16 : 8, t->align) : 0;
 }
 
 Expr* Parser::new_list_elem(Type* t, Expr* el, Expr* a, Expr* list, SrcLoc loc, bool list_ctor) {
@@ -11451,7 +11470,7 @@ Expr* Parser::array_new(Type* t, Expr* n, SrcLoc loc, Expr* list, bool zero, boo
                 cast(binary(ExprKind::Add, cast(var_ref(h, loc), ptr(char_type)), int_lit(cookie, long_type), loc), ptr(t))
             )
         );
-        Expr* at = cast(binary(ExprKind::Sub, cast(var_ref(p, loc), ptr(char_type)), int_lit(8, long_type), loc), ptr(long_type));
+        Expr* at = cast(binary(ExprKind::Sub, cast(var_ref(p, loc), ptr(char_type)), int_lit(Plugin::abi.cookie_start ? cookie - 8 : 8, long_type), loc), ptr(long_type));
         seq = comma(seq, assign(deref(at, loc), var_ref(cnt, loc)));
     } else {
         seq = comma(seq, assign(var_ref(p, loc), cast(raw, ptr(t))));
@@ -11614,7 +11633,7 @@ Expr* Parser::delete_expr(SrcLoc loc) {
         Var* hv = new_temp(ptr(long_type), loc);
         body = assign(var_ref(hv, loc), cast(binary(ExprKind::Sub, cast(var_ref(pv, loc), ptr(char_type)),
                                                     int_lit(cookie, long_type), loc), ptr(long_type)));
-        Expr* count = deref(cast(binary(ExprKind::Sub, cast(var_ref(pv, loc), ptr(char_type)), int_lit(8, long_type), loc),
+        Expr* count = deref(cast(binary(ExprKind::Sub, cast(var_ref(pv, loc), ptr(char_type)), int_lit(Plugin::abi.cookie_start ? cookie - 8 : 8, long_type), loc),
                                  ptr(long_type)), loc);
         if (elem_needs_dtor(t)) {
             bool track = exc_active_ && fn_;

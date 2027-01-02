@@ -11,7 +11,7 @@ using namespace IR;
 
 namespace {
 
-constexpr u64 image_base = 0x100000000;
+constexpr u64 program_base = 0x100000000;
 constexpr u64 page = os_info.max_page;
 constexpr usize headers_size = 4096;
 constexpr usize stub_size = 12, sign_page = 4096;
@@ -83,34 +83,64 @@ struct Import {
     String symbol;
     usize library;
 };
-String bind_opcodes(const Vec<Import>& imports, usize seg, u64 off) {
+String bind_opcodes(
+    const Vec<Import>& imports, usize seg, u64 off, const Plugin::MachImage& x, usize first, const Vec<Segment>& segs
+) {
     String o = "\x51";
     o += char(0x70 | seg), put_uleb(o, off);
     for (const Import& i : imports)
         o += '\x20', put_uleb(o, i.library), o += '\x40', o += i.symbol, o += '\0', o += '\x90';
+    for (const auto& b : x.binds) {
+        usize s = 0;
+        while (b.at >= segs[s].addr + segs[s].vm_size) ++s;
+        o += char(0x70 | s), put_uleb(o, b.at - segs[s].addr);
+        if (b.library == x.Any || b.library == x.Self) o += b.library == x.Any ? '\x3e' : '\x10';
+        else o += '\x20', put_uleb(o, b.library == x.System ? 1 : first + usize(b.library));
+        o += b.optional ? '\x41' : '\x40', o += b.symbol, o += '\0';
+        o += '\x60', put_sleb(o, b.addend), o += '\x90';
+    }
     return o += '\0';
 }
-void put_export_node(String& o, Span<const Pair<String, u64>> names, usize depth) {
+String weak_opcodes(Vec<const Plugin::MachImage::Bind*> binds, const Vec<Segment>& segs) {
+    std::ranges::stable_sort(binds, {}, [](const auto* b) -> const String& { return b->symbol; });  // (the loader merges the lists)
+    String o = "\x51";
+    for (const auto* b : binds) {
+        usize s = 0;
+        while (b->at >= segs[s].addr + segs[s].vm_size) ++s;
+        o += '\x40', o += b->symbol, o += '\0', o += char(0x70 | s), put_uleb(o, b->at - segs[s].addr);
+        o += '\x60', put_sleb(o, b->addend), o += '\x90';
+    }
+    return o += '\0';
+}
+using Exported = Pair<String, Pair<u64, u8>>;  // its place and flags
+void put_export_node(String& o, Span<const Exported> names, usize depth) {
     auto put3 = [](String& to, usize v) {
         for (u32 k = 0; k < 3; ++k) to += char((v >> 7 * k & 127) | (k < 2 ? 128 : 0));
     };
     String leaf;
-    if (names[0].first.size() == depth) leaf += '\0', put_uleb(leaf, names[0].second), names = names.subspan(1);
+    if (names[0].first.size() == depth)
+        leaf += char(names[0].second.second), put_uleb(leaf, names[0].second.first), names = names.subspan(1);
     o += char(leaf.size()), o += leaf;
     usize count = o.size();
     o += '\0';
-    Vec<Pair<usize, Span<const Pair<String, u64>>>> children;
+    struct Child {
+        usize at, depth;
+        Span<const Exported> names;
+    };
+    Vec<Child> children;
     while (!names.empty()) {
-        char c = names[0].first[depth];
-        usize n = 1;
-        while (n < names.size() && names[n].first[depth] == c) ++n;
-        o += c, o += '\0', children.push_back({o.size(), names.first(n)}), put3(o, 0);
+        const String& first = names[0].first;
+        usize n = 1, end = depth + 1;
+        while (n < names.size() && names[n].first[depth] == first[depth]) ++n;
+        // (one edge for all that the names share: the loader takes at most 255 nodes in a row)
+        while (end < first.size() && end < names[n - 1].first.size() && first[end] == names[n - 1].first[end]) ++end;
+        o.append(first, depth, end - depth), o += '\0', children.push_back({o.size(), end, names.first(n)}), put3(o, 0);
         ++o[count], names = names.subspan(n);
     }
-    for (auto [at, group] : children) {
+    for (const Child& c : children) {
         String here;
-        put3(here, o.size()), o.replace(at, 3, here);
-        put_export_node(o, group, depth + 1);
+        put3(here, o.size()), o.replace(c.at, 3, here);
+        put_export_node(o, c.names, c.depth);
     }
 }
 
@@ -139,6 +169,10 @@ String signature(StringView file, StringView ident, u64 text_size, Vec<Array<u8,
 usize text_start(const LinkImage& img) { return (headers_size + img.code_align - 1) & ~usize(img.code_align - 1); }
 
 void write_executable(const char* path, LinkImage& img, IR::Module& m) {
+    Plugin::MachImage x;
+    if (Plugin::shared.on) Plugin::shared.plan(m, x);
+    const bool library = x.type != x.Program, named = x.type == x.Library;
+    const u64 image_base = library ? 0 : program_base;
     usize text_off = text_start(img);
     u64 text_addr = image_base + text_off;
     Vec<u8> glob_live(m.globals.size(), 0), str_live(m.strings.size(), 0);
@@ -169,24 +203,45 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
             if (at == libraries.end()) libraries.push_back(library);
         }
     }
+    if (Plugin::shared.on) Plugin::shared.live(m, glob_live, work);
     while (!work.empty())
         for (const auto& r : m.globals[take_back(work)].relocs)
             if (r.global_index >= 0 || r.string_index >= 0)
                 live(r.global_index < 0, r.global_index < 0 ? r.string_index : r.global_index);
 
-    enum : u8 { Text, Const, Data };
-    Vec<u8> place(m.globals.size(), Data);
+    enum : u16 { Text, Const, Data, Own };  // (Own + k: section k of the plugin's)
+    Vec<u16> place(m.globals.size(), Data);
     auto constant = [&](usize i) { place[i] = m.globals[i].relocs.empty() ? Text : Const; };
     for (usize i = 0; i < m.globals.size(); ++i)
         if (m.globals[i].readonly && !m.globals[i].zero && !m.globals[i].tls) constant(i);
     for (i32 g : m.const_pool) constant(usize(g));
+    for (usize i = 0; !x.sections.empty() && i < m.globals.size(); ++i)
+        if (const u32 k = Plugin::shared.section(m, i32(i))) {
+            const auto& s = x.sections[k - 1];
+            if (s.segment == x.Text && !m.globals[i].relocs.empty()) fatal("section '%s': nothing in __TEXT can hold an address", s.name.c_str());
+            place[i] = u16(Own + k - 1);
+        }
     Vec<u64> str_addr(m.strings.size(), 0), glob_addr(m.globals.size(), 0);
-    auto put_globals = [&](Bytes& to, u8 where) {
+    auto put_globals = [&](Bytes& to, u16 where) {
         for (usize i = 0; i < m.globals.size(); ++i) {
             const auto& g = m.globals[i];
             if (g.zero || g.tls || !glob_live[i] || i32(i) == img.tcb || place[i] != where) continue;
             to.align(g.align);
             glob_addr[i] = to.put(g.data.data(), g.data.size());
+        }
+    };
+    struct Range { u64 from = 0, to = 0; u32 align = 8; };
+    Vec<Range> own(x.sections.size());
+    auto put_own = [&](Bytes& to, Plugin::MachImage::Segment segment) {
+        for (usize k = 0; k < own.size(); ++k) {
+            auto& s = x.sections[k];
+            if (s.segment != segment) continue;
+            for (usize i = 0; i < m.globals.size(); ++i)
+                if (place[i] == Own + k && glob_live[i]) own[k].align = max(own[k].align, m.globals[i].align);
+            to.align(own[k].align), own[k].from = to.end();
+            put_globals(to, u16(Own + k));
+            if (s.size) to.align(8), s.at = to.end(), to.data.resize(to.data.size() + s.size, 0);
+            own[k].to = to.end();
         }
     };
     u64 stubs = (text_addr + img.code_size + 15) & ~u64{15};
@@ -199,12 +254,21 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         if (fresh) ro.put(m.strings[i].c_str(), m.strings[i].size() + 1);
     }
     put_globals(ro, Text);
+    const u64 text_end = ro.end();
+    put_own(ro, x.Text);
     Bytes con{round_page(ro.end())};
     u64 got = con.addr;
     con.data.resize(imports.size() * 8, 0);
     put_globals(con, Const);
+    con.align(8);
+    const u64 init = con.end();
+    if (library) con.data.resize(con.data.size() + 8, 0);
+    put_own(con, x.Constant);
     Bytes data{round_page(con.end())};
     put_globals(data, Data);
+    data.align(8);
+    const u64 data_end = data.end();
+    put_own(data, x.Data);
     u32 tls_align = 64;
     for (usize i = 0; i < m.globals.size(); ++i)
         if (m.globals[i].tls && glob_live[i]) {
@@ -244,12 +308,17 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     Vec<u64> pointers;
     auto pointer = [&](u64 at, u64 v) { (at < data.addr ? con : data).set(at, v), pointers.push_back(at); };
     pointer(tcb, tcb);
+    if (library) pointer(init, text_addr + u64(m.main->text_pos));
     for (usize i = 0; i < m.globals.size(); ++i) {
         const auto& g = m.globals[i];
         if (g.zero || !glob_live[i]) continue;
         for (const auto& r : g.relocs) {
-            u64 v = (r.global_index >= 0 ? glob_addr[r.global_index]
-                                         : str_addr[r.string_index]) + u64(r.addend);
+            u64 v;
+            if (Plugin::function_pointers.on && r.global_index < 0 && r.string_index < 0) {
+                const i64 pos = Plugin::function_pointers.position(m, r.addend);
+                if (pos < 0) continue;  // (a null pointer, or a function of another file: the loader writes its address)
+                v = text_addr + u64(pos);
+            } else v = (r.global_index >= 0 ? glob_addr[r.global_index] : str_addr[r.string_index]) + u64(r.addend);
             pointer(glob_addr[i] + r.offset, v);
             if (g.tls) pointer(glob_addr[i] + r.offset + 64 + tls_init, v);
         }
@@ -314,8 +383,8 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     }
 
     Vec<Segment> segs;
-    auto off_of = [](u64 addr) { return addr - image_base; };
-    segs.push_back({.name = "__PAGEZERO", .vm_size = image_base});
+    auto off_of = [&](u64 addr) { return addr - image_base; };
+    if (!library) segs.push_back({.name = "__PAGEZERO", .vm_size = image_base});
     segs.push_back(
         {.name = "__TEXT",
          .addr = image_base,
@@ -326,12 +395,21 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     segs.back().sections = {
         {"__text", text_addr, img.code_size, text_off, u32(std::countr_zero(img.code_align)), 0x80000400},
         {"__stubs", stubs, ro.addr - stubs, off_of(stubs), 2, 0x80000400},
-        {"__const", ro.addr, ro.data.size(), off_of(ro.addr)}
+        {"__const", ro.addr, text_end - ro.addr, off_of(ro.addr)}
     };
+    auto add_own = [&](Plugin::MachImage::Segment segment) {
+        for (usize k = 0; k < own.size(); ++k)
+            if (const auto& s = x.sections[k]; s.segment == segment && own[k].to > own[k].from)
+                segs.back().sections.push_back({s.name, own[k].from, own[k].to - own[k].from, off_of(own[k].from),
+                                                u32(std::countr_zero(own[k].align)), s.type});
+    };
+    add_own(x.Text);
     segs.push_back(
         {"__DATA_CONST", con.addr, data.addr - con.addr, off_of(con.addr), data.addr - con.addr, 3, 0x10, {}}
     );
-    segs.back().sections = {{"__const", con.addr, con.data.size(), off_of(con.addr), 3}};
+    segs.back().sections = {{"__const", con.addr, init - con.addr, off_of(con.addr), 3}};
+    if (library) segs.back().sections.push_back({"__mod_init_func", init, 8, off_of(init), 3, 9});
+    add_own(x.Constant);
     segs.push_back(
         {"__DATA",
          data.addr,
@@ -342,9 +420,15 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
          0,
          {}}
     );
-    segs.back().sections = {
-        {"__data", data.addr, data.data.size(), off_of(data.addr), 3}, {"__bss", data.end(), bss - data.end(), 0, 0, 1}
-    };
+    segs.back().sections = {{"__data", data.addr, data.data.size(), off_of(data.addr), 3}};
+    add_own(x.Data);
+    if (auto& s = segs.back().sections; s.size() > 1 || (Plugin::shared.on && tls_size)) {
+        s[0].size = data_end - data.addr;
+        if (tls_size)
+            s.push_back({"__thread_data", tls_start, tls_size, off_of(tls_start), u32(std::countr_zero(tls_align)), 0x11});
+        s.push_back({"__ftl", tcb, data.end() - tcb, off_of(tcb), 3});
+    }
+    segs.back().sections.push_back({"__bss", data.end(), bss - data.end(), 0, 0, 1});
     u64 vm_end = round_page(bss);
     String file;
     file.reserve(segs.back().off + segs.back().size + (1 << 16));
@@ -378,7 +462,15 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         append_shown_name(shown, name);
         symbol(shown, 0x0e, section, 0, addr), ++n_local;
     };
-    enum : u8 { InText = 1, InTextConst = 3, InDataConst = 4, InData = 5, InBss = 6 };
+    enum : u8 { InText = 1, InTextConst = 3 };
+    auto section_at = [&](u64 at) {
+        u8 in = 0;
+        for (const Segment& s : segs)
+            for (const Section& part : s.sections) in += part.addr <= at && s.addr <= at;
+        return in;
+    };
+    const u8 InDataConst = u8(segs.end()[-3].sections.size() + 1),
+             InData = u8(InDataConst + segs.end()[-2].sections.size()), InBss = u8(InData + segs.back().sections.size() - 1);
     if (img.debug || img.symbols || debug_env().syms)
         for (const Function* f : m.funcs)
             if (f->text_pos >= 0) local(f->name, InText, text_addr + u64(f->text_pos));
@@ -391,14 +483,30 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
                 g.zero                  ? InBss
                     : place[i] == Text  ? InTextConst
                     : place[i] == Const ? InDataConst
-                                        : InData,
+                    : place[i] == Data  ? InData
+                                        : section_at(glob_addr[i]),
                 glob_addr[i]
             );
         }
+    if (Plugin::shared.on) {
+        x.text = text_addr, x.tls_start = tls_start, x.at = &glob_addr, x.live = &glob_live;
+        x.bytes = [&](u64 at) { return reinterpret_cast<u8*>(file.data()) + off_of(at); };
+        Plugin::shared.fill(m, x);
+    }
+    for (const auto& e : x.exports) symbol(e.symbol, 0x0f, section_at(e.at), e.weak ? 0x80 : 0, e.at);
     for (const Import& i : imports) symbol(i.symbol, 1, 0, u16(i.library << 8), 0);
-    Vec<Pair<String, u64>> exported;
+    u32 n_imports = u32(imports.size());
+    UnorderedSet<StringView> listed;
+    for (const Import& i : imports) listed.insert(i.symbol);
+    for (const auto& b : x.binds) {
+        if (b.library == x.Self || !listed.insert(b.symbol).second) continue;
+        const usize from = b.library == x.Any ? 0xfe : b.library == x.System ? 1 : libraries.size() + 1 + usize(b.library);
+        symbol(b.symbol, 1, 0, u16(from << 8 | (b.optional ? 0x40 : 0) | (b.weak ? 0x80 : 0)), 0), ++n_imports;
+    }
+    Vec<Exported> exported;
     for (const auto& [f, name] : m.host_exports)
-        exported.push_back({"_" + name, text_off + u64(f->text_pos)});
+        exported.push_back({"_" + name, {text_off + u64(f->text_pos), 0}});
+    for (const auto& e : x.exports) exported.push_back({e.symbol, {e.at - image_base, u8(e.thread_local_ | e.weak << 2)}});
     sort(exported);
     String exports;
     if (!exported.empty()) put_export_node(exports, exported, 0);
@@ -425,8 +533,13 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         file += s;
         return u32(file.size() - s.size());
     };
-    String rebase = rebase_opcodes(pointers, segs), bind = bind_opcodes(imports, 2, 0);
-    u32 rebase_off = blob(rebase), bind_off = blob(bind), exports_off = exports.empty() ? 0 : blob(exports),
+    String rebase = rebase_opcodes(pointers, segs),
+        bind = bind_opcodes(imports, library ? 1 : 2, 0, x, libraries.size() + 1, segs);
+    Vec<const Plugin::MachImage::Bind*> shared;
+    for (const auto& b : x.binds)
+        if (b.weak) shared.push_back(&b);
+    String weak = shared.empty() ? "" : weak_opcodes(shared, segs);
+    u32 rebase_off = blob(rebase), bind_off = blob(bind), weak_off = weak.empty() ? 0 : blob(weak), exports_off = exports.empty() ? 0 : blob(exports),
         sym_off = blob(symbols), str_off = blob(strings);
     file.append((16 - file.size() % 16) % 16, '\0');
     String ident(StringView(path).substr(StringView(path).rfind('/') + 1));
@@ -436,30 +549,41 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
 
     String lc;
     for (const Segment& s : segs) put_segment(lc, s);
-    u32 n_imports = u32(imports.size());
+    u32 n_exports = u32(x.exports.size());
     auto words = [&](InitList<u32> l) {
         for (u32 v : l) put_le(lc, v);
     };
     words(
-        {0x80000022, 48, rebase_off, u32((rebase.size() + 7) & ~7ull), bind_off, u32((bind.size() + 7) & ~7ull), 0, 0, 0,
-         0, exports_off, u32((exports.size() + 7) & ~7ull)}
+        {0x80000022, 48, rebase_off, u32((rebase.size() + 7) & ~7ull), bind_off, u32((bind.size() + 7) & ~7ull), weak_off,
+         u32((weak.size() + 7) & ~7ull), 0, 0, exports_off, u32((exports.size() + 7) & ~7ull)}
     );
-    words({2, 24, sym_off, n_local + n_imports, str_off, u32(strings.size())});
-    words({0xb, 80, 0, n_local, n_local, 0, n_local, n_imports, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
-    put_string_command(lc, 0xe, {}, "/usr/lib/dyld");
+    words({2, 24, sym_off, n_local + n_exports + n_imports, str_off, u32(strings.size())});
+    words(
+        {0xb, 80, 0, n_local, n_local, n_exports, n_local + n_exports, n_imports, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+    );
+    if (named) put_string_command(lc, 0xd, {1, x.version, x.compatible}, x.name);
+    if (!library) put_string_command(lc, 0xe, {}, "/usr/lib/dyld");
     usize uuid = 32 + lc.size() + 8;
     words({0x1b, 24, 0, 0, 0, 0});
     words({0x32, 24, 1, min_macos, sdk_macos, 0});
-    words({0x80000028, 24, u32(text_off), 0, 0, 0});
+    if (!library) words({0x80000028, 24, u32(text_off), 0, 0, 0});
     for (StringView l : libraries)
         put_string_command(
             lc, 0xc, {2, 0x10000, 0x10000},
             l.contains('/') ? String(l) : "/System/Library/Frameworks/" + String(l) + ".framework/" + String(l)
         );
+    for (const auto& [name, command] : x.libraries) put_string_command(lc, command, {2, 0x10000, 0x10000}, name);
+    for (const String& p : x.run_paths) put_string_command(lc, 0x8000001c, {}, p);
     words({0x1d, 16, u32(sign_off), u32(sign_size)});
-    u32 n_commands = u32(segs.size() + libraries.size()) + 8;
+    u32 n_commands = u32(segs.size() + libraries.size() + x.libraries.size() + x.run_paths.size()) + 6 + named + 2 * !library;
+    u32 flags = library ? 0x100085 : 0x200085;
+    if (any_of(x.binds, [&](const auto& b) { return b.library == x.Any; })) flags &= ~1u;  // (not all names are known)
+    if (Plugin::shared.on && tls_size) flags |= 0x800000;
+    if (any_of(x.libraries, [](const auto& l) { return l.command == 0x8000001f; })) flags &= ~0x100000u;
+    if (!shared.empty()) flags |= 0x10000;
+    if (any_of(x.exports, [](const auto& e) { return e.weak; })) flags |= 0x8000;
     String head;
-    for (u32 v : {0xfeedfacfu, 0x0100000cu, 0u, 2u, n_commands, u32(lc.size()), 0x200085u, 0u})
+    for (u32 v : {0xfeedfacfu, 0x0100000cu, 0u, u32(x.type), n_commands, u32(lc.size()), flags, 0u})
         put_le(head, v);
     head += lc;
     if (head.size() > headers_size) fatal("internal: the Mach-O load commands take %zu bytes", head.size());

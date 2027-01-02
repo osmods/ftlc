@@ -164,7 +164,8 @@ struct ElfObject {
                 continue;
             }
             define(n, code(f->text_pos), Elf::Func, static_cast<const FuncCode*>(f->code)->a.code.size());
-            if (ext(m).weak.contains(n) && !ext(m).hidden.contains(n)) replaceable.emplace(f, n);
+            // (another file's whole-object destructor can't be asked to leave the virtual bases alone)
+            if (ext(m).weak.contains(n) && !ext(m).hidden.contains(n) && !ext(m).two_in_one.contains(n)) replaceable.emplace(f, n);
         }
         if (m.main) start_function("_ftlx_init", m.main);
         for (const auto& [n, g] : ext(m).var_exports)

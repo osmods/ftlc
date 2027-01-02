@@ -3281,7 +3281,8 @@ bool Parser::starts_decl() {
         return true;
     if (spec && cxx() && peek(1).kind == Tok::LParen
         && (is_ident(S_decltype) || is_ident(S___remove_cv) || is_ident(S___remove_reference) || is_ident(S___remove_cvref)
-            || is_ident(S___remove_pointer) || is_ident(S___underlying_type))) {
+            || is_ident(S___remove_pointer) || is_ident(S___remove_extent) || is_ident(S___remove_all_extents) || is_ident(S___decay) || is_ident(S___add_pointer) || is_ident(S___add_lvalue_reference)
+            || is_ident(S___add_rvalue_reference) || is_ident(S___underlying_type))) {
         usize k = paren_close(1) + 1;
         for (bool named = false;;) {
             if (peek(k).kind == Tok::ColonColon && peek(k + 1).kind == Tok::Ident) {

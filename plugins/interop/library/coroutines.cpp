@@ -1,6 +1,6 @@
 // g++'s coroutine handles on FTLC's coroutines. A handle's address is that of two words in front of the promise: the functions that
 // resume (null: it is done) and destroy. So FTLC's coroutine gets a promise that has them in front of the program's.
-// This is in front of every program with coroutines. "std" is FTLC's here. FTLC writes __ftl_co_run for a coroutine and
+// This is in front of every file with coroutines. "std" is FTLC's here. FTLC writes __ftl_co_run for a coroutine and
 // __ftl_co_suspend_on for co_await, and takes these instead of its library's, as the program's own functions come first.
 // (static: other files' coroutines need their own copy, as the state of FTLC's coroutines is each file's own.)
 namespace Ftl {
@@ -78,11 +78,11 @@ template <class P> struct __ftlx_co_promise {
   }
 };
 // What the compiler writes for co_await and for a coroutine.
-template <class P, class A> void __ftl_co_suspend_on(void* hp, P& p, A& a) {
+template <class P, class A> static void __ftl_co_suspend_on(void* hp, P& p, A& a) {
   __ftlx_co_awaiter<P, A> by{a, (char*)hp + std::__ftl_co_poff<__ftlx_co_promise<P>>};
   std::__ftl_co_suspend_on(hp, p, by);
 }
-template <class R, class P, class M, class... A> R __ftl_co_run(M&& mk, A&... a) {
+template <class R, class P, class M, class... A> static R __ftl_co_run(M&& mk, A&... a) {
   auto make = [&]() {
     return [body = mk()](__ftlx_co_promise<P>& pr, __ftl_co_hdr* h) mutable -> void {
       body(pr.p, h);
@@ -94,10 +94,14 @@ template <class R, class P, class M, class... A> R __ftl_co_run(M&& mk, A&... a)
 )";
 
 void PluginParser::add_coroutines(LexResult& lx, usize from) {
+    const u32 file_end = interner().intern("__ftl_tu_end");
     LexResult own;
     lex(gnu_coroutines, own);
     own.tokens.pop_back();  // (the end)
-    for (Token& t : own.tokens) t.line = lx.tokens[from].line, t.col = lx.tokens[from].col;
+    // (the line of the file's end: one of a header that comes first would count as not seen yet)
+    usize end = from;
+    while (end + 1 < lx.tokens.size() && !(lx.tokens[end].kind == Tok::Ident && lx.tokens[end].sym == file_end)) ++end;
+    for (Token& t : own.tokens) t.line = lx.tokens[end].line, t.col = lx.tokens[end].col;
     lx.tokens.insert(lx.tokens.begin() + from, own.tokens.begin(), own.tokens.end());
     lx.marks.begin = lx.marks.end = 0, lx.marks.words = LexResult::WordsAll;
     for (auto& p : lx.plugin_uses)

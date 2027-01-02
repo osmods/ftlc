@@ -1051,14 +1051,21 @@ bool Parser::alias_thunk(Func* af, Func* tf, bool any_type) {
         af->params.push_back(v);
         af->locals.push_back(v);
     }
+    const bool variadic = at->variadic && tt->variadic;
     SavedState st = save();
     InFunc in_af(*this, af);
     ret_slot_ = nullptr;
     push_scope();
     Vec<Expr*> given;
     for (Var* v : af->params) given.push_back(var_ref(v, loc));
+    if (variadic) {  // hands on the caller's arguments behind the '...'
+        af->va = new_var(interner().intern("__ftl_va"), ptr(char_type));
+        af->params.push_back(af->va);
+        af->locals.push_back(af->va);
+    }
     Vec<Expr*> args = abi_args(tt->params, 0, given, loc);
     Expr* c = call(tf, args, loc);
+    if (variadic) c->args().back() = var_ref(af->va, loc);
     if (at->base->kind == TypeKind::Void) af->body = block_of({expr_stmt(c, loc), return_of(nullptr, loc)}, loc);
     else af->body = block_of({return_of(abi_result(c, at->base, loc), loc)}, loc);
     pop_scope();
