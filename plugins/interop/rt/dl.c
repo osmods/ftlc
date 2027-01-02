@@ -111,6 +111,18 @@ static struct __ftl_x_sym* __ftl_x_find(struct __ftl_x_mod* m, const char* name)
     if (m->syms[i].section && m->syms[i].info >> 4 && !strcmp(m->strs + m->syms[i].name, name)) return &m->syms[i];
   return 0;
 }
+// How many symbols m has: only the hash tables say it. gcc's libraries mostly have just the GNU one; its last chain ends with the last symbol.
+static unsigned int __ftl_x_symbols(struct __ftl_x_mod* m) {
+  if (m->hash) return m->hash[1];
+  if (!m->gnu) return 0;
+  unsigned int *g = m->gnu, nb = g[0], first = g[1], last = 0;
+  unsigned int *buckets = (unsigned int*)((unsigned long*)(g + 4) + g[2]), *chain = buckets + nb;
+  for (unsigned int k = 0; k < nb; k++)
+    if (buckets[k] > last) last = buckets[k];
+  if (last < first) return first;
+  while (!(chain[last - first] & 1)) last++;
+  return last + 1;
+}
 // In m and the libraries it needs, nearest first.
 static struct __ftl_x_sym* __ftl_x_find_in(
     struct __ftl_x_mod* m, const char* name, struct __ftl_x_mod** where, int walk) {
@@ -614,12 +626,12 @@ int __ftl_x_dladdr(const void* addr, Dl_info* info) {
     info->dli_fbase = m->low;
     info->dli_sname = 0;
     info->dli_saddr = 0;
-    // (without a sysv hash table the number of symbols is not known)
-    unsigned int n = m->hash ? m->hash[1] : 0;
+    unsigned int n = __ftl_x_symbols(m);
     for (unsigned int k = 1; k < n; k++) {
       struct __ftl_x_sym* s = &m->syms[k];
       char* v = m->base + s->value;
-      if (s->section && (s->info & 15) != 6 && v <= a && v > (char*)info->dli_saddr)
+      if (s->section && s->info >> 4 && (s->info & 15) != 6 && v <= a && v > (char*)info->dli_saddr &&
+          (a < v + s->size || (a == v && !s->size)))
           info->dli_sname = m->strs + s->name, info->dli_saddr = v;
     }
     return 1;
