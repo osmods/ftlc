@@ -119,7 +119,7 @@ struct ForeignLink {
     void choose_groups(Input& in) {
         const Elf& e = *in.elf;
         in.places.resize(e.sections.size());
-        // (of ftlc's files the link's main calls the start functions)
+        // (of ftlc's files the link's main calls the start functions: object_link/link.cpp)
         for (usize k = 0; k < e.sections.size(); ++k)
             if (in.object->number >= 0 && e.sections[k].type == Elf::InitArray) in.places[k].twice = true;
         for (const Elf::Section& s : e.sections) {
@@ -608,7 +608,8 @@ struct ForeignLink {
         }
     }
 
-    // A library from ftlc's files: the link's source has functions of its own for what the loader calls by these names.
+    // A library from ftlc's files: the link's source (object_link/link.cpp) has functions of its own for what the
+    // loader calls by these names.
     void start_functions() {
         for (const char* what : {"std_init", "tls_init", "tls_fini"}) {
             const String own = "_ftlx_link_" + String(what);

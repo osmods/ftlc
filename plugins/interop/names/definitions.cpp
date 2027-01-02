@@ -17,8 +17,10 @@ static String versioned(String s) { return s + form_suffix(); }
 String PluginParser::cxx_name(Func* f, bool library) {
     if (Ftlx::itanium && cxx() && !f->link) {
         String s = gnu_symbol(f);
-        // Clang has no whole-object constructor of an abstract class.
-        if (String twin = offers(s) ? String() : gnu_twin(f); !twin.empty() && offers(twin)) return twin;
+        // Clang has no whole-object constructor of an abstract class, and its whole-object destructor is a trap.
+        const bool part = !f->body && f->cls && f->cls->is_struct() && (f->is_ctor || f->method == S_dtor) && first_pure(f->cls);
+        if (String twin = offers(s) && !part ? String() : gnu_twin(f); !twin.empty() && (offers(twin) || (part && Ftlx::dyn.unit)))
+            return twin;
         if (!s.empty()) return s;
     }
     return linking_name(f, library);

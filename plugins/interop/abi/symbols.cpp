@@ -555,6 +555,7 @@ Func* PluginParser::gnu_part(Func* f) {
     ps.insert(ps.begin() + 1, long_type);
     Func* h = internal_func(interner().intern("__ftlx_part<" + gnu_symbol(f, '2') + ">"), void_type, ps);
     h->hidden = 1;
+    ext().two_in_one.insert(gnu_symbol(f));
     Override in_h(fn_, h);
     Vec<Expr*> args;
     for (usize i = 0; i < h->params.size(); ++i)

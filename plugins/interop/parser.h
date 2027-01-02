@@ -391,6 +391,7 @@ struct PluginParser : Parser {
     Expr* std_ordering_in(Expr* e);
     bool own_library(const Entry* e) const;
     Expr* std_handle(SrcLoc loc);
+    void unit_inline();  // objects/unit.cpp
     Func* library_builtin(StringView name, SrcLoc loc) {
         if (name.starts_with("coro_")) return rt_func("__ftl_x_" + String(name));
         // (the C function itself, also where the library's header put overloads beside it)

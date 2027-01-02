@@ -40,9 +40,14 @@
 //   library/options.cpp                      Where g++'s headers and libraries are.
 //   library_exceptions/throw.cpp             Exceptions that are g++'s own objects, through frames of both compilers.
 //   objects/object.h                         The encoding of .o files with machine code.
+//   objects/object.cpp                       What of a module belongs in its .o file.
+//   objects/elf.cpp                          Writes the .o file.
+//   objects/options.cpp                      The option -c -fobject-code.
+//   objects/unit.cpp                         What a .o file offers to the others.
 //   objects/executable.cpp                   With all machine code made: the .o file, or the link with those of others.
 //   object_link/foreign.h                    Reads .o and .a files of other compilers.
 //   object_link/foreign.cpp                  Links them: their data and code become parts of the program.
+//   object_link/link.cpp                     Links .o files of FTLC's own, or those that have the program's main.
 //   object_link/options.cpp                  .o and .a files on the command line.
 //   rt/                                      What is added to FTLC's C runtime.
 
@@ -74,10 +79,12 @@
 #include "interop/library_exceptions/throw.cpp"
 #include "interop/library/coroutines.cpp"
 #include "interop/library/macros.cpp"
+#include "interop/objects/unit.cpp"
 #include "interop/shared/lower.cpp"
 #include "interop/shared/elf.cpp"
 #include "interop/driver/driver.cpp"
 #include "interop/objects/executable.cpp"
+#include "interop/object_link/link.cpp"
 
 namespace Ftl {
 namespace {
@@ -193,6 +200,22 @@ constexpr Plugin::Hooks interop_hooks = {
         .thread_object = [](Parser& p, SrcLoc loc) { return P::of(p).thread_object(loc); },
         .address = [](IR::Lowerer& l, i64 id) { return static_cast<IR::PluginLowerer&>(l).outside_addr(id); },
         .live = Backend::mark_kept,
+        .thread_local_call = [](Backend::FuncGen& g, const IR::Inst* i) {
+            return static_cast<Backend::PluginFuncGen&>(g).tls_call(i);
+        },
+        .stays_call = [](const Backend::FuncGen& g, const IR::Inst* i) {
+            return static_cast<const Backend::PluginFuncGen&>(g).tls_address(i);
+        },
+    },
+    .objects = {
+        .write = Backend::PluginExecutable::object,
+    },
+    .object_link = {
+        .on = true,
+        .files = [](Options& o, const std::function<int(const char*, const std::function<int()>&)>& forked,
+                int& status) {
+            return has_objects(o) && (status = link_objects(o, forked), true);
+        },
     },
     .names = {
         .type = [](Parser& p, const Type* t, StructDef* owner, u32 name, bool alias) {

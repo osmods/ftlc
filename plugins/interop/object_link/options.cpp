@@ -19,11 +19,7 @@ bool read_object(const String& path) {
         d.from_ftlc |= !e.info().empty();
         for (const Ftl::Ftlx::Elf::Symbol& s : e.symbols)
             if (s.bind == Ftl::Ftlx::Elf::Local || s.name.empty()) continue;
-            else if (s.section && s.name == "_ftlx_main")
-                Ftl::fatal(
-                    "'%s' defines 'main': FTLC links other compilers' object files only into a program whose main it compiles",
-                    d.objects_of_others[k].path.c_str());
-            else if (s.section) lib.defines[String(s.name)];
+            else if (s.section) lib.defines[String(s.name)], d.main_in_object |= s.name == "_ftlx_main";
             else needs.insert(s.name);
     }
     lib.needs.assign(needs.begin(), needs.end());

@@ -7,7 +7,7 @@
 //   -fclass-tables            C++ classes, exceptions and names across files (on where libraries need it)
 //   -fabi=gnu                 classes and names as g++ and clang have them
 //   -stdlib=libstdc++         g++'s C++ library, its headers and libraries
-//   FILE.o, FILE.a            files of other compilers can be linked too
+//   -c -fobject-code          .o files with machine code; .o and .a files of other compilers can be linked too
 //   -rdynamic                 with one of the above: export the program's functions and the C runtime's
 #include "interop/shared/elf.cpp"
 
@@ -18,7 +18,7 @@ constexpr const char* system_lib_dirs[] = {
 
 struct LinkArgs {
     Vec<Pair<String, usize>> files;  // and how many sources stand before it
-    bool export_all = false;
+    bool export_all = false, object_code = false;
     Optional<bool> tables;
     bool own_abi = false;  // -fabi=ftlc stands there
     Vec<String> cxx_dirs;  // -stdlib=libstdc++: g++'s headers
@@ -38,6 +38,8 @@ void set_switches(const Ftl::Ftlx::Dynamic& d) {
     if (d.active()) Ftl::Ftlx::dynamic_image = true, Ftl::Plugin::whole.image_headers = Ftl::Backend::header_count;
 }
 
+#include "interop/objects/options.cpp"
+
 // Takes argv[i] (and what follows it) if it is one of ours.
 bool interop_option(Options& o, int, char** argv, int& i) {
     if (!Ftl::target_os_linux) return false;
@@ -53,7 +55,7 @@ bool interop_option(Options& o, int, char** argv, int& i) {
     if (a == "-fabi=gnu" || a == "-fabi=ftlc")
         return Ftl::Ftlx::itanium = a.ends_with("gnu"), link_args.own_abi = !Ftl::Ftlx::itanium, true;
     if (a.starts_with("-fabi=")) Ftl::fatal("%s: the choices are -fabi=ftlc (the default) and -fabi=gnu", a.data());
-    return std_option(o, a) || dyn_option(o, a) || libc_option(o, a);
+    return std_option(o, a) || object_option(o, a) || dyn_option(o, a) || libc_option(o, a);
 }
 
 // After all options are known: finds -lX as libX.so and settles the mode.
@@ -65,6 +67,7 @@ void link_inputs(Options& o) {
     if (o.compile_only || o.preprocess || o.syntax_only) {
         // (as gcc does: libraries and -shared matter when linking)
         d.shared = false;
+        if (o.compile_only && link_args.object_code) return unit_mode(o);
         return;
     }
     settle_own(d);
@@ -86,6 +89,8 @@ void link_inputs(Options& o) {
                 d.objects_of_others_last.push_back(a);
         if (String a = libgcc(); !a.empty()) d.objects_of_others_last.push_back(a);
     }
+    if (!d.objects_of_others.empty() && o.inputs.empty())
+        o.inputs.push_back(no_source), o.input_langs.push_back(o.lang);
     d.export_all = link_args.export_all && (o.link.fn_addresses || d.active());
     set_switches(d);
     if (d.active()) o.link.fn_addresses = true;

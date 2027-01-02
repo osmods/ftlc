@@ -28,6 +28,7 @@ The examples below call it `ftlc-plugins`. Without the options on this page it c
 | `-fabi=gnu` | C++ classes and names as g++ and clang have them |
 | `-stdlib=libstdc++` | The C++ library of the installed g++ |
 | `X.o`, `libX.a` | Links files made by other compilers |
+| `-c -fobject-code` | Writes `.o` files with machine code |
 
 ## Function pointers
 
@@ -273,5 +274,38 @@ gcc -O2 -c hypot3.c -o hypot3.o
 ftlc-plugins length.c hypot3.o -o length && ./length     # 7
 ```
 
-- `main` has to be in a source file that FTLC compiles.
 - Files compiled with `-flto` and 32-bit files are refused. For `-pie`, the files must be compiled for it too.
+
+## .o files with machine code
+
+FTLC's `-c` normally stores the source and compiles everything at the link. With `-fobject-code` the `.o` file has machine code, in the
+standard ELF format: after an edit, only that file is compiled again, and the link joins the results.
+
+```cpp
+// a.cpp
+#include <cstdio>
+int answer();
+int main() { std::printf("%d\n", answer()); }
+```
+
+```cpp
+// b.cpp
+int answer() { return 42; }
+```
+
+```sh
+ftlc-plugins -O2 -c -fobject-code a.cpp -o a.o
+ftlc-plugins -O2 -c -fobject-code b.cpp -o b.o
+ftlc-plugins a.o b.o -o answer && ./answer     # 42
+```
+
+With `--libc=system` other compilers can link the files too. For C++ that needs `-stdlib=libstdc++`, and g++ for the link:
+
+```sh
+ftlc-plugins --libc=system -c -fobject-code sum.c -o sum.o
+gcc use_sum.c sum.o -o use_sum && ./use_sum     # sum 6
+```
+
+- All files made by FTLC must come from the same version.
+- Nothing is inlined across files, so a program can be slower than one built whole.
+- Not together with `-nostdlib` or with a program's own `malloc` in a `.o` file. The files have no debug information.

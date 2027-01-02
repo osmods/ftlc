@@ -94,6 +94,7 @@ struct Dynamic {
     }
     bool foreign() const { return system || none; }  // printf is not the runtime's
     bool active() const { return shared || export_all || system || !libs.empty(); }
+    bool main_in_object = false;  // one of objects_of_others has it
     bool from_ftlc = false;       // one of them is by ftlc
     u64 objects_isa = 0;
 };
@@ -138,6 +139,7 @@ struct ProgramExt {
         hidden;  // exports of a .o file: others may define it too; stays in the program or library
     Vec<String> inside;  // of a .o file: functions of the C library that it calls and has compiled in
     UnorderedMap<const Var*, Func*> var_calls;  // errno: a function returns its address
+    UnorderedSet<String> two_in_one;  // whole-object constructors and destructors that are also the part's: gnu_part
     Func* tls_get_addr = nullptr;
     isize start = -1;  // index in fns of the program's entry
     Vec<String> ns_names;  // by StructDef::ns: "a::b::"
@@ -200,12 +202,14 @@ struct ModuleExt {
     Vec<Slot> slots;
     Vec<Pair<String, usize>> exports;
     Vec<Pair<String, i32>> var_exports;
-    UnorderedSet<String> weak, hidden, optional;
+    UnorderedSet<String> weak, hidden, optional, two_in_one;
     Vec<String> inside;
     UnorderedMap<i64, i32> var_slot;  // global -> the slot holding its address
     UnorderedMap<i64, i32> tls_slot;  // global -> its {module, offset} pair
     UnorderedMap<i64, Func*> var_call;
     Vec<i32> frames;  // globals in the form of .eh_frame
+    UnorderedSet<i32> tls_direct;  // {module, offset} of a thread-local that a program's link may reach without a call:
+                                   // direct_tls in object_link/foreign.cpp
     i32 slot0 = 0;
     i32 keep = -1;
     isize start = -1;

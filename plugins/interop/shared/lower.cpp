@@ -73,6 +73,7 @@ static void variables(Module& mod, const Program& prog) {
         i32 s = add_slot(mod, "__ftlx_var." + mod.globals[i].name, tls ? 16 : 8);
         (tls ? ext(mod).tls_slot : ext(mod).var_slot)[i64(i)] = s;
         if (tls) {
+            if (plain.contains(i64(i)) || Ftlx::dyn.system) ext(mod).tls_direct.insert(s);
             fill_slot(mod, s, 0, Slot::TlsModule, symbol, imported ? -1 : i32(i));
             fill_slot(mod, s, 8, Slot::TlsOffset, symbol, imported ? -1 : i32(i));
         } else {
@@ -130,7 +131,8 @@ static void module_data(Module& mod, Program& prog) {
     }
     if (Ftlx::dynamic_image) variables(mod, prog);
     ext(mod).start = x.start;
-    ext(mod).weak = x.weak, ext(mod).hidden = x.hidden;
+    ext(mod).weak = x.weak, ext(mod).hidden = x.hidden, ext(mod).two_in_one = x.two_in_one;
+    if (Ftlx::dyn.unit) ext(mod).inside = compiled_in(prog);
     if (x.start >= 0 && seen.insert(x.fns[usize(x.start)]).second) roots.push_back(x.fns[usize(x.start)]);
     for (const auto& [name, k] : x.exports) {
         ext(mod).exports.push_back({name, k});

@@ -585,6 +585,7 @@ bool PluginParser::prepare_module() {
         ext().fns[k] = entry ? entry_stub(f) : lets_exceptions_out(f) ? gnu_entry(f, k) : f;
         changed = true;
     }
+    if (Ftlx::dyn.unit) unit_inline();
     for (; ext().variadics_built_ < ext().variadics_.size(); ++ext().variadics_built_) {
         VariadicCall v = ext().variadics_[ext().variadics_built_];
         marshal_call(v.fn, v.sig, v.fn->hidden, v.fn->fp_id);
