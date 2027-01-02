@@ -56,16 +56,61 @@ struct PluginParser : Parser {
     usize fn_id(Func* f);
     Type* id_type(Func* f);
     Expr* fn_word(Func* f);
+    void note_global(Var* g);
+    void note_extern(Var* g, u32 ns);
     Func* find_runtime(StringView name);
     Var* fn_var(i64 id);
     void put_fn(Var* g, u32 off, i64 id);
+    bool c_named(const Func* f) const;
+    bool own_version(const Func* f) const;
+    void unit_name(const String& name, bool weak, bool hidden);
+    void import_function(Func* f, String symbol);
+    void import_address(Func* f, String symbol);
+    bool import_runtime();
+    void dynamic_start();
+    bool order_statics();
+    bool dynamic();
+    UnorderedSet<const Func*> stateful_functions(UnorderedSet<const Func*>* direct = nullptr) const;
+    Expr* call_outside(Func* f, Vec<Expr*>& args, SrcLoc loc);
+    bool defined_outside(const Func* f);
+    Type* outside_type(Func* f);
+    bool offers(StringView n);
+    static bool not_c_library(StringView n);
+    String symbol_of(const Func* f) const;
+    bool replace_runtime();
+    static void visibility(const LexResult& lx, usize from);
+    static bool is_replaced(StringView n);
     // What the parts above do: here as if there were none of it.
+    static String cxx_name(const Func*) { return {}; }
+    static bool everywhere(const Func*) { return false; }
+    static bool for_others(const Func*) { return false; }
+    static bool cxx_variables() { return false; }
+    static void touch_import(const String&) {}
+    static void touch_export(const String&) {}
+    static Func* init_std() { return nullptr; }
+    static bool can_raise(const Func*) { return true; }
+    static String gnu_twin(const Func*) { return {}; }
+    static void other_form(const Func*) {}
+    static bool is_split(const Func*) { return false; }
+    static Func* gnu_part(Func* f) { return f; }
+    static void gnu_import_split(const Func*) {}
+    static bool gnu_classes() { return false; }
     static bool gnu_member_slot(i64, i64&) { return false; }
     static bool lets_exceptions_out(const Func*) { return false; }
     static bool gnu_frame_table() { return false; }
     static Func* gnu_entry(Func* f, usize) { return f; }
     static Func* gnu_entry_common() { return nullptr; }
     static bool prepare_assigned() { return false; }
+    static bool system_variadic(const Func*) { return false; }
+    static void find_assigned() {}
+    static void own_check() {}
+    static void use_own_memory() {}
+    static void main_tls() {}
+    static bool thread_exit() { return false; }
+    static bool no_main() { return false; }
+    static bool no_libc() { return false; }
+    static bool system_entry() { return false; }
+    static bool use_system() { return false; }
     struct State : Ftlx::ProgramExt {
         UnorderedMap<const StructDef*, signed char> plain_copies_;
         UnorderedMap<Func*, Func*> rests_;
@@ -77,6 +122,13 @@ struct PluginParser : Parser {
         bool cursors_ = false, quiet_ = false;  // quiet_: calls that are being made don't throw
         Vec<Var*> fn_vars_;
         UnorderedSet<const Func*> plain_;
+        UnorderedSet<Var*> rt_vars_, user_vars_;
+        UnorderedSet<const Var*> weak_vars_;
+        Func* pop_ = nullptr;
+        Vec<Func*> kept_;
+        bool dynamic_started_ = false;
+        UnorderedSet<const void*> exported_;
+        UnorderedSet<String> wanted_, offered_;
         UnorderedMap<const Func*, Pair<usize, usize>>
             built_;  // of a dispatcher: how many functions and base classes it was made for, + 1
     };

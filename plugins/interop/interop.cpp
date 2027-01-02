@@ -1,5 +1,5 @@
 #pragma once
-// Function pointers that are addresses, so that code of other compilers and FTLC's can call each other.
+// Function pointers that are addresses, and shared libraries: code of other compilers and FTLC's in one process.
 // The table at the end says which function answers which of FTLC's hooks, by the topics of src/plugin/hooks.h.
 //
 // A directory for each topic of src/plugin/hooks.h, as far as it needs more than a line in that table:
@@ -9,7 +9,11 @@
 //   function_pointers/function_pointers.cpp  Calls through addresses, and functions that other code can call.
 //   function_pointers/static_data.cpp        Functions' addresses in static data, and the runtime's functions by name.
 //   shared/declared.cpp                      Notes the global variables that other files may share.
+//   shared/imports_exports.cpp               What a module imports and exports.
 //   shared/lower.cpp                         Where the code finds functions and variables of other files.
+//   shared/elf.cpp                           Writes what the system's loader needs: symbols, relocations, segments.
+//   shared/libraries.cpp                     Reads shared libraries and linker scripts.
+//   shared/public_names.inc                  The names of FTLC's C runtime that a program offers to its libraries.
 //   rt/                                      What is added to FTLC's C runtime.
 
 #include "interop/interop.h"
@@ -17,7 +21,9 @@
 #include "interop/shared/declared.cpp"
 #include "interop/function_pointers/static_data.cpp"
 #include "interop/function_pointers/function_pointers.cpp"
+#include "interop/shared/imports_exports.cpp"
 #include "interop/shared/lower.cpp"
+#include "interop/shared/elf.cpp"
 #include "interop/driver/driver.cpp"
 
 namespace Ftl {
@@ -28,22 +34,40 @@ using P = PluginParser;
 // Which topics are on (src/plugin/hooks.h), by the modes the command line asks for.
 void topics() {
     Plugin::function_pointers.on = Ftlx::fn_addresses;
+    Plugin::shared.on = Ftlx::dynamic_image;
+    Plugin::calls.on = Ftlx::fn_addresses || Ftlx::dyn.foreign();
 }
 
 constexpr Plugin::Hooks interop_hooks = {
     .driver = {
         .on = true,
         .option = interop_option,
+        .options = [](Options& o, i64) {
+            link_inputs(o);
+            topics();
+        },
         .flags = [](const LinkFlags& l) {
             check_flags(l);
             topics();
         },
+        .key = key_libraries,
+    },
+    .source = {
+        .on = true,
+        .tokens = [](LexResult& lx, usize from, bool) { P::visibility(lx, from); },
     },
     .whole = {
         .on = true,
         .finish = [](Parser& p) { return P::of(p).prepare_module(); },
         .globals = IR::module_data,
         .functions = IR::entries,
+        .image = [](const Backend::LinkImage& img, const IR::Module& m, const Plugin::Image& i,
+                const std::function<u8*(u64)>& at) {
+            if (Ftlx::dynamic_image) Backend::dynamic_segment(img, m, i, at);
+        },
+    },
+    .calls = {
+        .make = [](Parser& p, Func* f, Vec<Expr*>& args, SrcLoc loc) { return P::of(p).call_outside(f, args, loc); },
     },
     .function_pointers = {
         .put = [](Parser& p, Var* in, u32 offset, i64 id) { P::of(p).put_fn(in, offset, id); },
@@ -71,6 +95,14 @@ constexpr Plugin::Hooks interop_hooks = {
             const IR::Function* f = id < 0 ? nullptr : ext(m).fns[usize(id - Ftlx::first_fn)];
             return f ? f->text_pos : -1;
         },
+    },
+    .shared = {
+        .declared = [](Parser& p, Var* v, u32 ns, bool, bool local) {
+            local ? P::of(p).note_extern(v, ns) : P::of(p).note_global(v);
+        },
+        .elsewhere = [](Parser&, const Func*, StringView n) { return P::not_c_library(n); },
+        .address = [](IR::Lowerer& l, i64 id) { return static_cast<IR::PluginLowerer&>(l).outside_addr(id); },
+        .live = Backend::mark_kept,
     },
 };
 

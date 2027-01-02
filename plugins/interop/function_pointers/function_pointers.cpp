@@ -541,7 +541,7 @@ Expr* PluginParser::va_next(Expr* ap, Type* t, i64 step, SrcLoc loc) {
 
 // The runtime's printf and scanf walk over slots by hand: where cursors can reach them they turn one into slots first.
 bool PluginParser::formats() {
-    if (!ext().cursors_) return false;
+    if (!ext().cursors_ && !Ftlx::dynamic_image) return false;
     bool changed = false;
     SrcLoc loc{};
     for (const char* name : {"__ftl_vformat_out", "__ftl_vscan", "vsscanf"}) {
@@ -566,7 +566,8 @@ bool PluginParser::formats() {
 bool PluginParser::prepare_module() {
     bool assigned = prepare_assigned();
     if (!Ftlx::fn_addresses) return assigned;
-    bool changed = formats() | assigned;
+    bool changed = Ftlx::dyn.none && !Ftlx::dyn.shared ? no_main() : dynamic();
+    changed |= formats() | assigned;
     for (usize k = 0; k < func_by_id_.size(); ++k) {
         Func* f = func_by_id_[k];
         while (f->link) f = f->link;  // (a C and a C++ file declared it, each with its own types)

@@ -1,1 +1,4 @@
+dl.c
+glibc.c
+statics.c
 va.c
