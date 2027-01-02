@@ -345,6 +345,9 @@ bool PluginParser::gnu_symbol_type(Type* t, GnuSymbol& o) {
             [[fallthrough]];
         case TypeKind::Ref: {
             if (substitute_seen(o, key)) return true;
+            if (const Type* to = Types::pointee(t); to->is_struct())
+                if (auto it = ext().block_functions_.find(to->sd); it != ext().block_functions_.end())
+                    return o.r += "U13block_pointer", gnu_symbol_type(it->second, o) && done();
             o.r += t->kind == TypeKind::Ptr ? 'P' : t->rref ? 'O' : 'R';
             return gnu_symbol_type(Types::pointee(t), o) && done();
         }

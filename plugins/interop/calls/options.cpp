@@ -26,7 +26,7 @@ void system_headers(Options& o) {
     if (Ftl::Ftlx::apple) {
         dirs = {sdk() + "/usr/include"};
         o.predefs += "#define __LITTLE_ENDIAN__ 1\n";
-        return o.system_dirs.push_back(dirs[0]);
+        return o.system_dirs.push_back(dirs[0]), o.system_dirs.push_back(sdk() + "/System/Library/Frameworks");
     }
     const String root = "/usr/include", target = root + "/" + Ftl::Ftlx::machine_dir;
     if (!file_exists(root + "/features.h"))

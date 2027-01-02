@@ -8,13 +8,15 @@
 //   driver/driver.cpp                        The options, and which files and libraries the program is linked with.
 //   function_pointers/function_pointers.cpp  Calls through addresses, and functions that other code can call.
 //   function_pointers/static_data.cpp        Functions' addresses in static data, and the runtime's functions by name.
+//   function_pointers/blocks.cpp             The types of Apple's blocks.
 //   shared/declared.cpp                      Notes the global variables that other files may share.
 //   shared/imports_exports.cpp               What a module imports and exports.
 //   shared/lower.cpp                         Where the code finds functions and variables of other files.
 //   shared/elf.cpp                           Writes what the system's loader needs: symbols, relocations, segments.
 //   shared/macho.cpp                         The same for macOS: FTLC's writer writes it.
 //   shared/libraries.cpp                     Reads shared libraries and linker scripts.
-//   shared/dylib.cpp                         Reads macOS's libraries, and where Apple's SDK is.
+//   shared/apple.cpp                         macOS or iOS, and where Apple's SDK is.
+//   shared/dylib.cpp                         Reads macOS's libraries.
 //   shared/public_names.inc                  The names of FTLC's C runtime that a program offers to its libraries.
 //   calls/system.cpp                         The system's C library (--libc=system), or none (-nostdlib).
 //   calls/headers.cpp                        Its headers: a function they declare is the system's.
@@ -68,6 +70,7 @@
 #include "interop/function_pointers/x64.cpp"
 #endif
 #include "interop/function_pointers/function_pointers.cpp"
+#include "interop/function_pointers/blocks.cpp"
 #include "interop/shared/imports_exports.cpp"
 #include "interop/calls/system.cpp"
 #include "interop/calls/headers.cpp"
@@ -143,6 +146,7 @@ constexpr Plugin::Hooks interop_hooks = {
             P::visibility(lx, from, cxx);
             one_c_library(lx);
             if (Ftlx::other_std && cxx) P::rename_std(lx, from);
+            if (Ftlx::apple && Ftlx::dyn.system) P::blocks(lx, from);
         },
         .attribute = [](const LexResult& lx, StringView name, usize at) -> u32 {
             return Ftlx::itanium && (name == "abi_tag" || name == "__abi_tag__") ? P::abi_tag(lx, at) : 0;
@@ -151,6 +155,7 @@ constexpr Plugin::Hooks interop_hooks = {
             P::State& s = P::of(p).ext();
             (f ? s.fn_tags_[f] : sd ? s.class_tags_[sd] : s.ns_tags_[ns]) = v - 1;
         },
+        .pointer = [](Parser& p, Type* to) { return P::of(p).block_pointer(to); },
     },
     .whole = {
         .on = true,
@@ -352,6 +357,7 @@ constexpr Plugin::Hooks interop_hooks = {
         .unit = std_unit,
         .predefined = gnu_macros,
         .unseen = unseen_macro,
+        .header = [](const String& dir, StringView name) { return Ftlx::apple ? framework_header(dir, name) : String(); },
         .builtin_function = [](Parser& p, StringView name, SrcLoc loc) { return P::of(p).library_builtin(name, loc); },
         .owns = [](const Parser& p, const Entry* e) { return static_cast<const P&>(p).own_library(e); },
         .beside = [](Parser& p, Func* f, const Entry& was) { return P::of(p).beside_library(f, was); },

@@ -1,7 +1,8 @@
 # Working with other compilers' code
 
 The plugin `plugins/interop` lets programs built with FTLC work together with code from gcc, g++ and clang. It is for Linux on x86-64 and
-ARM64, and for macOS on ARM64. The page describes Linux; what differs [on ARM64](#arm64) and [on macOS](#macos) is at the end.
+ARM64, for macOS on ARM64, and for iOS. The page describes Linux; what differs [on ARM64](#arm64), [on macOS](#macos) and [for iOS](#ios) is
+at the end.
 FTLC's own way to open a library while a program runs, `-fdlopen`, is described in [shared libraries](shared-libraries.md). It can't be
 combined with the options here; the compiler says so.
 
@@ -352,3 +353,30 @@ clang++ -std=c++20 count.cpp ./libwords.dylib -o count && ./count     # 3 words,
 - Objects at file scope with constructors: those of other compilers' `.o` files are constructed before those of FTLC's sources, whatever
   their order on the command line.
 - `long double` is the same as `double` for all compilers there, so its limits on ARM64 Linux don't exist.
+- `-framework NAME`, `-F DIR` and `-iframework DIR` work as with clang, and so do `-target arm64-apple-macosX.Y`, `-mmacosx-version-min=X.Y`
+  and `-isysroot DIR` or `$SDKROOT`.
+- Apple's headers declare functions that take blocks. FTLC reads the types of blocks, `void (^name)(int)`, so such functions can be called with
+  a null pointer or with a block from other code. It can't compile a block (`^{ ... }`) or call one.
+
+## iOS
+
+On a Mac with Xcode, the plugin also compiles for iPhones and for Xcode's simulator. The options are clang's: `-target arm64-apple-ios17.0` or
+`-target arm64-apple-ios17.0-simulator`, or the SDK, with `-isysroot DIR` or `$SDKROOT`. Everything of [macOS](#macos) applies.
+
+```sh
+ftlc-plugins -target arm64-apple-ios17.0-simulator hello.cpp -framework CoreFoundation -o hello
+xcrun simctl spawn booted ./hello
+```
+
+Xcode builds an app with it when its C and C++ files are to be compiled by `ftlc-plugins`. clang still calls Apple's linker, and Xcode does
+the rest: storyboards, `Info.plist` and signing.
+
+```sh
+xcodebuild -scheme App -destination 'generic/platform=iOS Simulator' ARCHS=arm64 \
+    CC=$PWD/ftlc-plugins CPLUSPLUS=$PWD/ftlc-plugins LD=clang LDPLUSPLUS=clang++ OTHER_CFLAGS=-Wno-unknown-warning-option
+```
+
+- The system's libraries are always used, and `-c` always writes machine code, as Apple's linker reads the files.
+- Xcode's header maps are read. Its options for modules, for its index and for the form of messages are accepted and change nothing.
+- Objective-C and Swift files still need their own compilers. `CC` and `CPLUSPLUS` are for all files of a target, so the C++ code of an app that
+  has both belongs in a target of its own.
