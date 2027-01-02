@@ -11,7 +11,7 @@ sh plugins/build.sh
 bash plugins/hook-tests/run.sh
 ```
 
-The last line gives the result: `99 runs, 0 failed` (on macOS 97). `run.sh words.cpp` runs the cases of one file. `FTLC=path` names another compiler
+The last line gives the result: `101 runs, 0 failed` (on macOS 99). `run.sh words.cpp` runs the cases of one file. `FTLC=path` names another compiler
 than `./ftlc-plugins`; it has to be built with this plugin and no other that has hooks. With `SYSTEM=windows` only the cases for Windows
 run, also elsewhere with a compiler that makes Windows programs: they end before the program would start.
 

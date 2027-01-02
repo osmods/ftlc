@@ -173,6 +173,7 @@ FTLC_TOPIC Driver driver;
 struct Source {
     bool on = false;
     Hook<void(LexResult&, usize from, bool cxx)> tokens;                           // before attributes are taken out
+    Hook<String(StringView spelling)> number;  // how FTLC writes a number with a suffix it may not know, or ""
     Hook<u32(const LexResult&, StringView name, usize at)> attribute;              // a word in an attribute: its value, or 0
     Hook<void(Parser&, const Func*, const StructDef*, u32 ns, u32 value)> attributed;  // what has it: one of the three
     Must<Ftl::Type*(Parser&, Ftl::Type* to)> pointer;  // what a '*' in a declaration makes of 'to', if 'tokens' set its suffix
@@ -379,6 +380,7 @@ struct Library {
     Must<void(Preprocessor&)> predefined;                              // its predefined macros
     Hook<bool(const Preprocessor&, u32 name)> unseen;                  // #ifdef finds no such macro here, though there is one
     Hook<String(const String& dir, StringView name)> header;           // another path in dir where <name> can be, or ""
+    Hook<StringView(const String& path)> text;                         // what is read in place of that header's file, or ""
     Must<Func*(Parser&, StringView name, SrcLoc)> builtin_function;    // what a builtin calls, or null
     Must<bool(const Parser&, const Entry*)> owns;                      // a name is FTLC's library's
     Must<Func*(Parser&, Func*, const Entry& was)> beside;              // the program has a function of that name too
