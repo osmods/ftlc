@@ -83,3 +83,23 @@ struct C {
     virtual void f() {}
 };
 int main(int, char** argv) { return typeid(*(C*)argv) == typeid(int); }
+//: --on=library_exceptions --stop=library_exceptions.bad_cast
+//= library_exceptions.bad_cast
+struct C {
+    virtual void f() {}
+};
+struct D : C {};
+int main() {
+    C c;
+    return &dynamic_cast<D&>(c) == &c;
+}
+//: --on=library --hook=library.unseen
+//= library.unseen
+#ifdef HOOKED
+int main() { return 1; }
+#else
+int main() {}
+#endif
+//: --on=library --on=library.c_only
+#include <cstdlib>
+int main() { return std::abs(-3) - 3; }
