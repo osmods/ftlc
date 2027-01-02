@@ -1049,6 +1049,11 @@ bool Parser::run_static_inits() {
             define_static_members(d.cls, d.def);
             continue;
         }
+        if (d.failed) {
+            deferred_static_inits_[i].g = d.g;
+            init_failed_static(d.g);
+            continue;
+        }
         SavedState s = enter_template(d.cls->sd->tmpl ? d.cls->sd->tmpl->ns : 0);
         enter_class_scope(d.cls);
         cur_class_ = d.cls;
@@ -1073,6 +1078,34 @@ bool Parser::run_static_inits() {
     }
     if (--nesting == 0 && any) erase_if(deferred_static_inits_, [](const DeferredStaticInit& d) { return !d.g; });
     return any;
+}
+
+void Parser::init_failed_static(const Var* v) {
+    auto it = std::ranges::find_if(deferred_static_inits_, [&](const DeferredStaticInit& d) { return d.g == v && d.failed; });
+    if (it == deferred_static_inits_.end()) return;
+    const DeferredStaticInit d = *it;
+    for (DeferredStaticInit& x : deferred_static_inits_)  // (now: what it calls may name the member too)
+        if (x.g == d.g) x.g = nullptr;
+    SavedState s = enter_template(d.cls->sd->tmpl ? d.cls->sd->tmpl->ns : 0);
+    enter_class_scope(d.cls);
+    cur_class_ = d.cls;
+    this_var_ = nullptr;
+    fn_ = global_init_func();
+    const usize mark = temps_.size();
+    pos_ = d.pos;
+    accept(Tok::Assign);
+    Expr* init = initializer();
+    Type* const t = d.g->ty = complete_array(d.g->ty, init);
+    d.g->data().assign(t->size, 0);
+    Expr* c = t->is_class() ? init_object(d.g, init, d.loc)
+        : t->kind == TypeKind::Array ? elementwise_init(var_ref(d.g, d.loc), check_init(t, init), d.loc)
+                                     : assign(var_ref(d.g, d.loc), cast(rvalue(init), t));
+    if (!c) fatal(d.loc, "cannot initialize the static member '{}'", String(interner().name(d.g->name)));
+    if (const_eval_into(d.g, c, d.g->data())) d.g->has_init = d.g->const_agg = true;
+    else push_static_init(d.g, c, d.loc, true, true);
+    global_temps(mark, d.loc);
+    pop_scope();
+    restore(s);
 }
 
 bool Parser::use_crtp_members() {
@@ -1468,6 +1501,7 @@ Expr* Parser::static_member(Type* cls, u32 name, SrcLoc loc) {
     complete_lazy(cls);
     if (i64 i = static_slot(cls->sd, name, false); i >= 0) {
         Var* v = cls->sd->statics[i].second;
+        if (!deferred_static_inits_.empty()) [[unlikely]] init_failed_static(v);
         if (v->const_init) {
             bool addr = amp_pos_ && amp_pos_ < pos_ && pos_ - amp_pos_ < 64;
             for (usize k = amp_pos_; addr && k < pos_; ++k)
@@ -2083,7 +2117,11 @@ void Parser::relayout_users(StructDef* done) {
 u32 Parser::base_extent(Type* b) {
     if (empty_class(b)) return 0;
     if (!b->sd->vbases.empty()) return b->sd->nvsize;
-    return cxx() && !b->sd->pod_layout && b->sd->dsize ? b->sd->dsize : b->size;
+    return cxx() && !keeps_tail(b) && b->sd->dsize ? b->sd->dsize : b->size;
+}
+
+bool Parser::keeps_tail(Type* cls) {
+    return Plugin::abi.cxx11_pod ? trait_value("is_trivial", {cls}) && trait_value("is_standard_layout", {cls}) : cls->sd->pod_layout;
 }
 
 bool Parser::base_pack_pattern(Vec<Type*>& bases) {
@@ -2172,7 +2210,7 @@ static void empty_types_at_zero(Type* t, Vec<Type*>& out, int depth = 0) {
     for (const BaseSpec& b : t->sd->bases)
         if (!b.is_virtual && b.offset == 0) empty_types_at_zero(b.ty, out, depth + 1);
     for (const Field& f : t->sd->fields)
-        if (!f.bit_width && f.offset == 0 && !f.zero_size) empty_types_at_zero(f.ty, out, depth + 1);
+        if (!f.bit_width && f.offset == 0) empty_types_at_zero(f.ty, out, depth + 1);
 }
 
 bool Parser::empty_conflict(StructDef* sd, Type* t, u32 o) {
@@ -3966,7 +4004,36 @@ Type* Parser::class_body(Type* st, u32 name) {
                     g->data().assign(ft->size, 0);
                     name_static();
                 }
+#if !FTLC_CUDA
+                // (an error in it counts only if the member is used)
+                bool init_last = false, init_parens = false;
+                if (dyn && lazy_inst && (is_constexpr || ds.is_constexpr) && !ds.is_auto && !is_ctad_placeholder(ft)
+                    && (ft->size || ft->kind == TypeKind::Array) && (!ft->is_struct() || ft->sd->complete)
+                    && ft->kind != TypeKind::Ref && (is(Tok::Assign) || is(Tok::LBrace))) {
+                    const usize from = pos_;
+                    usize end = from;
+                    // (a class's is left for the first use: what its constructor calls is instantiated only then)
+                    if (ft->is_struct() || !softly([&] {
+                            sfinae_ = false;
+                            init_last = accept(Tok::Assign), init_parens = init_last && paren_init(ds.decltype_auto);
+                            init = initializer(), end = pos_;
+                            return true;
+                        }, true)) {
+                        deferred_static_inits_.push_back({g, st, from, nullptr, dloc, nullptr, true});
+                        pos_ = from, init = nullptr;
+                        skip_deferred_init();
+                        continue;
+                    }
+                    pos_ = end;
+                    if (!init_last) enum_direct_list(ft, init);
+                } else {
+                    init_last = accept(Tok::Assign), init_parens = init_last && paren_init(ds.decltype_auto);
+                    if (init_last) init = initializer();
+                    else if (is(Tok::LBrace)) init = initializer(), enum_direct_list(ft, init);
+                }
+#else
                 bool init_last = accept(Tok::Assign), init_parens = init_last && paren_init(ds.decltype_auto);
+#endif
 #if FTLC_CUDA
                 const usize init_from = pos_;
                 if (init_last && dyn && lazy_inst && ft->is_scalar() && !ds.is_auto && g->is_const) {
@@ -3985,10 +4052,8 @@ Type* Parser::class_body(Type* st, u32 name) {
                     }
                     pos_ = end;
                 } else if (init_last) init = initializer();
-#else
-                if (init_last) init = initializer();
-#endif
                 else if (is(Tok::LBrace)) init = initializer(), enum_direct_list(ft, init);
+#endif
                 auto reads_self = [&](auto& self, Expr* e, bool deref) -> bool {
                     if (!e || (e->kind == ExprKind::AddrOf && !deref)) return false;
                     if (e->kind == ExprKind::Var) return e->var == g;
@@ -7917,7 +7982,7 @@ Expr* Parser::copy_into(Expr* dst, Expr* src, SrcLoc loc, bool construct, InitKi
             }
             u64 lo = f.offset, hi = lo + unit;
             auto overlaps = [&](u64 at, u64 size) { return at < hi && lo < at + size; };
-            bool whole = hi <= cls->size && !(!cls->sd->pod_layout && cls->sd->dsize && hi > cls->sd->dsize);
+            bool whole = hi <= cls->size && !(!keeps_tail(cls) && cls->sd->dsize && hi > cls->sd->dsize);
             for (const BaseSpec& b : cls->sd->bases) whole &= !overlaps(b.offset, b.ty->size);
             if (cls->sd->polymorphic) whole &= !overlaps(cls->sd->cid_offset, 8);
             for (const VBase& v : cls->sd->vbases)
@@ -10060,8 +10125,9 @@ String Parser::mangle(Type* t) {
 Expr* Parser::ref_cast_check(Expr* r, Type* target, SrcLoc loc) {
     Var* rp = new_temp(ptr(target), loc);
     Expr* set = assign(var_ref(rp, loc), r);
-    Expr* c = when(bin(ExprKind::Eq, int_type, cast(var_ref(rp, loc), long_type), int_lit(0, long_type)),
-                   lib_call(HookId::lib_throw_bad_cast, {}, loc), loc);
+    Expr* bad = Plugin::library_exceptions.on ? Plugin::library_exceptions.bad_cast(*this, loc)
+                                              : lib_call(HookId::lib_throw_bad_cast, {}, loc);
+    Expr* c = when(bin(ExprKind::Eq, int_type, cast(var_ref(rp, loc), long_type), int_lit(0, long_type)), bad, loc);
     return un(ExprKind::Deref, target, comma(comma(set, c), var_ref(rp, loc)));
 }
 
@@ -10617,6 +10683,8 @@ Stmt* Parser::static_local(u32 name, Type* ty, SrcLoc loc, const DeclSpec& ds, u
                 var_ref(static_seq_, loc), binary(ExprKind::Add, var_ref(static_seq_, loc), int_lit(1, long_type), loc)
             )
         );
+        if (Plugin::shared.on && observable_dtor)
+            if (Expr* e = Plugin::shared.thread_object(*this, loc)) seq = comma(seq, e);
         s->body = expr_stmt(comma(seq, assign(var_ref(guard, loc), var_ref(static_seq_, loc))), loc);
     } else {
         Stmt* claim = mk_stmt(StmtKind::If, loc);

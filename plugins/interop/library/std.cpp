@@ -8,15 +8,18 @@ namespace {
 void PluginParser::rename_std(LexResult& lx, usize from) {
     const u32 other = interner().twin("std"), ranges = interner().twin("ranges"), views = interner().twin("views");
     const u32 co[] = {interner().intern("co_await"), interner().intern("co_yield"), interner().intern("co_return")};
-    bool coroutines = false;
-    for (usize k = from; k < lx.tokens.size(); ++k)
-        if (Token& t = lx.tokens[k]; t.kind == Tok::Ident && contains(co, t.sym)) coroutines = true;
+    const u32 file_end = interner().intern("__ftl_tu_end");
+    Vec<usize> coroutines;  // the files with some: where each begins
+    for (usize k = from, file = from; k < lx.tokens.size(); ++k)
+        if (Token& t = lx.tokens[k]; t.kind == Tok::Ident && t.sym == file_end) file = k + 1;
+        else if (t.kind == Tok::Ident && contains(co, t.sym) && (coroutines.empty() || coroutines.back() != file))
+            coroutines.push_back(file);
         else if (t.kind == Tok::Ident && (t.sym == S_std || t.sym == S_ranges || t.sym == S_views))
             t.sym = t.sym == S_std  ? other
                 : t.sym == S_ranges ? ranges
                                     : views;  // (std::ranges::x is a name of its own in FTLC's library too)
     Ftlx::std_symbol = other;
-    if (coroutines) add_coroutines(lx, from);
+    while (!coroutines.empty()) add_coroutines(lx, coroutines.back()), coroutines.pop_back();
 }
 
 // The program's namespace std, or -1.
@@ -84,6 +87,7 @@ bool PluginParser::own_library(const Entry* e) const {
         && !static_cast<const TemplateDef*>(e->p)->is_class;
 }
 Func* PluginParser::beside_library(Func* f, const Entry& was) {
+    if (f->extern_c) ext().c_functions_.try_emplace(f->name, f);
     if (const u32 label = lx_.asm_labels.empty() ? 0 : asm_label(f->name, f->loc)) return ext().labels_[f] = label, f;
     if (f->extern_c && was.kind == EntryKind::Func && !is(Tok::LBrace))
         for (Func* l = static_cast<Func*>(was.p); l; l = l->next_overload)

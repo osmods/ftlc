@@ -76,7 +76,8 @@ ftlc-plugins greeting.c -L. -lgreet -Wl,-rpath,. -o greeting && ./greeting     #
 - To open libraries only with `dlopen`, build the program with `-freal-function-pointers -rdynamic`.
 - A library has no C library of its own; it uses the program's, so both share one `malloc` and one `stdout`. Both must come from the same
   version of FTLC, unless the library uses no function of the C library.
-- `dlclose` unloads nothing. `#pragma GCC visibility` has no effect; the attribute does.
+- `dlclose` unloads nothing. `#pragma GCC visibility` has no effect; the attribute does, except on
+  members of classes.
 - A library can replace most functions of the C library for the program, but not `malloc` and its family.
 
 ## The C library
@@ -162,7 +163,7 @@ ftlc-plugins area.cpp ./libshape.so -o area && ./area     # 9, then Bad 7
 
 ## C++ of g++ and clang
 
-With `-fabi=gnu` FTLC follows the Itanium C++ ABI, as g++ and clang do: class layout, virtual tables, type information, pointers to members
+With `-fabi=gnu` the plugin follows the Itanium C++ ABI, as g++ and clang do: class layout, virtual tables, type information, pointers to members
 and the names of functions. Either side can call the other's functions, derive from its classes and override its virtual functions.
 
 ```cpp
@@ -197,7 +198,7 @@ ftlc-plugins -fabi=gnu --libc=system duck.cpp ./libanimal.so -o duck && ./duck  
 
 ## g++'s C++ library
 
-With `-stdlib=libstdc++` FTLC uses the headers and the library of the installed g++ instead of its own. Strings, containers, smart pointers,
+With `-stdlib=libstdc++` the plugin uses the headers and the library of the installed g++ instead of FTLC's. Strings, containers, smart pointers,
 streams and coroutines can then be passed to and from g++'s code, and an exception thrown on one side can be caught on the other. It turns
 on `-fabi=gnu` and `--libc=system`. `-stdlib=ftlc` is the default.
 

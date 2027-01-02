@@ -166,7 +166,7 @@ The [reference](#reference) below describes each hook. Its parameters are in `sr
 | `whole` | The program or module as a whole, from the end of its parse to the file | Functions, data and parts of the executable that FTLC doesn't make | `finish`, `finished`, `start_code`, `globals`, `functions`, `link`, `code`, `image` |
 | `calls` | Calls of functions by their names | Calls that go elsewhere, or become other code | `target`, `make`, `builtin`, `stdio` |
 | `function_pointers` | A pointer to a function is its address. Normally it is a number that FTLC gives the function. | Callbacks between FTLC's code and that of other compilers | `put`, `variable`, `number`, `dispatcher`, `call_variadic`, `next_argument`, `address`, `constant_load`, `position` |
-| `shared` | The output is a shared library, or a program that uses some | Shared libraries, and programs that use them | `declared`, `elsewhere`, `address`, `live`, `thread_local_call`, `stays_call` |
+| `shared` | The output is a shared library, or a program that uses some | Shared libraries, and programs that use them | `declared`, `elsewhere`, `thread_object`, `address`, `live`, `thread_local_call`, `stays_call`; for macOS `plan`, `section`, `fill` |
 | `objects` | `-c` writes machine code, not the source for a later link | `.o` files that any linker can link | `write` |
 | `object_link` | Linking such files | `.o` and `.a` files of other compilers in a program | `files` |
 | `names` | What the name of a class, function or variable says to other files | Functions and classes that other compilers' files find by name | `type`, `inline_member`, `static_member`, `function_instance`, `variable_instance`, `constant_instance`, `constant_object`, `specialized`, `late_value`, `type_info` |
@@ -177,13 +177,13 @@ The [reference](#reference) below describes each hook. Its parameters are in `sr
 | `abi` | The layout of classes of g++ and clang (the Itanium C++ ABI), and what goes with it | Classes shared with code of g++ or clang | `place_virtual_bases`, `primary_base`, `new_slot`, `virtual_base`, `pass_tables`, `enter_tables`, `part`, `adjusted_this`, `caught_base`, `type_id`, `delete_object`, `static_guard`, `labelled` |
 | `member_pointers` | Pointers to members as g++ and clang have them | Pointers to members shared with such code | `inside`, `nulls`, `put`, `call`, `cast`, `load`, `store`, `set_null` |
 | `exact_words` | The exact words of a template's declaration, for the names of its instances | The names g++ gives to instances, which repeat the template's declaration | `lost`, `decltype_`, `array_size`, `argument`, `auto_`, `constraints` |
-| `library` | The C++ library is in the program's own headers, not FTLC's | libstdc++ instead of FTLC's library | `opened`, `unit`, `predefined`, `builtin_function`, `owns`, `beside`, `ordering_kind`, `ordering_in`, `ordering_out` |
-| `library_exceptions` | That library throws, counts and frees the exceptions | Exceptions that libstdc++ throws and catches | `thrown`, `rethrow`, `begin_catch`, `caught`, `end_catch`, `hold`, `release`, `held`, `rethrow_held`, `bad_typeid` |
+| `library` | The C++ library is in the program's own headers, not FTLC's | libstdc++ or libc++ instead of FTLC's library | `opened`, `unit`, `predefined`, `unseen`, `builtin_function`, `owns`, `beside`, `ordering_kind`, `ordering_in`, `ordering_out` |
+| `library_exceptions` | That library throws, counts and frees the exceptions | Exceptions that libstdc++ and libc++ throw and catch | `thrown`, `rethrow`, `begin_catch`, `caught`, `end_catch`, `hold`, `release`, `held`, `rethrow_held`, `bad_typeid`, `bad_cast` |
 | `complex_types` | Complex types that FTLC doesn't have | Complex numbers passed to other C libraries | `is`, `type`, `make`, `convert`, `function` |
 | `float128` | `__float128` is another type than `_Float128` | Overloads and names with `__float128`, as in g++ | `type`, `retyped` |
 
 Some topics also have data: `whole.other_malloc`, `system_threads` and `image_headers`, `instantiation.reading`, `classes.overrider`, `exact_words.of`,
-`library.std_ns` and `float128.own`. The plugin sets it; `hooks.h` says what it means.
+`abi.cookie_start` and `cxx11_pod`, `library.std_ns`, `c_only` and `new_outside`, and `float128.own`. The plugin sets it; `hooks.h` says what it means.
 
 ### What changes without a hook
 
@@ -221,8 +221,8 @@ For one command, in this order:
 7. `whole.link` before the executable is laid out, `code` when its code stands, `image` before it is written. With `objects` on,
    `objects.write` comes in place of these three.
 
-Some hooks are asked only for Linux: `whole.image`, `shared.live` and `function_pointers.position`. The topics `shared`, `objects` and
-`function_pointers` need it.
+`whole.image` is asked only for Linux, and `shared.plan`, `shared.section` and `shared.fill` only for macOS. The topics `shared`, `objects` and
+`function_pointers` need one of the two.
 
 ## Words used in the reference
 
@@ -321,9 +321,13 @@ May all be left out.
 | `declared` | A global variable is declared or defined, also a `static` one and FTLC's own. Not for static data members | The variable, the number of its namespace, whether it is `inline`, and whether an `extern` inside a function declares it (`local`). |
 | `elsewhere` | At the end of the parse: the program uses a function with C linkage that it doesn't define, and FTLC's C library has one of that name | True: it isn't the library's, don't connect the two. |
 | `address` | Code needs the address of global variable `id` | The instruction that gives it, or null for the usual one. |
-| `live` | The ELF writer looks for the global variables that are used | For each more that has to stay: set `live[i]` and add `i` to `work`. |
+| `live` | The writer of the executable looks for the global variables that are used | For each more that has to stay: set `live[i]` and add `i` to `work`. |
 | `thread_local_call` | The machine code of a call is written | True if it wrote the code itself. The register arguments are not in their registers yet; the result has to be in `rax` (ARM64: `x0`). `stays_call` has to be true for such a call. |
 | `stays_call` | A call at the end of a function could become a jump | True: it has to stay a call. Asked several times for one call, so the answer must always be the same. |
+| `thread_object` | A function's `thread_local` object has been made, in C++ | What else the thread does then, as an expression, or null. |
+| `plan` | macOS, before the file is laid out | Fill in the `MachImage`: what it is (a program, a library or a bundle) and its name, the libraries it needs, and `sections`. Needed when the topic is on. |
+| `section` | macOS, for each global variable, if `plan` has given sections | The number of the section the variable stands in, from 1, or 0 for the place FTLC chooses. In a section the variables stand in their order, without gaps if their sizes are multiples of their alignment. One in `__TEXT` can't hold an address. Variables that are all zeros stay in `__bss`. |
+| `fill` | macOS, when everything has its address and before the file is signed | The same `MachImage`, now with the addresses. Write into the file through `bytes(address)`, and add to `binds` what the loader has to fill in and to `exports` what others may use. Needed when the topic is on. |
 
 ### `objects`
 
@@ -458,6 +462,7 @@ sets `std_ns` to its number. `opened` may be left out.
 | `opened` | A namespace is opened at the top level for the first time | Its name and its number. |
 | `unit` | Before a source file is preprocessed. With `-c` it can be asked twice for one file | Whether it is C++ and whether `-std=c++NN` was given (`strict`), not `gnu++NN`. It may change the directories for `#include` (null: those of the command line stay) and the `#define` lines in front of the file. |
 | `predefined` | The preprocessor has FTLC's own macros, only for C++ | The preprocessor, to add and remove macros. |
+| `unseen` | `#ifdef`, `#ifndef` or `defined` names a macro | `true` if it is not to be found there, although it is defined. |
 | `builtin_function` | A builtin's name is called that the program didn't declare as a C function, and that FTLC doesn't handle itself | The name, without `__builtin_`. Returns the function to call, whose arguments FTLC reads, or null to go on as usual. |
 | `owns` | A function is declared | What has the name already, or null: then return false. True: it belongs to FTLC's library, and the new function doesn't overload it. |
 | `beside` | After that | The program's new function, and what had the name before. Returns the function to use. |
@@ -481,6 +486,7 @@ Meant to be used with `library` and `exceptions`. All return code.
 | `held` | `std::current_exception` | What an `exception_ptr` holds for `obj`. |
 | `rethrow_held` | `std::rethrow_exception(held)` | Throws it. `pointer` is the type of `held`. |
 | `bad_typeid` | `typeid(*p)`, where `p` is null | Throws `std::bad_typeid`. |
+| `bad_cast` | `dynamic_cast` to a reference, where the object isn't of that class | Throws `std::bad_cast`. |
 
 ### `complex_types`
 

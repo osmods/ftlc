@@ -202,3 +202,36 @@ const char* name(__float128) { return "__float128"; }
 const char* name(_Float128) { return "_Float128"; }
 __float128 x = 1;
 int main() { printf("%s %d\n", name(x + x), int(x + x) == 2); }
+//: --on=abi.cookie_start
+//= 24 16 2
+//: -O0
+//= 16 8 2
+extern "C" int printf(const char*, ...);
+unsigned long size;
+alignas(16) char place[64];
+struct Counted {
+    int n = 1;
+    ~Counted() {}
+    void* operator new[](unsigned long n) { return size = n, place; }
+    void operator delete[](void*, unsigned long) {}
+};
+int main() {
+    int two = 2;
+    Counted* p = new Counted[two];
+    printf("%lu %d %d\n", size, int((char*)p - place), int(((long*)p)[-1]));
+    delete[] p;
+}
+//: --on=abi.cxx11_pod
+//= 12
+//: -O0
+//= 8
+extern "C" int printf(const char*, ...);
+struct Empty {};
+struct First : Empty {
+    int n;
+    char c;
+};
+struct Second : First {
+    char d;
+};
+int main() { printf("%d\n", int(sizeof(Second))); }
