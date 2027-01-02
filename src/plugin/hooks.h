@@ -69,6 +69,36 @@ struct Image {
     u64 data_addr, end, align;
 };
 
+// What a Mach-O image shares with others. 'plan' is asked before it is laid out, 'fill' after.
+struct MachImage {
+    enum Type : u8 { Program = 2, Library = 6, Bundle = 8 };  // Bundle: a library that is only opened by dlopen
+    Type type = Program;
+    String name = {};                             // a Library's
+    u32 version = 0x10000, compatible = 0x10000;  // its own, and the oldest whose programs can use it: 1.2.3 is 0x10203
+    // Loaded with it. command: LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB (it may be missing), LC_REEXPORT_DYLIB (its symbols count as
+    // this library's) and so on
+    struct Needed { String name; u32 command = 0xc; };
+    Vec<Needed> libraries = {};
+    Vec<String> run_paths = {};
+    // More sections, behind FTLC's in their segment: Apple's loader finds start functions, exception tables and the like by
+    // the name or the type of their section. In each stand the globals that 'section' puts there, then 'size' bytes that
+    // 'fill' writes, at the address 'at'. Nothing in __TEXT can hold an address.
+    enum Segment : u8 { Text, Constant, Data };  // __TEXT, __DATA_CONST, __DATA
+    struct Section { String name; Segment segment; u32 type; u64 size = 0, at = 0; };
+    Vec<Section> sections = {};
+    // For 'fill': the addresses of the code, of the thread-locals' initial values and of each global, and whether it is used.
+    u64 text = 0, tls_start = 0;
+    const Vec<u64>* at = nullptr;
+    const Vec<u8>* live = nullptr;
+    std::function<u8*(u64)> bytes = {};  // the image's at an address
+    enum : int { System = -1, Any = -2, Self = -3 };  // in place of a number in 'libraries': the C library, whichever has it, this one
+    // The loader writes the symbol's address at 'at'. weak: several files may define it, and all use the first one's.
+    struct Bind { u64 at; String symbol; i64 addend; int library; bool optional, weak; };
+    struct Export { String symbol; u64 at; bool thread_local_, weak; };
+    Vec<Bind> binds = {};
+    Vec<Export> exports = {};
+};
+
 // The one function that a call in a class table goes to: impl, for the part at 'at' of a c; impl's own part is at 'to'.
 struct Overrider {
     Ftl::Type* c;
@@ -173,10 +203,14 @@ struct Shared {
     bool on = false;
     Hook<void(Parser&, Var*, u32 ns, bool is_inline, bool local)> declared;  // a global variable (local: by an extern in a function)
     Hook<bool(Parser&, const Func*, StringView name)> elsewhere;             // a declared function isn't the C library's of that name
+    Hook<Expr*(Parser&, SrcLoc)> thread_object;  // what else a thread does when it has made a function's thread_local object
     Hook<IR::Inst*(IR::Lowerer&, i64 id)> address;                           // of global id; null: as usual
     Hook<void(const IR::Module&, Vec<u8>& live, Vec<i32>& work)> live;       // more globals that are used
     Hook<bool(Backend::FuncGen&, const IR::Inst* call)> thread_local_call;   // writes a call for a thread-local's address
     Hook<bool(const Backend::FuncGen&, const IR::Inst* call)> stays_call;    // a call at a function's end may not become a jump
+    Must<void(const IR::Module&, MachImage&)> plan;                          // (Mach-O)
+    Must<u32(const IR::Module&, i32 global)> section;                        // (Mach-O) in which of MachImage::sections it stands, from 1; 0: none
+    Must<void(const IR::Module&, MachImage&)> fill;                          // (Mach-O)
 };
 FTLC_TOPIC Shared shared;
 
@@ -259,6 +293,8 @@ FTLC_TOPIC Exceptions exceptions;
 // The layout of classes, and what the runtime library gets to see of it.
 struct Abi {
     bool on = false;
+    bool cookie_start = false;  // the count of new[] stands 8 bytes after the allocation's start, which has 16 bytes at least in front of the array
+    bool cxx11_pod = false;     // what has no tail for others is a POD of C++11, not of C++03
     Must<u32(Parser&, Ftl::Type* cls, u32& align, u32 align_as, u32 empties)> place_virtual_bases;  // the size with them
     Must<Ftl::Type*(Parser&, Ftl::Type* cls)> primary_base;            // the base whose table it shares, or null
     Must<bool(Parser&, Func* m, Func* v)> new_slot;                    // m gets another slot than v, which it overrides
@@ -307,10 +343,13 @@ FTLC_TOPIC ExactWords exact_words;
 // std is a namespace of the program's own headers; FTLC's library is still there for FTLC's own code.
 struct Library {
     bool on = false;
+    bool new_outside = false;                                          // operator new and delete are the library's
+    bool c_only = false;                                               // no: only the C library is another one
     u32 std_ns = ~0u;                                                  // its namespace, once it was opened
     Hook<void(Parser&, u32 name, u32 ns)> opened;                      // a namespace at the top
     Must<void(bool cxx, bool strict, Vec<String>* dirs, String& macros)> unit;  // for a file; strict: -std=c++NN; dirs: or null
     Must<void(Preprocessor&)> predefined;                              // its predefined macros
+    Hook<bool(const Preprocessor&, u32 name)> unseen;                  // #ifdef finds no such macro here, though there is one
     Must<Func*(Parser&, StringView name, SrcLoc)> builtin_function;    // what a builtin calls, or null
     Must<bool(const Parser&, const Entry*)> owns;                      // a name is FTLC's library's
     Must<Func*(Parser&, Func*, const Entry& was)> beside;              // the program has a function of that name too
@@ -333,6 +372,7 @@ struct LibraryExceptions {
     Must<Expr*(Parser&, Expr* obj, SrcLoc)> held;               // what an exception_ptr has of it
     Must<Expr*(Parser&, Expr* held, Ftl::Type* pointer, SrcLoc)> rethrow_held;  // std::rethrow_exception
     Must<Expr*(Parser&, SrcLoc)> bad_typeid;                    // typeid of a null pointer
+    Must<Expr*(Parser&, SrcLoc)> bad_cast;                      // dynamic_cast to a reference that can't be
 };
 FTLC_TOPIC LibraryExceptions library_exceptions;
 
@@ -398,9 +438,9 @@ inline void take(const Hooks& h, const char* plugin) {
 // Ends the compiler if a topic is on whose places this target's part of FTLC doesn't have.
 inline void check_target() {
     const bool linux = target_os_linux;
-    if (shared.on && !linux) fatal("the plugin's topic shared needs Linux");
-    if (objects.on && !linux) fatal("the plugin's topic objects needs Linux");
-    if (function_pointers.on && !linux) fatal("the plugin's topic function_pointers needs Linux");
+    if (shared.on && !linux && !target_os_macos) fatal("the plugin's topic shared needs Linux or macOS");
+    if (objects.on && !linux && !target_os_macos) fatal("the plugin's topic objects needs Linux or macOS");
+    if (function_pointers.on && !linux && !target_os_macos) fatal("the plugin's topic function_pointers needs Linux or macOS");
 }
 
 inline bool whole_program = true;  // false for -c
