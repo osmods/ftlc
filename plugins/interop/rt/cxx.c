@@ -101,8 +101,8 @@ int __ftl_x_e_ours(const long* table, long at) {
 static int __ftl_x_e_find(void* at, void* type, void** found) {
   void* obj = __ftl_x_e_object((char*)at);
   void* thrown = *(void**)((char*)obj - 112);
-  if ((*(int (***)(void*))thrown)[2](thrown)) obj = *(void**)obj;
-  if (!(*(int (***)(void*, void*, void**, unsigned))type)[4](type, thrown, &obj, 1)) return 0;
+  if ((*(_Bool (***)(void*))thrown)[2](thrown)) obj = *(void**)obj;
+  if (!(*(_Bool (***)(void*, void*, void**, unsigned))type)[4](type, thrown, &obj, 1)) return 0;
   *found = obj;
   return 1;
 }

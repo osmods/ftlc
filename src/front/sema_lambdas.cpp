@@ -617,6 +617,7 @@ const Field& Parser::closure_field(LambdaCtx* L, u32 name, Type* ft, bool is_con
 void Parser::close_closure(LambdaCtx* L) {
     Type* st = L->cls;
     st->size = (L->off + L->align - 1) & ~(L->align - 1);
+    if (Plugin::abi.on && !st->size) st->size = 1;
     st->align = L->align;
     st->sd->complete = true;
     if (st->quals) Types::sync_quals(st);

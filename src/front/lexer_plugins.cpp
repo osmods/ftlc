@@ -215,7 +215,7 @@ static void prepend_support(LexResult& out, Vec<Token>& raw) {
 
 static void find_collects(LexResult& out, Vec<Token>& raw, Vec<TokenBytes>& store) {
     i64 sym = interner().find("__collect");
-    if (sym < 0) return;
+    if (sym < 0 || Plugin::library.on) return;  // (the other library may have a function of that name)
     if (!store.empty() && !out.unit_syms.empty() && !contains(out.unit_syms, u32(sym)))
         return;
     if (!store.empty()) {

@@ -34,12 +34,14 @@
 //= 1 60
 //: --hook=calls.stdio
 //= calls.stdio printf -
-//: --hook=whole.finish --hook=whole.globals --hook=whole.functions --hook=whole.link --hook=whole.code --hook=whole.image
+//: --hook=whole.finish --hook=whole.globals --hook=whole.functions --hook=whole.link --hook=whole.code
 //= whole.finish
 //= whole.globals
 //= whole.functions
 //= whole.link
 //= whole.code
+//= 1 6
+//: ONLY=linux --hook=whole.image
 //= whole.image
 //= 1 6
 //: --hook=object_link.files
