@@ -3,15 +3,17 @@
 #   echo '#include "hook-tests/hook-tests.cpp"' > plugins/ftlc_plugins.inc; sh plugins/build.sh; bash plugins/hook-tests/run.sh [FILE...]
 # FTLC names another compiler than ./ftlc-plugins.
 # A case is some lines "//: OPTIONS", each followed by what the compiler and then the program print ("//= LINE") and how they end if
-# that isn't 0 ("//! STATUS"), and the program. OPTIONS can begin with a variable of the environment (NAME=VALUE) or with ONLY=linux or ONLY=macos.
+# that isn't 0 ("//! STATUS"), and the program. OPTIONS can begin with a variable of the environment (NAME=VALUE) or with ONLY=linux, ONLY=macos or
+# ONLY=windows. SYSTEM=windows runs only those last ones, for a compiler that makes Windows programs on another system.
 cd "$(dirname "$0")" || exit 2
 ftlc=$(realpath "${FTLC:-../../ftlc-plugins}"); mkdir -p "${WORK:=../../build}"; work=$(realpath "$(mktemp -d -p "$WORK")") || exit 2; trap 'rm -r "$work"' EXIT
 unset FTLC_NOCACHE; export FTLC_CACHE_DIR=$work/cache; ran=0 failed=0; shopt -s extglob
-system=linux; [ "$(uname)" != Darwin ] || system=macos
+case $(uname) in Darwin) system=macos ;; MINGW* | MSYS*) system=windows ;; *) system=linux ;; esac
 bad() { failed=$((failed + 1)); echo "FAILED: $*"; }
 one() {  # OPTIONS EXPECTED STATUS: program $code
   local std=-std=c++23 options=$1 var= status; [ $kind = cpp ] || std=
-  case $options in ONLY=*) [ "${options%% *}" = ONLY=$system ] || return 0; options=${options#* } ;; esac
+  [ "$SYSTEM" = "" ] || [[ $options = ONLY=$SYSTEM\ * ]] || return 0
+  case $options in ONLY=*) [ "${options%% *}" = ONLY=${SYSTEM:-$system} ] || return 0; options=${options#* } ;; esac
   case $options in [A-Z]*=*) var=${options%% *} options=${options#* } ;; esac
   ran=$((ran + 1)); rm -f "$work/out"; printf '%s' "$code" > "$work/case.$kind"
   (cd "$work" && env $var "$ftlc" $std -w $options case.$kind -o out || exit; [ ! -x out ] || ./out) > "$work/got" 2>&1; status=$?
