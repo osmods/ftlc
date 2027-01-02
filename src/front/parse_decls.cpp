@@ -304,14 +304,15 @@ bool Parser::owning_value_member(const Entry* e, usize k) const {
 Type* Parser::nested_type_full(Type* base) {
     if ((base->kind == TypeKind::TParam || (base->kind == TypeKind::Dep && base->count != Type::ctad_count))
         && is(Tok::ColonColon) && peek(1).kind == Tok::Ident) {
-        while (tree_mode_ && is(Tok::ColonColon) && peek(1).kind == Tok::Ident && peek(2).kind != Tok::Lt) {
+        while (keeps_words() && is(Tok::ColonColon) && peek(1).kind == Tok::Ident && peek(2).kind != Tok::Lt) {
             auto* n = arena().make<DepNode>();
             n->op = DepOp::Member, n->sym = peek(1).sym, n->pos = u32(pos_), n->qual = base;
             base = dep_type();
             base->set_dep(n);
             pos_ += 2;
         }
-        if (tree_mode_ && !(is(Tok::ColonColon) && peek(1).kind == Tok::Ident)) return base;
+        if (keeps_words() && !(is(Tok::ColonColon) && peek(1).kind == Tok::Ident)) return base;
+        if (Plugin::exact_words.on) Plugin::exact_words.lost(*this);
         tree_lossy_ |= tree_mode_;
         while (is(Tok::ColonColon) && peek(1).kind == Tok::Ident) {
             pos_ += 2;
@@ -1089,6 +1090,10 @@ DeclSpec Parser::decl_spec_impl(Type* base, bool is_const) {
                     pos_ += 4;
                     continue;
                 }
+                if (Plugin::exact_words.on && n == "decltype" && peek(1).kind == Tok::LParen) {
+                    base = Plugin::exact_words.decltype_(*this);
+                    continue;
+                }
                 if (n == "decltype" && cxx() && peek(1).kind == Tok::LParen && in_pattern_) {
                     next();
                     bool dep = false;
@@ -1407,7 +1412,7 @@ Expr* e = expression();
                     if (t->is_enum)
                         for (Type* c :
                              {bool_type, char_type, uchar_type, short_type, ushort_type, int_type, uint_type,
-                              long_type, ulong_type, schar_type, llong_type, ullong_type, char8_type, char16_type,
+                              long_type, ulong_type, program_long, program_ulong, schar_type, llong_type, ullong_type, char8_type, char16_type,
                               char32_type, wchar_type})
                             if (c && c->kind == t->kind && c->alt == t->alt && c->chr == t->chr) base = c;
                     if (t->is_enum && unsigned_enums_.contains(Types::unqual(t))) base = t->size == 8 ? ulong_type : uint_type;
@@ -1441,7 +1446,8 @@ Expr* e = expression();
         if (saw_short)
             base = is_unsigned ? ushort_type : short_type;
         else if (longs)
-            base = longs > 1 ? (is_unsigned ? ullong_type : llong_type) : is_unsigned ? ulong_type : long_type;
+            base = longs > 1 ? (is_unsigned ? ullong_type : llong_type)
+                 : in_runtime() ? (is_unsigned ? ulong_type : long_type) : is_unsigned ? program_ulong : program_long;
         else if (ints || is_unsigned || is_signed)
             base = is_unsigned ? uint_type : int_type;
         else if (saw_complex)
@@ -1822,6 +1828,7 @@ Type* Parser::struct_spec() {
             st->sd->deprecated |= (it->fn & FnAttr::Deprecated) != 0;
             st->sd->nodiscard |= (it->fn & FnAttr::NoDiscard) != 0;
             if (it->msg) class_msg_[st->sd] = &lx_.attr_texts[it->msg - 1];
+            if (it->plugin) Plugin::source.attributed(*this, nullptr, st->sd, 0, it->plugin);
         }
     }
     if (Type* o = is(Tok::Semi) && cxx() && !anon && !st->sd->complete && !st->sd->lazy ? st->sd->outer : nullptr;
@@ -2107,9 +2114,12 @@ Type* Parser::enum_spec(StructDef* owner) {
     auto new_enum = [&](String key) {
         Type* t = arena().make<Type>();
         retype(t, underlying, true);
+        // (two functions may have enums of one name)
+        if (Plugin::names.on && fn_ && !owner && !key.contains('#')) key += "#" + std::to_string(enum_count_);
         enum_key_used_.insert(key);
         EnumDef& d = enums_[t];
         d.key = std::move(key), d.ns = owner ? owner->ns : cur_ns_, d.lib = in_runtime(), ++enum_count_;
+        if (Plugin::names.on) Plugin::names.type(*this, t, owner, name, false);
         for (Type* c : {cur_class_, body_class_})
             if (owner && !d.cls && c && c->is_struct() && c->sd == owner) d.cls = c;
         return t;
@@ -2219,7 +2229,7 @@ Type* Parser::enum_spec(StructDef* owner) {
                 if (u->kind != prior->kind || u->alt != prior->alt || u->chr != prior->chr || u->bitw != prior->bitw) {
                     const Type* was = prior;
                     for (const Type* c : {bool_type, char_type, uchar_type, schar_type, short_type, ushort_type,
-                                          int_type, uint_type, long_type, ulong_type, llong_type, ullong_type,
+                                          int_type, uint_type, long_type, ulong_type, program_long, program_ulong, llong_type, ullong_type,
                                           char8_type, char16_type, char32_type, wchar_type})
                         if (c && c->kind == prior->kind && c->alt == prior->alt && c->chr == prior->chr) {
                             was = c;
@@ -2449,7 +2459,7 @@ Type* Parser::enum_spec(StructDef* owner) {
         if (Cuda::on() && !name && enum_at > 0 && toks_[enum_at - 1].kind == Tok::KwTypedef && is(Tok::Ident))
             enums_[enum_ty].typedef_name = scope_prefix().append(interner().name(peek().sym));
 #endif
-        if (!cxx() && !fixed && enum_ty == int_type && !any_negative) enum_ty = uint_type;
+        if (!cxx() && !fixed && enum_ty == int_type && !any_negative && !Plugin::c_types.int_enums) enum_ty = uint_type;
         if (!cxx() && !fixed && !in_runtime() && !consts.empty()) {
             Type* d = c_forward ? c_forward : arena().make<Type>();
             Type *pc = c_forward ? c_forward->ptr_cache : nullptr, *uq = c_forward ? c_forward->unq : nullptr;
@@ -3509,6 +3519,10 @@ Type* Parser::array_suffix_slow(Type* base) {
             vdims.push_back(nullptr);
             continue;
         }
+        if (i64 n; Plugin::exact_words.on && Plugin::exact_words.array_size(*this, n)) {
+            dims.push_back(n), vdims.push_back(nullptr), expect(Tok::RBrack);
+            continue;
+        }
         bool sv_ice = exchange(ice_, true);
         ice_ub_ = false;
         usize size_at = pos_;
@@ -3826,12 +3840,12 @@ Type* Parser::paren_declarator(Type* base, Type* refd, u32* name, Vec<Var*>* par
             Type* at = array_suffix(qbase);
             if (name) *name = inner;
             paren_ptr_cv_ = cptr;
-            if (cxx()) return ptr(at);
-            Type* pt = const_before(open_at) ? const_ptr(at) : ptr(at);
+            if (cxx()) return starred(open_at + 1, at);
+            Type* pt = const_before(open_at) ? const_ptr(at) : starred(open_at + 1, at);
             return atom ? qualified_type(pt, true) : pt;
         }
         if (!is(Tok::LParen)) {
-            Type* t = ptr(qbase);
+            Type* t = starred(open_at + 1, qbase);
             if (vol || atom) t = qualified_type(t, atom);
             for (usize i = dims.size(); i-- > 0;) t = declared_array(t, dims[i]);
             if (name) *name = inner;
@@ -3843,7 +3857,7 @@ Type* Parser::paren_declarator(Type* base, Type* refd, u32* name, Vec<Var*>* par
         Type* fty = declarator(refd, nullptr, nullptr);
         c_fnptr_params_ = sv_fp;
         saw_ellipsis_ = pack;
-        Type* t = ptr(fty);
+        Type* t = starred(open_at + 1, fty);
         if (vol || atom) t = qualified_type(t, atom);
         for (usize i = dims.size(); i-- > 0;) complete_lazy(t), t = declared_array(t, dims[i]);
         if (name) *name = inner;
@@ -4015,7 +4029,7 @@ Type* Parser::declarator(Type* base, u32* name, Vec<Var*>* params, bool direct_i
     while (accept(Tok::Star)) {
         if (base->kind == TypeKind::Ref && cxx() && !in_runtime()) [[unlikely]]
             fatal(toks_[pos_ - 1].loc(), "forming pointer to reference type '{}'", Types::display(base));
-        base = c_pointee_const ? const_ptr(base) : ptr(pending_cv ? Types::qual(base, pending_cv) : base);
+        base = c_pointee_const ? const_ptr(base) : starred(pos_ - 1, pending_cv ? Types::qual(base, pending_cv) : base);
         c_pointee_const = false;
         pending_cv = 0;
         ++stars;
@@ -6580,6 +6594,7 @@ void Parser::top_level() {
                 auto make = [&](auto& self, Type* c) -> void {
                     complete_lazy(c);
                     for (Func* m : c->sd->methods) {
+                        if (Plugin::instantiation.on && m->cls == c && !Plugin::instantiation.asked_member(*this, m)) continue;
                         if (m->cls != c || m->body || m->tmpl_inst || m->implicit || m->defaulted || m->req_unsat
                             || !deferred_constraint_holds(m))
                             continue;
@@ -6597,7 +6612,9 @@ void Parser::top_level() {
                 const bool own = t->is_struct() && t->sd && t->sd->tmpl && !t->sd->tmpl->runtime;
                 if (own && (unit_base_files.size() > 1 || parse_setup.main_optional)) make(make, t);
 #else
-                if ((unit_base_files.size() > 1 || parse_setup.main_optional) && t->is_struct() && t->sd && t->sd->tmpl) make(make, t);
+                // template struct X<int>::Y;
+                if (Plugin::instantiation.on && t->is_struct() && t->sd && !t->sd->tmpl && t->sd->outer) make(make, t);
+                if (instances_for_others() && t->is_struct() && t->sd && t->sd->tmpl) make(make, t);
 #endif
             }
 #if FTLC_CUDA
@@ -6644,6 +6661,7 @@ void Parser::top_level() {
 #else
         } else if (k == 1 && !in_runtime()) {
             auto define = [&](Func* f) {
+                if (Plugin::instantiation.on && !deleted_instance(f)) Plugin::instantiation.asked(*this, f);
                 if (!deleted_instance(f)) use(f);
 #endif
             };
@@ -6689,7 +6707,7 @@ void Parser::top_level() {
                         if (overloads.size() != 1) break;
                         TemplateDef* mt = overloads[0];
 #else
-                    && toks_[j - 2].kind == Tok::Ident && (unit_base_files.size() > 1 || parse_setup.main_optional))
+                    && toks_[j - 2].kind == Tok::Ident && instances_for_others())
                     if (Type* c = qualified_class_before(j - 2); c && c->is_struct() && c->sd && !c->sd->tmpl) {
                         TemplateDef* mt = nullptr;
                         lazy_named(c->sd, toks_[j].sym);
@@ -6759,7 +6777,7 @@ void Parser::top_level() {
                 for (TemplateDef* t = td; t && n == 1; t = t->next)
                     if (!t->fwd_decl || t->def) td = t;
 #if !FTLC_CUDA
-                if (n > 1 && (unit_base_files.size() > 1 || parse_setup.main_optional))
+                if (n > 1 && instances_for_others())
                     softly([&] {
                         pos_ = j + 1;
                         overloaded_args = template_args(td, parse_template_arg_list(td));
@@ -6895,7 +6913,8 @@ void Parser::top_level() {
 #if FTLC_CUDA
             if (!made && (several || Cuda::device())) {
 #else
-            if (!made && (unit_base_files.size() > 1 || parse_setup.main_optional)) {
+            if (!made && Plugin::instantiation.on && Plugin::instantiation.declaration(*this, at + 1)) return;
+            if (!made && instances_for_others()) {
 #endif
                 pos_ = at + 1;
 #if FTLC_CUDA
@@ -7103,6 +7122,9 @@ void Parser::top_level() {
 #endif
                 inline_nss_ |= inl;
                 u32 id = u32(nss_.size() - 1);
+                if (Plugin::library.on && cur_ns_ == 0) Plugin::library.opened(*this, n, id);
+                if (Plugin::source.on && !in_runtime())
+                    if (const u32 v = attrs_in(pos_ - 1, pos_).plugin) Plugin::source.attributed(*this, nullptr, nullptr, id, v);
                 if ((in_user_std || in_user_std_) && cur_ns_ == 0
                     && (interner().name(n) == "ranges" || interner().name(n) == "views"))
                     std_ranges_ns_.push_back(id);
@@ -7364,6 +7386,10 @@ void Parser::top_level() {
                 if (sym == name) g = v;
             if (!g)
                 fatal(dloc, "'{}' is not a static data member of '{}'", interner().name(name), Types::display(cls));
+            if (Plugin::instantiation.reading) {
+                g->referenced = true, expect(Tok::Semi);
+                return;
+            }
             if (cxx()) {
                 Type *dt = ty, *mt = g->ty;
                 if (Types::unqual(dt)->kind == TypeKind::Array && Types::unqual(mt)->kind == TypeKind::Array)
@@ -7384,9 +7410,16 @@ void Parser::top_level() {
             if (!g->spec_def && cls->sd->tmpl)
                 for (const LazyStatic& ls : lazy_statics_)
                     if (ls.var == g) ls.fn->body->list()[ls.index] = mk_stmt(StmtKind::Empty, g->loc);
+            const bool only_declared = Plugin::names.on && Plugin::names.specialized(*this, cls, nullptr, g, ds.from, false);
             g->spec_def = true;
             if (cls->sd->tmpl && is(Tok::Semi) && ds.from >= 3 && toks_[ds.from - 1].kind == Tok::Gt
                 && toks_[ds.from - 2].kind == Tok::Lt && toks_[ds.from - 3].kind == Tok::KwTemplate) {
+                pop_scope();
+                cur_class_ = sv_cls;
+                next();
+                return;
+            }
+            if (only_declared) {
                 pop_scope();
                 cur_class_ = sv_cls;
                 next();
@@ -7408,6 +7441,7 @@ void Parser::top_level() {
             return;
         }
         if (ds.is_typedef) {
+            if (Plugin::names.on) Plugin::names.type(*this, ty, nullptr, name, true);
             if (ds.align && ds.align != ty->align && ty->kind != TypeKind::Void && ty->kind != TypeKind::Func) {
                 Type* plain = ty;
                 ty = aligned_type(ty, ds.align);
@@ -7499,6 +7533,7 @@ void Parser::top_level() {
                 deduce_spec_rest(spec_td_, spec_args_, ty);
                 if (!in_runtime()) decl_defaults(spec_td_, spec_args_, params);
             }
+            if (Plugin::instantiation.on && Plugin::instantiation.function(*this, nullptr, name, nullptr)) return;
             add_sret_param(ty, params, ds.ty);
             u32 decl_name = name;
             if (spec_pending_ && spec_td_ && !spec_args_.empty())
@@ -7614,8 +7649,11 @@ void Parser::top_level() {
                     Func*& inst = td->func_inst[targ_key(template_args(td, spec_args_))];
                     if (inst && inst != f && !inst->body && !inst->lazy && !inst->link && inst->tmpl_inst) inst->link = f;
                     inst = f, ++td->func_epoch, forget_func_hits();
+                    if (Plugin::names.on) Plugin::names.function_instance(*this, f, td, template_args(td, spec_args_));
                     f->tmpl_inst = true;
                     f->inst_of = td;
+                    if (Plugin::names.on)
+                        Plugin::names.specialized(*this, nullptr, f, nullptr, 0, ds.is_inline || ds.is_constexpr || ds.is_consteval);
 #if FTLC_CUDA
                     if (Cuda::on() && !td->runtime) [[unlikely]] {
                         Cuda::instance_args[f] = template_args(td, spec_args_);
@@ -8673,6 +8711,7 @@ Func* Parser::global_init_func() {
 }
 
 void Parser::static_member_definition(Var* g, SrcLoc dloc, bool lazy) {
+    if (Plugin::names.on && g->undefined) Plugin::names.late_value(*this, g);
     g->undefined = false;
     bool was_ref = g->referenced;
     usize n_objs = static_objs_.size();
@@ -9224,9 +9263,13 @@ void Parser::global_var_init(u32 name, Type* ty, DeclSpec& ds, SrcLoc loc) {
     if (lx_.sections) [[unlikely]]
         add_section(g, var_attrs_->section);
     if (ds.is_constinit) constinit_vars_.insert(g);
+    if (Plugin::names.on && (g->undefined || ds.is_extern) && (!ds.is_extern || init || paren)
+        && !ds.is_inline && !in_runtime())
+        Plugin::names.late_value(*this, g);
     if (!ds.is_extern || init || paren) g->undefined = g->weak_undef = false;
     else if (fresh && !in_runtime()) (weak_definition() || pragma_weak(name) ? g->weak_undef : g->undefined) = true;
     else if (g->undefined && weak_definition()) g->undefined = false, g->weak_undef = true;
+    if (Plugin::shared.on) Plugin::shared.declared(*this, g, cur_ns_, ds.is_inline, false);
     if (weak_definition() || pragma_weak(name)) made_weak(g);
     if (tu_main_lines_ && ds.is_inline && cxx() && (!ds.is_extern || init || paren)) inline_var_defined_.insert(g);
     if (cxx() && ty->kind == TypeKind::Ref) {
@@ -11047,7 +11090,7 @@ Expr* Parser::new_expr(SrcLoc loc) {
                 if (arr_fn->is_noexcept) arr_head = r, arr_raw = raw, r = nullptr;
                 r = comma(r, assign(var_ref(p, loc), cast(binary(ExprKind::Add, var_ref(raw, loc), int_lit(cookie, long_type), loc), ptr(t))));
                 if (cookie) {
-                    Expr* at = cast(binary(ExprKind::Sub, cast(var_ref(p, loc), ptr(char_type)), int_lit(8, long_type), loc), ptr(long_type));
+                    Expr* at = cast(binary(ExprKind::Sub, cast(var_ref(p, loc), ptr(char_type)), int_lit(Plugin::abi.cookie_start ? cookie - 8 : 8, long_type), loc), ptr(long_type));
                     r = comma(r, assign(deref(at, loc), var_ref(pcnt, loc)));
                 }
                 if (del_fn) {
@@ -11219,6 +11262,7 @@ Expr* Parser::new_expr(SrcLoc loc) {
                   loc
               )
           );
+    if (Plugin::member_pointers.on && zero) seq = comma(seq, Plugin::member_pointers.nulls(*this, deref(var_ref(p, loc), loc)));
     Expr* made = comma(comma(seq, init), var_ref(p, loc));
     bool own_null = nothrow && !place;
     if ((alloc_fn && alloc_fn->is_noexcept) || null_ok || own_null) {
@@ -11310,7 +11354,7 @@ u32 Parser::array_cookie(Type* t) {
         }
         need = sized && !unsized;
     }
-    return need ? max<u32>(8, t->align) : 0;
+    return need ? max<u32>(Plugin::abi.cookie_start ? 16 : 8, t->align) : 0;
 }
 
 Expr* Parser::new_list_elem(Type* t, Expr* el, Expr* a, Expr* list, SrcLoc loc, bool list_ctor) {
@@ -11371,6 +11415,9 @@ Expr* Parser::array_new(Type* t, Expr* n, SrcLoc loc, Expr* list, bool zero, boo
           )
         : rt_call(zero ? "__ftl_alloc" : "__ftl_alloc_raw", {bytes}, loc);
     alloc_mark(raw, 2);
+    if (Plugin::member_pointers.on && zero && Plugin::member_pointers.inside(*this, t))
+        fatal(loc, "a new array of '{}' set to zero isn't possible yet: it has a pointer to a data member, whose null isn't 0",
+            Types::display(t));
     Expr* al = align ? align : int_lit(t->align, ulong_type, loc);
     Expr* over = !align && t->align <= 16 ? nullptr
         : throws && !nothrow_new_
@@ -11424,7 +11471,7 @@ Expr* Parser::array_new(Type* t, Expr* n, SrcLoc loc, Expr* list, bool zero, boo
                 cast(binary(ExprKind::Add, cast(var_ref(h, loc), ptr(char_type)), int_lit(cookie, long_type), loc), ptr(t))
             )
         );
-        Expr* at = cast(binary(ExprKind::Sub, cast(var_ref(p, loc), ptr(char_type)), int_lit(8, long_type), loc), ptr(long_type));
+        Expr* at = cast(binary(ExprKind::Sub, cast(var_ref(p, loc), ptr(char_type)), int_lit(Plugin::abi.cookie_start ? cookie - 8 : 8, long_type), loc), ptr(long_type));
         seq = comma(seq, assign(deref(at, loc), var_ref(cnt, loc)));
     } else {
         seq = comma(seq, assign(var_ref(p, loc), cast(raw, ptr(t))));
@@ -11587,7 +11634,7 @@ Expr* Parser::delete_expr(SrcLoc loc) {
         Var* hv = new_temp(ptr(long_type), loc);
         body = assign(var_ref(hv, loc), cast(binary(ExprKind::Sub, cast(var_ref(pv, loc), ptr(char_type)),
                                                     int_lit(cookie, long_type), loc), ptr(long_type)));
-        Expr* count = deref(cast(binary(ExprKind::Sub, cast(var_ref(pv, loc), ptr(char_type)), int_lit(8, long_type), loc),
+        Expr* count = deref(cast(binary(ExprKind::Sub, cast(var_ref(pv, loc), ptr(char_type)), int_lit(Plugin::abi.cookie_start ? cookie - 8 : 8, long_type), loc),
                                  ptr(long_type)), loc);
         if (elem_needs_dtor(t)) {
             bool track = exc_active_ && fn_;
@@ -11604,10 +11651,10 @@ Expr* Parser::delete_expr(SrcLoc loc) {
     } else if (owning) {
         body = comma(destroy_any(deref(var_ref(pv, loc), loc)), release(var_ref(pv, loc)));
     } else if (vdtor) {
-        Var* cid = new_temp(int_type, loc);
-        Expr* get = assign(var_ref(cid, loc), member(deref(var_ref(pv, loc), loc), t->sd->cid_offset, int_type));
+        Var* cid = new_temp(class_word(), loc);
+        Expr* get = assign(var_ref(cid, loc), member(deref(var_ref(pv, loc), loc), t->sd->cid_offset, class_word()));
         if (alloc_ops_)
-            dyn_size = call(id_dispatch_func(dsize_funcs_, t, "::__dsize", ulong_type, {int_type}),
+            dyn_size = call(id_dispatch_func(dsize_funcs_, t, "::__dsize", ulong_type, {class_word()}),
                             {var_ref(cid, loc)}, loc);
         Expr* off =
             call(dynamic_cast_offset_func(t, nullptr), {var_ref(cid, loc), cast(var_ref(pv, loc), long_type)}, loc);
@@ -11619,19 +11666,20 @@ Expr* Parser::delete_expr(SrcLoc loc) {
         Expr* rel = release(var_ref(topv, loc));
         if (alloc_ops_ && !global) {
             Expr* own = call(id_dispatch_func(mdel_funcs_, t, "::__mdel", int_type,
-                                              {int_type, ptr(void_type), ulong_type}),
+                                              {class_word(), ptr(void_type), ulong_type}),
                              {var_ref(cid, loc), var_ref(topv, loc), dyn_size}, loc);
             rel = cond_of({void_type, binary(ExprKind::Ne, own, int_lit(0, int_type, loc), loc),
                 cast(int_lit(0, int_type, loc), void_type), cast(rel, void_type)}, loc);
         }
         body = comma(destroy_releasing(pv, topv, global, loc, alloc_ops_ && !global ? rel : nullptr), rel);
         if (alloc_ops_ && !global) {
-            Expr* own = call(id_dispatch_func(ddel_funcs_, t, "::__ddel", int_type, {int_type, ptr(void_type)}),
+            Expr* own = call(id_dispatch_func(ddel_funcs_, t, "::__ddel", int_type, {class_word(), ptr(void_type)}),
                              {var_ref(cid, loc), var_ref(topv, loc)}, loc);
             body = cond_of({void_type, binary(ExprKind::Ne, own, int_lit(0, int_type, loc), loc),
                 cast(int_lit(0, int_type, loc), void_type), cast(body, void_type)}, loc);
         }
         body = comma(comma(get, set_top), body);
+        if (Plugin::abi.on && !global) body = Plugin::abi.delete_object(*this, t, pv, body, loc);
     } else {
         body = comma(destroy_releasing(pv, nullptr, global, loc), release(var_ref(pv, loc)));
     }

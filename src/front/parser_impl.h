@@ -624,6 +624,7 @@ static_assert(std::is_trivially_copyable_v<ParseState> && std::is_trivially_copy
 
 class Parser : TokenCursor, ParseState, SoftState {
     friend struct ConstEval;
+    friend struct PluginParser;
     friend struct Loader;
     friend struct ViewMaker;
 
@@ -706,6 +707,8 @@ class Parser : TokenCursor, ParseState, SoftState {
                 peek_lim_ = 0;
             }
             if (has_coro_) has_exc_ = true, prog_.has_handlers = true;
+            // (an exception of another file may pass through this one)
+            if (Plugin::exceptions.on && Plugin::shared.on) has_exc_ = true;
             if (has_coro_) coro_room = 2 * (toks_.size() - user_start) + 512 * co_words;
             sym_co_await_ = sym_aw;
             sym_co_yield_ = sym_y;
@@ -1235,6 +1238,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool has_member_templates_in(Type* cls);
     Type* conversion_type_id(DeclSpec* out = nullptr);
     Type* ptr_operators(Type* t, u8* cv);
+    Type* starred(usize star, Type* to) { return Plugin::source.on && toks_[star].suffix ? Plugin::source.pointer(*this, to) : ptr(to); }
     bool auto_trailing_return(usize k) const;
     Expr* ref_user_conversion(Expr* e, Type* rt, bool direct);
 #if FTLC_CUDA
@@ -3898,6 +3902,15 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool new_may_throw() const { return try_fn_ && try_fn_ == fn_; }
     void init_exceptions();
     int exc_type_id(Type* t);
+    // The number in exc_type_ while an exception of a type is in flight, from the type's exc_type_id.
+    int exc_number(int id) { return Plugin::exceptions.on ? Plugin::exceptions.number(*this, id) : id; }
+    // Whether f, which has no throw of its own in sight, may come back with an exception in flight.
+    bool exc_may_raise(const Func* f) { return !Plugin::exceptions.on || Plugin::exceptions.may_raise(*this, f); }
+    // std::exception_ptr: FTLC's, or that of the program's own C++ library.
+    const Entry* exception_ptr_entry() {
+        const u32 sym = interner().intern("exception_ptr");
+        return Plugin::library_exceptions.on ? lookup_in(0, sym) : std_entry(sym);
+    }
     bool class_ptr_catch(Type* thrown, Type* caught);
     bool catchable_base(Type* base, Type* derived);
     Expr* exc_cleanup() { return exc_destroys(exc_boundary_); }
@@ -5097,16 +5110,35 @@ class Parser : TokenCursor, ParseState, SoftState {
 #if FTLC_CUDA
     static bool std_hypot3(u32 name) { return chosen_standard() >= 2017 || interner().name(name) != "hypot"; }
 #endif
-    static Type* c_wchar_type() { return arch_info.wchar_signed ? int_type : uint_type; }
+    static Type* c_wchar_type() { return Plugin::short_wchar() ? ushort_type : arch_info.wchar_signed ? int_type : uint_type; }
     static bool is_sf(const Type* t) { return t->is_struct() && t->sd && t->sd->name - S___ftl_ld < 4u; }
     static bool is_ld(const Type* t) { return t->is_struct() && t->sd && t->sd->name == S___ftl_ld; }
     static u32 sf_index(const Type* t) { return t->sd->name - S___ftl_ld; }
     static bool same_sf(const Type* a, const Type* b) { return a->is_struct() && b->is_struct() && a->sd == b->sd; }
     bool is_number(Type* t) const { return t->is_arith() || is_i128(t) || is_sf(t); }
     static const SfFormat& sf_format(const Type* t) { return sf_formats[sf_index(t)]; }
+    // The program's l <=> r, if it has one, as a type FTLC compares with.
+    Expr* user_order(Expr* l, Expr* r, SrcLoc loc) {
+        Expr* e = user_operator("operator<=>", {l, r}, loc);
+        return Plugin::library.on ? Plugin::library.ordering_in(*this, e) : e;
+    }
+    // What <=> gives the program: a class of its <compare>.
+    Expr* order_result(Expr* e, Type* as = nullptr) { return Plugin::library.on ? Plugin::library.ordering_out(*this, e, as) : e; }
+    int written_ordering(Type* t) const { return Plugin::library.on ? Plugin::library.ordering_kind(*this, t) : ordering_kind(t); }
+    // What an object has to say its class: the class's number, or the address of its table.
+    static Type* class_word() { return Plugin::classes.on ? long_type : int_type; }
+    // Other files may need what this one instantiates explicitly.
+    bool instances_for_others() const { return unit_base_files.size() > 1 || parse_setup.main_optional || Plugin::instantiation.on; }
+    // A template's types are kept as they are written, not only as far as deduction needs them.
+    bool keeps_words() const { return tree_mode_ || Plugin::exact_words.on; }
+    // FTLC's library and the program's don't see each other's functions.
+    bool of_other_library(const Entry& e) const { return Plugin::library.on && !Plugin::library.c_only && e.rt != in_runtime(); }
+    // f is a declaration of a C function of FTLC's by the other library's headers.
+    static bool declares_runtime(const Func* f) { return Plugin::library.on && f->link && f->link->c_runtime; }
     const char* sf_name(const Type* t) const {
         static const char* const names[] = {"long double", "_Float128", "_Float16", "__bf16"};
         static const char* const cxx_names[] = {"long double", "_Float128", "_Float16", "std::bfloat16_t"};
+        if (Plugin::is_float128(t)) return "__float128";
         return (cxx() ? cxx_names : names)[sf_index(t)];
     }
     static const char* sf_prefix(const Type* t) {
@@ -5175,7 +5207,11 @@ class Parser : TokenCursor, ParseState, SoftState {
     static Expr* sf_excess(const Expr* e);
     Expr* sf_from_f32(Type* t, Expr* x, SrcLoc loc);
     Expr* sf_binary(ExprKind op, Expr* l, Expr* r, SrcLoc loc);
-    Expr* rt128(StringView name, Vec<Expr*> args, SrcLoc loc) { return call_func(rt(name), std::move(args), loc); }
+    Expr* rt128(StringView name, Vec<Expr*> args, SrcLoc loc) {
+        if (Plugin::complex_types.on)
+            if (StringView n = Plugin::complex_types.function(*this, name, args); !n.empty()) name = n;
+        return call_func(rt(name), std::move(args), loc);
+    }
     Type* int128_type(bool uns);
     bool is_i128(Type* t) const { return t->is_struct() && (t->sd->name == S___ftl_u128 || t->sd->name == S___ftl_i128); }
     bool i128_unsigned(Type* t) const { return t->sd->name == S___ftl_u128; }
@@ -5212,8 +5248,12 @@ class Parser : TokenCursor, ParseState, SoftState {
     Expr* cplx_make(Type* t, Expr* re, Expr* im, SrcLoc loc);
     Expr* cplx_part(Expr* e, u32 i);
     Expr* cplx_unary(const char* op, Expr* a, SrcLoc loc);
-    [[gnu::always_inline]] bool is_cplx(Type* t) const { return t->is_struct() && t->sd->name - S___ftl_cplx < 5u; }
-    bool is_cplx_f(Type* t) const { return t->is_struct() && t->sd->name == S___ftl_cplxf; }
+    [[gnu::always_inline]] bool is_cplx(Type* t) const {
+        return t->is_struct() && (t->sd->name - S___ftl_cplx < 5u || (Plugin::complex_types.on && Plugin::complex_types.is(t)));
+    }
+    bool is_cplx_f(Type* t) const {
+        return t->is_struct() && (t->sd->name == S___ftl_cplxf || (Plugin::complex_types.on && is_cplx(t) && t->sd->fields[0].ty->size == 4));
+    }
     Expr* cplx_lit(f64 re, f64 im, Type* t, SrcLoc loc);
     Expr* cplx_const(f64 re, f64 im, bool f, SrcLoc loc);
     bool cplx_const(Expr* e, f64* re, f64* im);
@@ -5562,6 +5602,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool trivial_copy_type(Type* t);
     bool trivial_special_type(Type* t, int which);
     static bool pod_layout_type(Type* t);
+    bool keeps_tail(Type* cls);  // no member or base of another class goes into the padding at its end
     u32 base_extent(Type* b);
     bool packable(Type* t);
     Func* elem_copy_helper(Type* et, bool construct = false, Type* whole = nullptr, const Expr* use = nullptr);
@@ -6385,6 +6426,9 @@ class Parser : TokenCursor, ParseState, SoftState {
         if (sym >= builtin_class_.size()) builtin_class_.resize(usize(sym) + 1 + sym / 4, 0);
         u8& c = builtin_class_[sym];
         if (!c) c = NameBuiltinKnown | (builtin_call_name(interner().name(sym)) ? NameBuiltin : 0);
+        // (with another library, names like strlen are its headers' functions, not builtins; macros of the compiler's headers stay)
+        if (Plugin::library.on && cxx() && !Plugin::library.c_only && (c & NameBuiltin) && interner().name(sym)[0] != '_' && !in_runtime())
+            return interner().name(sym).starts_with("va_") || interner().name(sym) == "offsetof";
         return c & NameBuiltin;
     }
     bool expr_name_at0() const { return peek().kind == Tok::Ident && (name_class(peek().sym) & NameExpr); }

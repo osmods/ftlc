@@ -210,9 +210,8 @@ struct alignas(64) Inst {
     bool pointer : 1 = false;
 #endif
     bool musttail : 1 = false;
-#if FTLC_CUDA
-#else
     bool spare : 1 = false;
+#if !FTLC_CUDA
     bool fresh = false;
     bool lifetime = false;
 #endif
@@ -1010,6 +1009,7 @@ struct Module {
     Vec<Pair<Function*, String>> host_exports;
     Vec<Pair<Function*, Function*>> callbacks;
     i64 fn_ids = 0;
+    [[no_unique_address]] Plugin::State plugin;
     Vec<i32> const_pool;
     UnorderedMap<u64, Vec<i32>> const_pool_index;
     Vec<DebugType> debug_types;

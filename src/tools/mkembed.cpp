@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
         if (argc < 3 || argc > 4)
             die("usage: mkembed SRC GEN [ARCH-OS] | mkembed --rtmemo RECORDS GEN | mkembed --cuda LOW HIGH GEN");
 #else
-        if (argc < 3 || argc > 4) die("usage: mkembed SRC GEN [ARCH-OS] | mkembed --rtmemo RECORDS GEN");
+        if (argc < 3) die("usage: mkembed SRC GEN [ARCH-OS [PLUGIN-RUNTIME...]] | mkembed --rtmemo RECORDS GEN");
 #endif
         fs::path src = argv[1], gen = argv[2];
         fs::create_directories(gen);
@@ -57,7 +57,8 @@ int main(int argc, char** argv) {
         write_if_changed(gen / "own_files_embed.cpp", Embed::own_files(rt, {"openmp"}));
         Embed::cuda_files(src, gen, write_if_changed);
 #else
-        write_if_changed(gen / "runtime_embed.cpp", Embed::runtime_embed(src / "rt", argc == 4 ? argv[3] : "x64-linux"));
+        write_if_changed(gen / "runtime_embed.cpp",
+            Embed::runtime_embed(src / "rt", argc > 3 ? argv[3] : "x64-linux", {argv + std::min(argc, 4), argv + argc}));
 #endif
         std::vector<fs::path> files;
         for (const auto& entry : fs::recursive_directory_iterator(src))

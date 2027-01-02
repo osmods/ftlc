@@ -18,6 +18,7 @@ Type* Parser::sf_type(u32 sym) {
 }
 
 Type* Parser::floatn_type(u32 sym) {
+    if (Plugin::float128.on && sym == S___float128 && cxx() && !in_runtime()) return Plugin::float128.type(*this);
     switch (sym) {
         case S__Float32: return float32_type;
         case S__Float64: return float64_type;
@@ -31,6 +32,8 @@ Type* Parser::floatn_type(u32 sym) {
 }
 
 Expr* Parser::sf_call(const Type* t, StringView op, Vec<Expr*> args, SrcLoc loc) {
+    if (Plugin::is_float128(t))
+        return Plugin::float128.retyped(*this, rt128(String(sf_prefix(t)) + String(op), std::move(args), loc), Plugin::float128.own);
     return rt128(String(sf_prefix(t)) + String(op), std::move(args), loc);
 }
 
@@ -238,6 +241,8 @@ Expr* Parser::to_sf(Expr* e, Type* t) {
     }
     e = rvalue(e);
     if (same_sf(e->ty, t)) return e;
+    // (__float128 and _Float128)
+    if (Plugin::float128.on && is_sf(e->ty) && e->ty->sd->name == t->sd->name) return Plugin::float128.retyped(*this, e, t);
     if (is_cplx(e->ty)) return to_sf(cplx_part(e, 0), t);
     if (e->ty->is_enum) check_scoped_from(e, t);
     SrcLoc loc = e->loc;
@@ -270,6 +275,7 @@ Expr* Parser::to_sf(Expr* e, Type* t) {
         if (e->ty->size == 2) return to_sf(from_sf(e, double_type), t);
         Type* q = sf_type(S___ftl_f128);
         if (is_ld(e->ty)) e = sf_call(q, "from_ld", {e}, loc);
+        if (Plugin::is_float128(t)) return Plugin::float128.retyped(*this, e, t);
         static const char* const fns[] = {"to_ld", nullptr, "to_f16", "to_bf16"};
         return same_sf(t, q) ? e : sf_call(q, fns[sf_index(t)], {e}, loc);
     }
@@ -461,7 +467,7 @@ Type* Parser::bitint_common(Type* a, Type* b) {
     if (rank(u) >= rank(s)) return u;
     if (int_width(s) > int_width(u)) return s;
     if (s->bitw) return bitint_type(s->bitw, true);
-    return is_i128(s) ? int128_type(true) : s->size == 8 ? (s->alt ? ullong_type : ulong_type) : uint_type;
+    return is_i128(s) ? int128_type(true) : s->size == 8 ? (s->alt ? ullong_type : ulong_type) : s->alt == 3 ? program_ulong : uint_type;
 }
 
 Expr* Parser::reinterpret128(Expr* e, Type* t) {
@@ -767,6 +773,7 @@ Expr* Parser::i128_to_scalar(Expr* e, Type* to) {
 }
 
 Type* Parser::cplx_type(Type* part) {
+    if (Type* t = Plugin::complex_types.on ? Plugin::complex_types.type(*this, part) : nullptr) return t;
     static const char* const sf[] = {"__ftl_cplx", "__ftl_cplxf128", "__ftl_cplxf16", "__ftl_cplxbf16"};
     const char* name = is_sf(part) ? sf[sf_index(part)] : part->kind == TypeKind::Float ? "__ftl_cplxf" : sf[0];
     auto it = tags_.find(interner().intern(name));
@@ -781,6 +788,7 @@ Type* Parser::cplx_common(Type* a, Type* b) {
 }
 
 Expr* Parser::cplx_make(Type* t, Expr* re, Expr* im, SrcLoc loc) {
+    if (Expr* e = Plugin::complex_types.on ? Plugin::complex_types.make(*this, t, re, im, loc) : nullptr) return e;
     Type* part = cplx_part(t);
     if (is_sf(part)) re = to_sf(re, part), im = to_sf(im, part);
     SfBits b;
@@ -825,6 +833,8 @@ Expr* Parser::cplx_const(f64 re, f64 im, bool f, SrcLoc loc) {
 }
 
 bool Parser::cplx_const(Expr* e, f64* re, f64* im) {
+    if (Plugin::complex_types.on && is_cplx(e->ty))
+        if (Type* p = cplx_part(e->ty); is_ld(p) || (e->kind == ExprKind::Var && !is_sf(p) && p->size == 16)) return false;
     if (e->kind == ExprKind::InitList && is_cplx(e->ty) && e->args().size() == 2
         && e->args()[0]->kind == ExprKind::Float && e->args()[1]->kind == ExprKind::Float) {
         *re = e->args()[0]->fval;
@@ -878,6 +888,7 @@ Expr* Parser::to_cplx(Expr* e, Type* t) {
     f64 cr, ci;
     if (fold_wide() && !is_sf(cplx_part(t)) && cplx_const(e, &cr, &ci)) return cplx_lit(cr, ci, t, loc);
     if (is_cplx(e->ty) && e->ty->sd == t->sd) return reinterpret128(e, t);
+    if (Expr* c = Plugin::complex_types.on ? Plugin::complex_types.convert(*this, e, t) : nullptr) return c;
     Type* part = cplx_part(t);
     if (is_cplx(e->ty) && (is_sf(part) || is_sf(cplx_part(e->ty)))) {
         if (e->kind == ExprKind::InitList) return cplx_make(t, e->args()[0], e->args()[1], loc);
@@ -958,8 +969,10 @@ Expr* Parser::cplx_binary(ExprKind op, Expr* l, Expr* r, SrcLoc loc) {
             consts = false;
         if (consts) return cplx_lit(x, y, R, loc);
     }
-    if (f32 && op == ExprKind::Mul)
-        return rt128("__ftl_cmulf", {to_cplx(l, cplx_type(float_type)), to_cplx(r, cplx_type(float_type))}, loc);
+    if (f32 && op == ExprKind::Mul) {
+        Expr* m = rt128("__ftl_cmulf", {to_cplx(l, cplx_type(float_type)), to_cplx(r, cplx_type(float_type))}, loc);
+        return Plugin::complex_types.on ? to_cplx(m, R) : m;
+    }
     return to_cplx(rt128(fn, {a, b}, loc), R);
 }
 
@@ -1248,6 +1261,8 @@ Expr* Parser::cast_full(Expr* e, Type* to, bool expl) {
 }
 
 Expr* Parser::scalar_cast(Expr* e, Type* to) {
+    if (Plugin::function_pointers.on && e->kind == ExprKind::Int && e->ival && Plugin::to_function(e->ty) != Plugin::to_function(to))
+        return un(ExprKind::Cast, to, e);
 #if FTLC_CUDA
     if (in_pattern_ && e->vph() && to->is_integer()) return un(ExprKind::Cast, to, e);
 #endif
@@ -1303,7 +1318,7 @@ Type* Parser::promote(Type* t) {
     if (t->is_integer() && t->size < 4) return int_type;
     if (t->chr) return t->kind == TypeKind::UInt ? uint_type : int_type;
     if (t->is_enum)
-        for (Type* c : {int_type, uint_type, long_type, ulong_type, llong_type, ullong_type})
+        for (Type* c : {int_type, uint_type, long_type, ulong_type, program_long, program_ulong, llong_type, ullong_type})
             if (c->kind == t->kind && c->alt == t->alt) return c;
     return t;
 }
@@ -1335,6 +1350,8 @@ Type* Parser::arith_conv(Type* a, Type* b) {
     if (a->size != b->size) return a->size > b->size ? a : b;
     if (a->alt != b->alt && a->size == 8)
         return a->is_unsigned() || b->is_unsigned() ? ullong_type : llong_type;
+    if (Plugin::short_long() && a->alt != b->alt && (a->alt == 3 || b->alt == 3))
+        return a->is_unsigned() || b->is_unsigned() ? program_ulong : program_long;
     return a->is_unsigned() ? a : b;
 }
 

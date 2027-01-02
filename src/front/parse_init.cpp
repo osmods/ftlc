@@ -713,6 +713,7 @@ void Parser::write_const(Var* g, Type* ty, Expr* e, u32 off) {
             for (auto& [wf, wg] : prog_.weak_addrs)
                 if (wg == w->var) {
                     std::memcpy(g->data().data() + off, wg->data().data(), target_ptr_size);
+                    if (Plugin::function_pointers.on) Plugin::function_pointers.put(*this, g, off, func_id(wf, visible_func_type(wf)));
                     prog_.weak_inits.push_back({g, off, wf});
                     return;
                 }
@@ -729,12 +730,19 @@ void Parser::write_const(Var* g, Type* ty, Expr* e, u32 off) {
 
 bool Parser::write_scalar(Var* g, Type* ty, Expr* e, u32 off) {
     u8* at = g->data().data() + off;
+    if (Plugin::is_member_function(ty) && e->kind == ExprKind::Int) return Plugin::member_pointers.put(*this, g, off, e), true;
+    if (Plugin::names_function(e)) {
+        if (ty->size != 8 || ty->is_float()) return false;
+        Plugin::function_pointers.put(*this, g, off, e->ival);
+        return true;
+    }
     if (e->kind == ExprKind::Int && !ty->is_float()) return std::memcpy(at, &e->ival, ty->size), true;
     if (e->kind == ExprKind::Float) return write_float_const(at, ty->is_float() ? ty : e->ty, e->fval), true;
     ConstVal c = const_value(e);
     switch (c.kind) {
         case ConstVal::None: return false;
         case ConstVal::Sym: {
+            if (Plugin::function_pointers.on && c.i && Plugin::function_pointers.number(prog_, c.var)) return false;
             if (ty->size < target_ptr_size || (ty->is_ptr() ? ty->size != target_ptr_size : !ty->is_integer() || ty->size > 8))
                 return false;
             Var::Reloc r{off, c.var ? -1 : i32(c.str)};

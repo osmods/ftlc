@@ -2322,6 +2322,7 @@ Expr* Parser::sprintf_call(Vec<Expr*>& args, SrcLoc loc, StringView name) {
     if (args.size() <= fmt_at || args[fmt_at]->kind != ExprKind::Str) return nullptr;
     const String& fmt = lx_.strings[args[fmt_at]->ival];
     bool file = name == "fprintf", nul = fmt.find('\0') != String::npos;
+    if (Expr* e = nullptr; Plugin::calls.on && Plugin::calls.stdio(*this, name, args, loc, e)) return e;
     Type* s = args.size() == 3 ? args[2]->ty : void_type;
     if (file && (fmt == "%s" || fmt == "%s\n") && (s->is_ptr() || s->kind == TypeKind::Array))
         return rt_call("__ftl_fprint_s", {args[0], args[2], int_lit(fmt.size() == 3, int_type)}, loc);
@@ -2345,6 +2346,7 @@ Expr* Parser::printf_call(Vec<Expr*>& args, SrcLoc loc, usize fmt_at, bool to_fi
         warn_format_security(args, 0, 1, loc);
         check_format(args, 0, 1, false);
     }
+    if (Expr* e = nullptr; !sink && Plugin::calls.on && Plugin::calls.stdio(*this, "printf", args, loc, e)) return e;
     if (args[0]->kind != ExprKind::Str && !sink) return rt_call(HookId::rt_printf, args, loc);
     if (!sink) {
         const String& f0 = lx_.strings[args[0]->ival];
@@ -2579,6 +2581,7 @@ Expr* Parser::scanf_call(Vec<Expr*>& args, SrcLoc loc) {
         warn_format_security(args, 0, 1, loc);
         check_format(args, 0, 1, true);
     }
+    if (Expr* e = nullptr; Plugin::calls.on && Plugin::calls.stdio(*this, "scanf", args, loc, e)) return e;
     bool simple = !args.empty() && args[0]->kind == ExprKind::Str;
     if (simple) {
         const String& f = lx_.strings[args[0]->ival];
@@ -4013,6 +4016,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
     };
     if (!builtin_std_ && user_defined(sym) && !lib_format()) return nullptr;
     bool std_call = exchange(builtin_std_, false);
+    if (Expr* e = Plugin::calls.on ? Plugin::calls.builtin(*this, name, loc) : nullptr) return e;
     if (!cxx() && fold_wide() && peek(1).kind == Tok::LParen)
         if (Expr* e = complex_builtin(name, loc)) return e;
     auto nullary = [&](StringView n) {
@@ -4144,6 +4148,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
 #endif
         Expr* bumped = compound_assign(ExprKind::Add, ap, int_lit(step, long_type), loc);
         Expr* p = binary(ExprKind::Sub, bumped, int_lit(step, long_type), loc);
+        if (Plugin::function_pointers.on && !is_dependent(t)) p = Plugin::function_pointers.next_argument(*this, ap, t, step, loc);
         if (t->is_float() && t->size == 4) return cast(pun(deref(cast(p, ptr(double_type)), loc)), t);
         if (two) {
             Var* tmp = new_temp(t, loc);
@@ -4231,6 +4236,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         if (f && f->kind == ExprKind::FuncRef) f = func_address(f->fn, loc);
         if (!f || f->ty->kind != TypeKind::Ptr || f->ty->mem_of || !f->ty->base || f->ty->base->kind != TypeKind::Func)
             fatal(loc, "'__builtin_ftl_callback' takes one pointer to a function");
+        if (Plugin::function_pointers.on) return f;  // (it is an address already)
         fp_raw_.insert(sig_key(f->ty->base));
         return callback_address(f, loc);
     }
@@ -4463,7 +4469,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         if (a.size() != 2) fatal(loc, "CMPLX expects 2 arguments");
         bool quad = name == "CMPLXF128";
         if (Type* t = quad ? sf_type(S___ftl_f128) : rvalue(a[0])->ty;
-            quad || (name == "__builtin_complex" && is_sf(t) && !is_ld(t)))
+            quad || (name == "__builtin_complex" && is_sf(t) && (!is_ld(t) || (Plugin::complex_types.on && is_ld(cplx_part(cplx_type(t)))))))
             return cplx_make(cplx_type(t), a[0], a[1], loc);
         bool f32 = name == "CMPLXF"
             || (name == "__builtin_complex" && rvalue(a[0])->ty->kind == TypeKind::Float

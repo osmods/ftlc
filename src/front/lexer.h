@@ -244,6 +244,7 @@ struct LexResult {
         u32 init_fn[2] = {};
         u64 nonnull = 0;
         u64 isa = 0;
+        u32 plugin = 0;  // Plugin::source.attribute
     };
     Vec<AttrRec> attrs;
     Vec<String> attr_texts;

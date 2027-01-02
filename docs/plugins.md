@@ -181,6 +181,9 @@ Full examples: `plugins/regex/re.cpp` (a literal), `plugins/sql/sql.cpp` (an imp
 loader), `plugins/si/si.cpp` (a literal with support code and an explainer), `plugins/soa/soa.cpp` (a derive)
 and `plugins/layout/layout.cpp` (a check and an emitter).
 
+A plugin can also change what the compiler itself does, such as how a class is laid out or a call is made: see
+[plugin hooks](plugin-hooks.md).
+
 ## Highlighting in VS Code
 
 `./ftlc-plugins --emit-vscode=<dir>` writes a small VS Code extension to `<dir>` (`package.json` and grammars in

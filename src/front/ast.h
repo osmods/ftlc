@@ -5,6 +5,7 @@
 #include "plugin/plugin.h"
 #include "support/common.h"
 #include "targets.h"
+#include "plugin/hooks.h"
 
 namespace Ftl {
 
@@ -312,6 +313,7 @@ struct StructDef {
     struct MethodIndex* method_index = nullptr;
     struct LazyMembers* lazy_members = nullptr;
     u32 nx_defer = 0;
+    u32 nvalign = 0;  // alignment without the virtual bases, if Plugin::abi places them
     ThinVec<BaseSpec> bases;
     Type* lib_base = nullptr;
     bool lib_derived(int depth = 0) const {
@@ -381,6 +383,7 @@ extern Type *char8_type, *char16_type, *char32_type, *wchar_type;
 extern Type *schar_type, *llong_type, *ullong_type;
 extern Type *float32_type, *float64_type, *float32x_type;
 extern Type* ldouble_type;
+extern Type *program_long, *program_ulong;  // the program's long: with Plugin::c_types not that of FTLC's library
 void init();
 Type* ptr(Type* base);
 Type* qual(Type* t, u8 cv);
@@ -607,7 +610,7 @@ struct Expr {
 #endif
     bool direct_list() const { return kind == ExprKind::InitList && bit_offset == 1; }
     static constexpr u8 reinterpreting = 2;
-    static constexpr u8 musttail_call = 1;
+    static constexpr u8 musttail_call = 1, never_inline_call = 3;  // bit_offset of a Call (the second: with Plugin::calls)
 
   private:
     static Vec<Expr*>* copy_list(const Vec<Expr*>& v);
@@ -844,6 +847,7 @@ struct Program {
     UnorderedMap<u32, u16> rt_fn_attrs;
     Func* main = nullptr;
     Vec<Func*> roots;
+    [[no_unique_address]] Plugin::State plugin;
     UnorderedMap<const Func*, Array<u32, 3>> host_names;
     Vec<Pair<Func*, Func*>> callbacks;
 
@@ -875,4 +879,18 @@ bool points_to_vol(const Expr* p);
 bool trivially_copyable(Type* t);
 bool scalar_temporaries_only(const Expr* e);
 
+}
+
+namespace Ftl::Plugin {
+// With function_pointers a constant that names a function is an Int of a type that points to one, other than 0 (null) and -1.
+inline bool to_function(const Ftl::Type* t) {
+    return t
+        && (t->kind == TypeKind::Func
+            || ((t->kind == TypeKind::Ptr || t->kind == TypeKind::Ref) && t->base && t->base->kind == TypeKind::Func));
+}
+inline bool names_function(const Expr* e) { return function_pointers.on && e->kind == ExprKind::Int && e->ival > 0 && to_function(e->ty); }
+inline bool is_member_function(const Ftl::Type* t) {
+    return member_pointers.on && t && t->mem_of && t->kind == TypeKind::Ptr && t->base && t->base->kind == TypeKind::Func;
+}
+inline bool is_float128(const Ftl::Type* t) { return float128.own && t->sd == float128.own->sd; }
 }

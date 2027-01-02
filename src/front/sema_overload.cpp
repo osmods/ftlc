@@ -142,6 +142,8 @@ void Parser::use(Func* f) {
     if (hard_off_gate_) return;
     if (w_unused_fn_ && !f->runtime) note_user_of(f);
     f->referenced = true;
+    // (a header's declaration of a C function)
+    if (declares_runtime(f) && !f->runtime) use(f->link);
 #if FTLC_CUDA
     if (f->elsewhere) return;
 #endif
@@ -245,6 +247,7 @@ const VBase* Parser::vbase_path(Type* base, Type* derived, u32* off) {
 }
 
 Expr* Parser::vbase_lvalue(Expr* obj, const VBase& v) {
+    if (Plugin::abi.on) return Plugin::abi.virtual_base(*this, obj, v);
     return un(ExprKind::Deref, v.ty, member(obj, v.ptr_offset, ptr(v.ty)));
 }
 
@@ -736,6 +739,10 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
         index = &it->second, digest = signature_digest(ty);
         return !index->seen.contains(digest);
     };
+    if (Plugin::library.on && Plugin::library.owns(*this, e)) {
+        const Entry was = *e;
+        return Plugin::library.beside(*this, declared_anew(), was);
+    }
     if (e && e->kind == EntryKind::Func) {
         Func* head = static_cast<Func*>(e->p);
         if (head->runtime && !in_runtime() && tu_main_lines_ && is(Tok::LBrace) && !decl_internal_ && head->body
@@ -965,6 +972,7 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
 #else
     if (!lx_.asm_labels.empty() || f->extern_c || (unit_langs_ && f->c_linkage == 1)) [[unlikely]] {
         u32 label = asm_label(name, loc);
+        if (label && Plugin::abi.on && cxx()) Plugin::abi.labelled(*this, f, label);
         if (u32 sym = label ? label : depth() == 0 && !decl_internal_ && (f->extern_c || !cxx()) ? name : 0) {
             auto [it, fresh] = asm_symbol_funcs_.try_emplace(sym, f);
             if (Func* o = it->second; !fresh && f->extern_c && o->extern_c && o->name == f->name && !same_signature(o->ty, f->ty)
@@ -3426,6 +3434,8 @@ Expr* Parser::floatn_call(StringView name, SrcLoc loc) {
 }
 
 Expr* Parser::call_func(Func* f, Vec<Expr*> args, SrcLoc loc, bool obj_first) {
+    if (Plugin::calls.on)
+        if (Func* other = Plugin::calls.target(*this, f, loc)) f = other;
 #if FTLC_CUDA
     if (Cuda::device() && f->extern_c && !f->body && !f->runtime) [[unlikely]]
         if (Func* g = device_library_target(f)) return cast(call_func(g, std::move(args), loc), f->ty->base);
@@ -3461,7 +3471,7 @@ Expr* Parser::call_func(Func* f, Vec<Expr*> args, SrcLoc loc, bool obj_first) {
                 if (of == "modf" && args.size() == 2) args[1] = cast(args[1], ptr(double_type));
             }
 #endif
-    if (x87_ld() && f->runtime && !f->cls) {
+    if (x87_ld() && (f->runtime || declares_runtime(f)) && !f->cls) {
         Func* g = x87_math_target(f, args);
         if (g != f && f->ty->base->is_integer() && !same_type(g->ty->base, f->ty->base))
             return cast(call_func(g, std::move(args), loc, obj_first), f->ty->base);
@@ -3688,6 +3698,7 @@ void Parser::link_alloc_ops() {
             for (Func* f = chain(arr ? String(one) + "[]" : String(one)); f; f = f->next_overload) {
                 if (f->body || f->link || f->runtime || f->cls || f->ns || f->inst_of) continue;
                 Func *own = arr ? same(chain(one), f, true) : nullptr, *lib = same(chain(del ? "__ftl_opdel" : "__ftl_opnew"), f, false);
+                if (Plugin::library.new_outside) lib = nullptr;
                 if (!own && !lib) continue;
                 if (!own && del && f->ty->params.size() == 2 && f->ty->params[1]->is_integer() && !f->ty->params[1]->is_enum)
                     for (StringView n : {arr ? StringView("operator delete[]") : one, one})
@@ -3741,6 +3752,8 @@ void Parser::finish_noproto_calls(bool last) {
 }
 
 Expr* Parser::call_func_args(Func* f, Vec<Expr*>& args, usize sret, SrcLoc loc) {
+    if (Plugin::calls.on)
+        if (Expr* r = Plugin::calls.make(*this, f, args, loc)) return r;
     Type* rt = f->ty->base;
     if (rt->kind == TypeKind::Ref) {
         Expr* c = call(f, std::move(args), loc);
@@ -4148,6 +4161,7 @@ void Parser::adl_cands(u32 sym, Vec<Expr*>& args, const Entry* seen, Vec<TArg>* 
         const Entry* e = &table_[sym][i];
         u32 ns = e->ns;
         if (seen && e->p == seen_p) continue;
+        if (of_other_library(*e)) continue;
 #if FTLC_CUDA
         if (ns == 0 && e->in_std && !e->rt && !lib_class) continue;
         if (ns == 0 && !e->in_std && !e->rt && !as.global_user && !in_runtime()) continue;
@@ -4594,7 +4608,7 @@ Expr* Parser::call_overload_set_impl(const Entry* e0, Vec<Expr*>& args, Vec<TArg
                 if (!late_overload(f->seq, f->ns, at, args)) cands.push_back(f);
             if (e->ns != first->ns && first->name < table_.size())
                 for (const Entry& o : table_[first->name])
-                    if (o.kind == EntryKind::Func && o.ns == e->ns && o.depth == e->depth)
+                    if (o.kind == EntryKind::Func && o.ns == e->ns && o.depth == e->depth && !of_other_library(o))
                         append_chain(cands, static_cast<Func*>(o.p), [](const Func*) { return true; });
         }
 #if FTLC_CUDA
@@ -4860,7 +4874,8 @@ bool Parser::using_overloads(const Entry* e, Func* head, Vec<Expr*>& args, Vec<F
         if (o.rt && !library && !c_library_function(o)) {
         } else if (o.kind == EntryKind::Func && o.ns == e->ns && o.depth == e->depth && o.p != e->p) {
 #else
-        if (o.kind == EntryKind::Func && o.ns == e->ns && o.depth == e->depth && o.p != e->p) {
+        if (of_other_library(o)) {
+        } else if (o.kind == EntryKind::Func && o.ns == e->ns && o.depth == e->depth && o.p != e->p) {
 #endif
             for (Func* f = static_cast<Func*>(o.p); f; f = f->next_overload)
                 if (!known(f)) cands.push_back(f);
@@ -5047,7 +5062,7 @@ Expr* Parser::method_call_impl(Expr* obj, u32 name, Vec<Expr*>& args, SrcLoc loc
             };
             if (want == 1)
                 if (Expr* dc = defaulted_compare(ExprKind::Eq, as_base(obj), as_base(r), loc)) return dc;
-            if (want == 2) return three_way(as_base(obj), as_base(r), loc);
+            if (want == 2) return order_result(three_way(as_base(obj), as_base(r), loc));
         }
     }
     Type* surr_fty = nullptr;

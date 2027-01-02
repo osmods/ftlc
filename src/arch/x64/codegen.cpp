@@ -341,6 +341,7 @@ struct MemRef {
 #endif
 class FuncGen : public FuncAlloc<FuncGen> {
     friend class FuncAlloc<FuncGen>;
+    friend struct PluginFuncGen;  // (a plugin's)
 #ifdef FTL_CHECKED
 #include "arch/x64/codegen_check.h"
 #endif
@@ -416,7 +417,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         if (!ssp_level_ || !ssp_fail_ || f_.name == "__ftl_ssp_init") return false;
 #if defined(FTL_OS_WINDOWS)
         if (f_.is_runtime
-            && (f_.name == target_start_hook || f_.name == "__ftl_win_set_tcb" || f_.name == "__ftl_host_thread"
+            && (f_.name == target_start_hook || f_.name == "__ftl_host_slots" || f_.name == "__ftl_win_set_tcb" || f_.name == "__ftl_host_thread"
                 || f_.name == "__ftl_host_attach"))
             return false;
 #endif
@@ -1336,7 +1337,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
             Block* b = u.add->block;
             if (!before.empty() && before[0].first->block != b) flush();
             Inst* base;
-            bool anchored = !u.value && symbols[u.at].size() > own_bases && only_address(u.add);
+            // (no relocation of a .o file says how far data is from the program's start)
+            bool anchored = !Plugin::writes_object() && !u.value && symbols[u.at].size() > own_bases && only_address(u.add);
             if (!anchored && u.at == b) continue;
             if (anchored) {
                 Inst* anchor = base_at(u.at, nullptr);
@@ -5408,6 +5410,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     bool tail_frame_ok(const Inst* c) const {
         const String& name = c->callee->name;
         if (f_.calls_setjmp || IR::returns_twice(name)) return false;
+        if (Plugin::shared.on && Plugin::shared.stays_call(*this, c)) return false;
         return !allocas_escape();
     }
     [[gnu::noinline]] static bool o0_tail(const Inst* c) { return c->musttail && !o0_dispatch(c); }
@@ -8222,6 +8225,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
                         a_.push(R11);
                     }
                 }
+                if (Plugin::shared.on && Plugin::shared.thread_local_call(*this, i)) {
+                    call_moves_ = std::move(moves);
+                    release_tmps();
+                    finish(i, RAX);
+                    return restore_after_call(i);
+                }
                 parallel_move(moves);
                 call_moves_ = std::move(moves);
                 release_tmps();
@@ -9005,10 +9014,18 @@ static void emit_relocate(Image& img) {
 static void emit_start(Image& img, const Module& m, bool stack_protector) {
     Function* exit_fn = find_function(m, "__ftl_exit");
     if constexpr (target_os_windows) {
-        for (u8 b : {0x48, 0x83, 0xEC, 0x28, 0xDB, 0xE3, 0xBF})
+        for (u8 b : {0x48, 0x83, 0xEC, 0x28, 0xDB, 0xE3})
             img.a.byte(b);
-        img.add_abs({u32(img.a.pos()), img.link.tcb, 0, false});
-        img.a.u32le(0);
+        if (img.link.pie) {
+            img.a.rip_rel = true;
+            img.a.lea(RDI, Mem{NoReg, NoReg, 1, 0});
+            img.a.rip_rel = false;
+            img.add_abs({u32(img.a.last_abs_disp), img.link.tcb, 0, false, false, false, false, false, true});
+        } else {
+            img.a.byte(0xBF);
+            img.add_abs({u32(img.a.pos()), img.link.tcb, 0, false});
+            img.a.u32le(0);
+        }
         img.add_call(img.a.call(), find_function(m, target_start_hook.data()));
         img.a.mov_rm(RDI, Mem{RAX, NoReg, 1, 0}, false);
         img.a.mov_rm(RSI, Mem{RAX, NoReg, 1, 8}, true);
@@ -9559,6 +9576,8 @@ bool Executable::memo(IR::Function& f, int level) {
                        | u64(m.main == &f) << 5 | u64(f.reachable) << 6
                        | u64(sanitize.cxx20_shift) << 7 | u64(plain_char_signed) << 8 | u64(f.o0_vector) << 9);
         key_u64(h, u64(m.exc_flag >= 0));
+        // (the code that is recorded in ftlc was made without these topics)
+        if (Plugin::shared.on || Plugin::writes_object()) key_u64(h, u64(Plugin::shared.on) | u64(Plugin::writes_object()) << 1);
         key_global(h, m, m.exc_flag, true, &p->refs);
         if (exact) {
             key_callee_facts(h, f);
@@ -9795,6 +9814,7 @@ Executable::CodeFacts Executable::code_facts(const IR::Function& f) {
 }
 
 void Executable::write(const char* path) {
+    if (Plugin::whole.on) Plugin::whole.link(*this);
     IR::Module& m = *m_;
     Image& img = s_->img;
     usize code = img.a.code.size() + 512, relocs = img.link.relocs.size() + 16;
@@ -9838,6 +9858,7 @@ void Executable::write(const char* path) {
 #if defined(FTL_OS_WINDOWS)
     append_host_thunks(img, m);
 #endif
+    if (Plugin::whole.on) Plugin::whole.code(*this);
     if (img.link.pie) emit_relocate(img);
     img.link.code = img.a.code.data(), img.link.code_size = img.a.code.size();
     write_executable(path, img.link, m);

@@ -144,6 +144,7 @@ bool add_imm_ok(i64 v) { return (v >= 0 && v < 4096) || (v >= 0 && v < (1 << 24)
 
 class FuncGen : public FuncAlloc<FuncGen> {
     friend class FuncAlloc<FuncGen>;
+    friend struct PluginFuncGen;  // (a plugin's)
 
    public:
     FuncGen(Function& f, const Module& m, FuncCode& out, bool optimized, bool keep_fp, bool long_branches, bool short_tests)
@@ -616,6 +617,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         while (k > 0 && v[k - 1]->dead) --k;
         if (!k || v[k - 1] != c || !(r->ops.empty() || (r->ops.size() == 1 && r->ops[0] == c))) return false;
         if (target_os_macos && c->callee && c->callee->undefined && c->ty == Ty::I32) return false;
+        if (Plugin::shared.on && Plugin::shared.stays_call(*this, c)) return false;
         u32 n[3] = {};
         for (const Inst* o : c->ops) next_arg(in_v(o->ty), n);
         return n[2] == 0 || (optimized_ && !target_os_macos && !needs_fp_ && n[2] <= stack_params_ && c->callee && !c->callee->undefined);
@@ -1974,7 +1976,9 @@ class FuncGen : public FuncAlloc<FuncGen> {
         if (optimized_)
             for (Inst* g : insts_of(f_))
                 if (g->op == Op::GlobalAddr && !g->dead && g->imm >= 0 && !tls_global(g) && skip_[g->id] == Fold::None && !uses_[g->id].empty()
-                    && std::ranges::all_of(uses_[g->id], [&](const Inst* u) { return literal_load(u, g); }))
+                    && std::ranges::all_of(uses_[g->id], [&](const Inst* u) {
+                           return literal_load(u, g) || (Plugin::shared.on && Plugin::shared.stays_call(*this, u));
+                       }))
                     skip_[g->id] = Fold::Remat, page_only_[g->id] = false;
         auto value_reader = [&](const Inst* u, const Inst* t) {
             return is_int_compare(u->op) || (u->op >= Op::Add && u->op <= Op::MulHU) || u->op == Op::SIToF || u->op == Op::UIToF
@@ -3727,7 +3731,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
             if (l >= V) mem_access(3, 0, true, u32(l - V), base, off);
             else mem_access(3, 0, false, R(o, S0), base, off);
         }
-        parallel(moves);
+        const bool made = Plugin::shared.on && Plugin::shared.thread_local_call(*this, i);
+        if (!made) parallel(moves);
         Inst* r = next_inst(i);
         bool host_int = target_os_macos && i->callee->undefined && i->ty == Ty::I32;
         if (tail) {
@@ -3737,8 +3742,10 @@ class FuncGen : public FuncAlloc<FuncGen> {
             tail_ret_ = r;
             return;
         }
-        out_.calls.push_back({u32(a_.pos()), i->callee});
-        a_.ins(bl(0));
+        if (!made) {
+            out_.calls.push_back({u32(a_.pos()), i->callee});
+            a_.ins(bl(0));
+        }
         if (host_int) a_.ins(mov_reg(0, X0, X0));
         Inst* hi = next_inst(i);
         if (!hi || hi->op != Op::CallHi || hi->ops[0] != i || !live(hi)) hi = nullptr;
@@ -5352,6 +5359,9 @@ void generate(Function* f, const Module& m, FuncCode& out, bool optimized, bool 
                 if (bytes.size() % 4) fatal("a64: the assembly in {} is not whole instructions", codegen_fn);
                 out.a.code.resize(bytes.size() / 4);
                 if (!bytes.empty()) std::memcpy(out.a.code.data(), bytes.data(), bytes.size());
+                if (m.asm_fixes)
+                    if (auto it = m.asm_fixes->find(f); it != m.asm_fixes->end())
+                        for (const AsmFix& x : it->second) out.calls.push_back({x.at, x.fn});  // (b and bl)
                 return;
             }
     for (int attempt = 0; attempt < 3; ++attempt) {
@@ -5372,6 +5382,8 @@ void generate(Function* f, const Module& m, FuncCode& out, bool optimized, bool 
 struct ExecutableState {
     FuncCode entry;
     i32 tcb = -1;
+    LinkImage link;
+    Vec<u32> text;
 };
 #if defined(__GNUC__) && !defined(__clang__) && !defined(__FTLC__)
 #pragma GCC diagnostic pop
@@ -5439,7 +5451,7 @@ void Executable::begin(IR::Module& m) {
     tls_bound = 64;
     for (const IR::Global& g : m.globals)
         if (g.tls) tls_bound += u64{g.size} + g.align;
-    if (glibc_bridge) tls_bound = ~u64{0};
+    if (glibc_bridge || Plugin::whole.system_threads) tls_bound = ~u64{0};
     if (!a64_lse) {
         IR::Global lse;
         lse.name = "__ftl_lse", lse.size = 4, lse.align = 4;
@@ -5605,13 +5617,14 @@ static u32 split_loops(const Vec<u32>& code, u64 addr) {
 }
 
 void Executable::write(const char* path) {
+    if (Plugin::whole.on) Plugin::whole.link(*this);
     IR::Module& m = *m_;
-    LinkImage link;
+    LinkImage& link = s_->link;
     link.tcb = s_->tcb;
     link.debug = opts_.debug, link.input = opts_.input, link.cxx = opts_.cxx;
     link.symbols = opts_.symbols;
     link.pie = opts_.pie;
-    Vec<u32> text = std::move(s_->entry.a.code);
+    Vec<u32>& text = s_->text = std::move(s_->entry.a.code);
     auto add = [&](usize base, const Vec<DataFix>& data, const Vec<CallFix>& calls, const IR::Function* f) {
         for (const DataFix& d : data) {
             i32 index = d.index < 0 && !d.is_string ? f->local_const_globals[-1 - d.index] : d.index;
@@ -5648,6 +5661,7 @@ void Executable::write(const char* path) {
         link.relocs.push_back({u32(text.size() * 4), RelocKind::A64Call26, false, -1, 0, f});
         text.push_back(b(0));
     }
+    if (Plugin::whole.on) Plugin::whole.code(*this);
     if (!target_os_macos && opts_.pie) {
         StartFixups need = start_fixups(link, m);
         u32 align = need.image_align(4096);

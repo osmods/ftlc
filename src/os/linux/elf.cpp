@@ -227,6 +227,7 @@ struct SymbolData {
             work.push_back(r.index);
         }
     }
+    if (Plugin::shared.on) Plugin::shared.live(m, glob_live, work);
     while (!work.empty()) {
         i32 g = take_back(work);
         for (auto& r : m.globals[g].relocs) {
@@ -246,7 +247,7 @@ static bool tls_info(const Global& g) { return g.size == 40 && g.name == "__ftl_
 
 StartFixups start_fixups(const LinkImage& img, const IR::Module& m) {
     StartFixups need;
-    if (!img.pie) return need;
+    if (!img.pie || target_os_windows) return need;  // (Windows' loader does it: .reloc)
     Vec<u8> glob_live(m.globals.size(), 0), str_live(m.strings.size(), 0);
     mark_live(img, m, glob_live, str_live);
     for (usize i = 0; i < m.globals.size(); ++i) {
@@ -271,7 +272,7 @@ static usize most_headers(const LinkImage& img) { return (img.pie ? 8 : 4) + 3 *
 static usize text_behind(const LinkImage& img, usize headers) {
     usize align = max<usize>(img.code_align, 16);
 #else
-    usize align = max<usize>(img.code_align, 16), headers = (img.pie ? 8 : 4) + 3 * glibc_bridge;
+    usize align = max<usize>(img.code_align, 16), headers = (img.pie ? 8 : 4) + 3 * glibc_bridge + Plugin::whole.image_headers;
 #endif
     return target_os_windows ? page : (64 + headers * 56 + align - 1) & ~(align - 1);
 }
@@ -280,7 +281,7 @@ usize text_start(const LinkImage& img) { return text_behind(img, most_headers(im
 #endif
 
 void write_executable(const char* path, LinkImage& img, IR::Module& m) {
-    const u64 image_base = img.pie ? 0 : fixed_image_base;
+    const u64 image_base = !img.pie ? fixed_image_base : target_os_windows ? 0x180000000 : 0;
     const StartFixups need = start_fixups(img, m);
 #if FTLC_CUDA
     const Global* last = nullptr;
@@ -289,7 +290,8 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     [[maybe_unused]] const u16 headers = u16(4 + 3 * glibc_bridge + img.pie + need.relocates() + 2 * need.relro + (last != nullptr));
     usize text_off = last ? text_behind(img, most_headers(img) + 1) : text_start(img);
 #else
-    [[maybe_unused]] const u16 headers = u16(4 + 3 * glibc_bridge + img.pie + need.relocates() + 2 * need.relro);
+    [[maybe_unused]] const u16 headers =
+        u16(4 + 3 * glibc_bridge + img.pie + need.relocates() + 2 * need.relro + Plugin::whole.image_headers);
     usize text_off = text_start(img);
 #endif
     usize text_end = text_off + img.code_size;
@@ -307,7 +309,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     Vec<u8> ro_glob(m.globals.size(), 0);
     for (usize i = 0; i < m.globals.size(); ++i)
         if (m.globals[i].readonly && !m.globals[i].zero && !m.globals[i].tls)
-            ro_glob[i] = img.pie && !m.globals[i].relocs.empty() ? Relro : Ro;
+            ro_glob[i] = img.pie && !target_os_windows && !m.globals[i].relocs.empty() ? Relro : Ro;
     for (i32 g : m.const_pool) ro_glob[g] = Ro;
     Vec<u8> ro, relro, data;
     {
@@ -422,6 +424,8 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
             const auto& g = m.globals[i];
             if (g.zero || !glob_live[i]) continue;
             for (auto& r : g.relocs) {
+                // (a negative number is a function of another file: the loader writes its address here)
+                if (Plugin::function_pointers.on && r.global_index < 0 && r.string_index < 0 && r.addend < 0) continue;
                 at.push_back(glob_addr[i] + r.offset);
                 if (g.tls) at.push_back(at.back() + tls_init + 64);
             }
@@ -438,6 +442,22 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         dynamic_size = 16 * (relative.rela.empty() ? 11 : 14);
         data.resize(data.size() + (dynamic_addr + dynamic_size - relr_addr), 0);
     }
+#if defined(FTL_OS_WINDOWS)
+    Vec<u64> words;  // that hold an address of the image
+    if (img.pie) {
+        words.push_back(tcb_addr);
+        for (usize i = 0; i < m.globals.size(); ++i) {
+            const auto& g = m.globals[i];
+            if (g.zero || !glob_live[i]) continue;
+            for (auto& r : g.relocs) {
+                if (Plugin::function_pointers.on && r.global_index < 0 && r.string_index < 0 && r.addend < 0) continue;  // (an import)
+                words.push_back(glob_addr[i] + r.offset);
+                if (g.tls) words.push_back(words.back() + tls_init + 64);
+            }
+            if (tls_info(g)) words.push_back(glob_addr[i]), words.push_back(glob_addr[i] + 16);
+        }
+    }
+#endif
     usize bss = data.size();
     for (int big = 0; big < 2; ++big)
         for (usize i = 0; i < m.globals.size(); ++i) {
@@ -455,6 +475,12 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         const auto& g = m.globals[i];
         if (g.zero || !glob_live[i]) continue;
         for (auto& r : g.relocs) {
+            if (Plugin::function_pointers.on && r.global_index < 0 && r.string_index < 0) {
+                const i64 pos = Plugin::function_pointers.position(m, r.addend);
+                const u64 at = pos >= 0 ? image_base + text_off + u64(pos) : 0;
+                std::memcpy(image_at(glob_addr[i]) + r.offset, &at, 8);
+                continue;
+            }
             u64 v = (r.global_index >= 0 ? glob_addr[r.global_index] : str_addr[r.string_index])
                 + u64(r.addend);
             std::memcpy(image_at(glob_addr[i]) + r.offset, &v, 8);
@@ -507,7 +533,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         if (v != i32(v)) fatal("{} too large for 32-bit addressing", what);
         patch32(at, u32(v));
     };
-    const u64 tp = glibc_bridge ? GlibcBridge::thread_pointer(tls_start, tls_align, tcb_addr) : tcb_addr;
+    const u64 tp = glibc_bridge || Plugin::whole.system_threads ? GlibcBridge::thread_pointer(tls_start, tls_align, tcb_addr) : tcb_addr;
     for (const Reloc& r : img.relocs) {
         switch (r.kind) {
             case RelocKind::A64Call26: {
@@ -637,13 +663,21 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     }
 #if defined(FTL_OS_WINDOWS)
     Vec<Pair<const char*, String>> debug;
-    if (img.debug) debug = dwarf_sections(img, image_base + text_off, m, glob_addr);
+    if (img.debug && !(Plugin::shared.on && Plugin::shared.frame_rows)) debug = dwarf_sections(img, image_base + text_off, m, glob_addr);
     auto view = [](const void* p, usize n) { return StringView(static_cast<const char*>(p), n); };
+    Plugin::PeImage x;
+    if (Plugin::shared.on) {
+        x.text = image_base + text_off, x.at = &glob_addr, x.live = &glob_live, x.frames = &img.funcs;
+        x.tls_start = tls_start, x.tls_init = tls_init, x.tls_size = tls_size, x.tls_align = tls_align;
+        x.bytes = [&](u64 at) { return image_at(at); };
+        Plugin::shared.fill_pe(m, x);
+        words.insert(words.end(), x.words.begin(), x.words.end());
+    }
     write_pe(path, img, m, image_base,
                     {{".text", image_base + text_off, view(img.code, img.code_size), img.code_size, 0x60000020},
                      {".rdata", ro_addr, view(ro.data(), ro.size()), ro.size(), 0x40000040},
                      {".data", data_addr, view(data.data(), data.size()), max<usize>(bss, 1), 0xC0000040}},
-                    glob_addr, debug);
+                    glob_addr, debug, words, x);
 #else
 #if FTLC_CUDA
     const usize ro_size = ro.size() + lent.size();
@@ -690,6 +724,12 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
                        {image_base, text_off, data_off, data.size(), max<usize>(bss, data.size()), data_addr, ro_off,
                         ro.size(), ro_addr, relro_off, relro.size(), relro_addr, dynamic_size, &glob_addr, &glob_live});
 #endif
+    if (Plugin::whole.on)
+        Plugin::whole.image(img, m, {.head = out, .tail = tail, .tail_off = data_off + data.size(), .data_off = data_off,
+                                     .image_base = image_base, .text_off = text_off, .at = glob_addr, .live = glob_live,
+                                     .tls_start = tls_start, .tls_size = tls_size, .tls_init = tls_init, .tls_align = tls_align, .thread_pointer = tp,
+                                     .data_addr = data_addr, .end = data_addr + max<usize>(bss, max<usize>(data.size(), 1)),
+                                     .align = segment_align}, image_at);
     const u8 pad[16] = {};
     auto bytes = [](const void* p, usize n) { return StringView(static_cast<const char*>(p), n); };
 #if FTLC_CUDA

@@ -25,6 +25,7 @@ void Parser::track_constructed(Expr*& seq, Expr* obj, Type* t, SrcLoc loc, bool 
     seq = comma(seq, assign(var_ref(pv, loc), addr_of(obj)));
     live_.push_back({pv, depth(), true});
     live_.back().sub = sub;
+    if (Plugin::abi.on && sub) Plugin::abi.part(*this, pv, obj);
 }
 
 Vec<usize> Parser::elem_temp_starts(const Vec<Expr*>& args) {
@@ -636,6 +637,9 @@ bool Parser::std_name_hidden(const Entry* e) const {
 const Entry* Parser::lookup_q(int q, u32 sym) const {
     need_decl(sym);
     if (q == -2) {
+        // (names in the program's own std)
+        if (Plugin::library.std_ns != ~0u && !in_runtime())
+            if (const Entry* e = lookup_in(Plugin::library.std_ns, sym, false)) return e;
         if (sym < table_.size())
             for (usize i = table_[sym].size(); i-- > 0;) {
                 const Entry& u = table_[sym][i];

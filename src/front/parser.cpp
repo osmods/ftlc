@@ -115,12 +115,18 @@ Program Parser::run() {
             std::memcpy(wg->data().data(), &id, 8);
             for (auto& [g, off, f] : prog_.weak_inits)
                 if (f == wf) std::memcpy(g->data().data() + off, &id, target_ptr_size);
+            if (Plugin::function_pointers.on) {
+                Plugin::function_pointers.put(*this, wg, 0, id);
+                for (auto& [g, off, f] : prog_.weak_inits)
+                    if (f == wf) Plugin::function_pointers.put(*this, g, off, id);
+            }
         }
     for (usize i = 0; i < prog_.funcs.size(); ++i)
         if (Func* f = prog_.funcs[i]; !f->body && !f->runtime && !f->link && !f->cls
             && (f->referenced || f->address_used)
             && (f->extern_c || (unit_langs_ ? f->c_linkage == 1 : !cxx())))
             if (Func* r = runtime_func(interner().name(plain_name(f->name))); r && r != f && r->c_runtime
+                && !(Plugin::shared.on && Plugin::shared.elsewhere(*this, f, interner().name(r->name)))
                 && none_of(prog_.funcs, [&](const Func* d) {
                        return d->body && !d->runtime
                            && (d->name == f->name || (d->extern_c && plain_name(d->name) == plain_name(f->name)));
@@ -149,14 +155,14 @@ Program Parser::run() {
                 while (r->link) r = r->link;
                 if (!r->body) f->link = nullptr, r->link = f;
             }
-    if (user_malloc_ && runtime_func("__ftl_um_all"))
+    if ((user_malloc_ || Plugin::whole.other_malloc) && runtime_func("__ftl_um_all"))
         for (auto [from, to] : {Pair<const char*, const char*>{"alloc", "alloc"}, {"node_take", "alloc"},
                  {"node_alloc", "alloc"}, {"node_free", "node_free"}, {"", "calloc"}, {"alloc_exc", "alloc_exc"},
                  {"alloc_aligned", "alloc_aligned"}, {"aligned", "aligned"}, {"vec_set_capacity", "vec_set_capacity"},
                  {"vec_set_capacity_slow", "vec_set_capacity"}, {"str_usable_for", "str_usable_for"}})
             if (String um = String("__ftl_um_all").substr(0, 9);
                 Func* r = runtime_func(*from ? um.substr(0, 6) + from : String(to)))
-                if (!r->link && !r->user_def) r->link = rt(um + to);
+                if (!r->link && !r->user_def && (*from || user_malloc_)) r->link = rt(um + to);
     if (!asm_files_.empty()) define_asm_functions();
     if (!vtmpl_pending_.empty()) define_pending_var_templates();
     for (Var* g : explicit_vtmpls_)
@@ -222,6 +228,7 @@ Program Parser::run() {
         finish_exceptions();
     }
     exc_current_body();
+    if (Plugin::whole.on) Plugin::whole.finished(*this);
     if (sanitize.checks) {
         prog_.ubsan = rt(HookId::rt_ubsan);
         drain_lazy();
@@ -322,6 +329,7 @@ Program Parser::run() {
     finish_gates();
     if (!fp_cast_sites_.empty()) [[unlikely]]
         warn_fp_casts();
+    if (Plugin::whole.on) Plugin::whole.start_code(*this);
     if (global_init_ && !global_init_->body->list().empty() && prog_.main) {
         Stmt* b = mk_stmt(StmtKind::Block, prog_.main->loc);
         Stmt* init = expr_stmt(call(global_init_, {}, prog_.main->loc), prog_.main->loc);
@@ -1146,6 +1154,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
             i64 mode_bytes = 0;
             u32 init_fn[2] = {};
             u32 alias_of = 0, section = 0;
+            u32 plugin_attr = 0;
             u32 host[3] = {};
             u32 init_prio = 0;
             int d = 0;
@@ -1209,6 +1218,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
 #endif
                     if (i + 2 < t.size() && t[i + 2].kind == Tok::StrLit && (a == "alias" || a == "section"))
                         (a == "alias" ? alias_of : section) = interner().intern(lx.strings[t[i + 2].str]) + 1;
+                    if (const u32 v = Plugin::source.on ? Plugin::source.attribute(lx, a, i) : 0) plugin_attr = v;
                     if constexpr (target_has_host_names) host_name_attr(lx, i, a, host);
                     if (a == "init_priority" && i + 3 < t.size()
                         && t[i + 1].kind == Tok::LParen && t[i + 2].kind == Tok::IntLit && t[i + 3].kind == Tok::RParen) {
@@ -1239,6 +1249,12 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                                    .init_prio = init_prio, .alias = alias_of, .section = section, .format = format,
                                    .init_fn = {init_fn[0], init_fn[1]}, .nonnull = nonnull};
             rec.isa = target_isa;
+            rec.plugin = plugin_attr;
+            if (plugin_attr && class_head) {
+                LexResult::AttrRec own;
+                own.at = u32(w), own.cls = true, own.plugin = plugin_attr;
+                lx.attrs.push_back(own);
+            }
             auto after_width = [&]() -> usize {
                 if (w == from || t[w - 1].kind == Tok::Colon) return 0;
                 for (usize k = w, d = 0; k > from; --k) {
@@ -1319,7 +1335,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                 place_vector_size(t, from, w, i, at, vsize, cxx ? sym_gvec_mark : sym_vsize_mark);
             }
             if (!class_head
-                && (rec.fn || rec.isa || rec.align || rec.init_prio || rec.alias || rec.section || rec.format || rec.nonnull
+                && (rec.fn || rec.isa || rec.align || rec.init_prio || rec.alias || rec.section || rec.format || rec.nonnull || rec.plugin
                     || init_fn[0] || init_fn[1] || host[0] || host[1] || host[2])) {
                 rec.at = u32(w);
                 lx.attrs.push_back(rec);
@@ -1371,7 +1387,9 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                         else if (t[k - 1].kind == Tok::LBrack && --d == 0) break;
                     if (--k > from && t[k - 1].kind == Tok::Ident) decl = &t[k - 1];
                 }
-                if (decl && interner().name(decl->sym) != label)
+                // (without C++'s name)
+                const bool no_mangling = (Plugin::abi.on || Plugin::shared.on) && cxx && prev.kind == Tok::RParen;
+                if (decl && (interner().name(decl->sym) != label || no_mangling))
                     lx.asm_labels[u64{decl->sym} << 32 | decl->line] = interner().intern(label);
                 if (prev.kind == Tok::Ident) {
                     for (usize k = w; k > from; --k) {
@@ -1501,6 +1519,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                 Vec<Token> align_arg;
                 String msg;
                 u32 alias_of = 0, section = 0;
+                u32 plugin_attr = 0;
                 u32 host[3] = {};
                 u32 hint = 0;
                 for (usize k = i + 2, d = 0; k < j; d += nesting(t[k++].kind)) {
@@ -1515,6 +1534,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     if (a == "ms_abi") fatal_unsupported(t[k].loc(), Unsupported::ms_abi);
                     nua |= sym == sym_nua;
                     if (a == "deprecated") fattrs |= FnAttr::Deprecated;
+                    if (const u32 v = Plugin::source.on ? Plugin::source.attribute(lx, a, k) : 0) plugin_attr = v;
                     if (k + 2 < j && t[k + 2].kind == Tok::StrLit) {
                         const String& str = lx.strings[t[k + 2].str];
                         if (sym == sym_target) fattrs |= target_attrs(str, target_isa);
@@ -1564,6 +1584,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                                        .cls = class_head, .init_prio = init_prio, .alias = alias_of,
                                        .section = section, .init_fn = {init_fn[0], init_fn[1]}};
                 rec.isa = target_isa;
+                rec.plugin = plugin_attr;
                 if (class_head) rec.fn &= FnAttr::NoDiscard | FnAttr::Deprecated;
                 if (!msg.empty() && (rec.fn & (FnAttr::NoDiscard | FnAttr::Deprecated))) {
                     lx.attr_texts.push_back(msg);
@@ -1620,7 +1641,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     place_aligned(gnu, align_arg, false, i, rec.align);
                 }
                 if (rec.fn || rec.isa || rec.align || rec.init_prio || rec.alias || rec.section || init_fn[0] || init_fn[1]
-                    || host[0] || host[1] || host[2]) {
+                    || rec.plugin || host[0] || host[1] || host[2]) {
                     rec.at = u32(w);
                     lx.attrs.push_back(rec);
                     lx.sections |= rec.section != 0;
@@ -2445,6 +2466,7 @@ Program parse(LexResult& lx, usize user_start, bool cxx) {
     name_nested_std(lx, user_start);
 #endif
     if (!lx.marks.covers(user_start, lx.tokens.size())) lx.marks.words = LexResult::WordsAll;
+    if (Plugin::source.on) Plugin::source.tokens(lx, user_start, cxx);
     strip_attributes(lx, user_start, cxx);
     if (lx.plugin_attr_lists) lx.marks.words = LexResult::WordsAll;
     if (lx.plugin_attr_lists) plugin_attributes(lx, user_start);

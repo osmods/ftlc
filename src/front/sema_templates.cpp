@@ -1220,6 +1220,7 @@ void Parser::define_forward_template(TemplateDef* old, ThinVec<TParamDef> params
             waits |= e->kind == EntryKind::Template && static_cast<TemplateDef*>(e->p)->class_fwd;
     bool quiet = old->runtime && !waits;
     waits |= quiet;
+    waits |= Plugin::library.on && !old->runtime;  // (another library declares some templates first and specializes them later)
     for (Type* st : pending) {
         for (usize i = 0; i < st->sd->bindings.size() && i < old->params.size(); ++i)
             st->sd->bindings[i].first = old->params[i].sym;
@@ -1702,6 +1703,7 @@ bool Parser::member_specialization(Type* own) {
                 if (!best && m->name == conv && !m->params.empty() && m->params[0].is_type)
                     best = m, best_args = {{to, 0}};
         if (!best) return false;
+        if (Plugin::instantiation.on && Plugin::instantiation.instance(*this, best, template_args(best, best_args))) return true;
         best->member_specs.push_back({targ_key(template_args(best, best_args)), at});
         skip_declaration();
         return true;
@@ -1824,6 +1826,7 @@ bool Parser::member_specialization(Type* own) {
         }
     }
     auto add_spec = [&](TemplateDef* m, const Vec<TArg>& args) {
+        if (Plugin::instantiation.on && Plugin::instantiation.instance(*this, m, args)) return true;
         String key = targ_key(args);
         if (!deleted) {
             if (has_body || none_of(m->member_specs, [&](const auto& sp) { return sp.first == key; }))
@@ -1854,6 +1857,7 @@ bool Parser::member_specialization(Type* own) {
                     nf->queued = true, lazy_queue_.push_back(nf);
                 pos_ = sv;
             }
+            else if (Plugin::instantiation.on && !old && has_body) Plugin::instantiation.specialization(*this, m, args);
         } else if (!in_runtime()) deleted_member_specs_[m].push_back({std::move(key), reason}), deleted_templates_ = true;
         if (m->is_ctor && has_body) skip_method_body();
         else skip_declaration();
@@ -4066,6 +4070,7 @@ void Parser::type_key_to(Type* t, String& k) {
 #endif
         return;
     }
+    if (t->kind == TypeKind::Struct && Plugin::is_float128(t)) return k += "__float128", void();
     if (c_enum_keys_ && (t->is_enum || t->kind == TypeKind::UInt) && !t->chr && !scoped_enum(t)) [[unlikely]]
         if (const char* s = t->kind == TypeKind::Int || t->kind == TypeKind::UInt ? "int" : Types::scalar_str(t)) {
             k += s;
@@ -4611,6 +4616,7 @@ Vec<TArg> Parser::parse_template_arg_list(TemplateDef* td_in, const Vec<Template
                     Type* t = static_cast<Type*>(e->p);
                     if (t->kind == TypeKind::TParam && t->pack && !t->ntv) tpk = t;
                 }
+            if (Plugin::exact_words.on && !tt_param && Plugin::exact_words.argument(*this, v, type_param)) continue;
             if (tpk) {
                 pos_ += 2;
                 if (tpk->count == Type::unknown_count) {
@@ -6528,6 +6534,8 @@ Type* Parser::instantiate_class(TemplateDef* td, Vec<TArg> args) {
                        || (!a.ty && !a.tt() && !a.obj() && a.vph == 2) || (a.tt() && a.tt()->ttp_index >= 0);
                });
     if (dep) {
+        if (Plugin::exact_words.on && !td->runtime && td->ttp_index < 0 && args.size() < td->params.size() && !td->params.back().is_pack)
+            args = template_args(td, std::move(args));
         Type* t = dep_type();
         t->tmpl = td;
         for (const TArg& a : args) {
@@ -8193,12 +8201,15 @@ Func* Parser::instantiate_func(TemplateDef* td, const Vec<TArg>& args) {
         if (td->deleted && interner().name(f->method).starts_with("operator ")) deleted_convs_.insert(f);
         f->inst_depth = inst_depth;
         td->func_inst.emplace(std::move(key), f), ++td->func_epoch;
+        if (Plugin::names.on) Plugin::names.function_instance(*this, f, td, args);
 #if FTLC_CUDA
         if (Cuda::on() && !td->runtime) [[unlikely]] Cuda::instance_args[f] = args, f->cuda_side |= template_side(td);
 #endif
         f->on_placeholders = pattern_undo.v && any_dependent(args);
         f->tmpl_inst = true;
         f->inst_of = td;
+        if (Plugin::names.on && member_spec)
+            Plugin::names.specialized(*this, nullptr, f, nullptr, 0, is_inline || is_constexpr || is_consteval);
         return leave(f);
     }
     decl_types_lazy_ = !td->runtime;
@@ -8291,6 +8302,7 @@ Func* Parser::instantiate_func(TemplateDef* td, const Vec<TArg>& args) {
     prog_.funcs.push_back(f);
     f->inst_depth = inst_depth;
     td->func_inst.emplace(std::move(key), f), ++td->func_epoch;
+    if (Plugin::names.on) Plugin::names.function_instance(*this, f, td, args);
     f->on_placeholders = pattern_undo.v && any_dependent(args);
     f->inst_of = td;
     pop_scope();
@@ -8552,8 +8564,10 @@ void Parser::build_pattern(TemplateDef* td) {
             ds.ty = dep_type();
         }
         u32 name;
+        if (Plugin::exact_words.of == td && ds.is_auto) ds.ty = Plugin::exact_words.auto_(*this, ds.ty, ds.cv, ds.decltype_auto);
         td->pattern = declarator(ds, &name, &params);
     }
+    if (Plugin::exact_words.of == td) Plugin::exact_words.constraints(*this, td);
     in_pattern_ = sv_pat;
     sfinae_fail_ = sv_fail;
     for (Var* p : params) td->pattern_defaults.push_back(p->dflt_pos != 0);
@@ -8977,7 +8991,7 @@ int Parser::deduce_call_list(Deduction& d, TemplateDef* td, Type* bp, Expr* e, D
     const Vec<Expr*>& il = e->args();
     if (il.empty()) return -1;
     static const u32 il_sym = interner().intern("initializer_list");
-    if (bp->kind == TypeKind::Dep && bp->tmpl && bp->tmpl->runtime && bp->tmpl->name == il_sym && !bp->params.empty()
+    if (bp->kind == TypeKind::Dep && bp->tmpl && template_of_std(bp->tmpl) && bp->tmpl->name == il_sym && !bp->params.empty()
         && bp->params[0]) {
         for (Expr* x : il)
             if (deduce_call_arg(d, td, bp->params[0], x, why) == 0) return 0;

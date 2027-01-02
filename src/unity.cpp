@@ -52,9 +52,6 @@
 #include "plugin/collect.cpp"
 #include "plugin/load.cpp"
 #include "plugin/emit.cpp"
-#if defined(FTLC_PLUGINS)
-#include "ftlc_plugins.inc"
-#endif
 #include "front/explain_std.cpp"
 #include "front/diagnose.cpp"
 #include "front/type_display.cpp"
@@ -168,6 +165,9 @@
 #endif
 #endif
 #include "driver/main.cpp"
+#if defined(FTLC_PLUGINS)
+#include "ftlc_plugins.inc"
+#endif
 #include "runtime_embed.cpp"
 #if !FTLC_CUDA
 #include "libimage_embed.cpp"

@@ -2102,6 +2102,7 @@ Stmt* Parser::local_decl() {
                     if (attrs_in(ds.from, pos_).fn & FnAttr::Weak || pragma_weak(name)) g->weak_undef = true;
                     else if (!(fn_ && fn_->declared_inline)) g->undefined = true;
                 }
+                if (Plugin::shared.on) Plugin::shared.declared(*this, g, gname != name ? 0u : cur_ns_, false, true);
             }
             {
                 Type *a = Types::unqual(g->ty), *b = Types::unqual(ty);

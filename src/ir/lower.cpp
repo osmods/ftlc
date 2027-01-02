@@ -370,6 +370,8 @@ static void place_sections(LowerShared& sh, const Vec<Pair<Var*, u32>>& bounds) 
 }
 
 class Lowerer {
+    friend struct PluginLowerer;  // (a plugin's)
+
    public:
     Lowerer(LowerShared& sh, LoweredRefs& refs) : sh_(sh), prog_(sh.prog), opts_(sh.opts), refs_(refs) {}
 
@@ -417,6 +419,11 @@ class Lowerer {
 #endif
             mod.lazy_guards |= g->lazy_guard;
             for (auto& r : g->crelocs()) {
+                if (i64 id = Plugin::function_pointers.on ? Plugin::function_pointers.number(prog, r.target) : 0) {
+                    if (r.addend) fatal(SrcLoc{}, "internal: an address inside a function in '{}'", gl.name);
+                    gl.relocs.push_back({r.offset, -1, -1, id});  // (the ELF writer asks Plugin::function_pointers.position)
+                    continue;
+                }
                 if (r.target && r.target->weak_undef) [[unlikely]] {
                     u64 v = u64(r.addend);
                     std::memcpy(gl.data.data() + r.offset, &v, target_ptr_size);
@@ -429,6 +436,7 @@ class Lowerer {
             }
         }
         if (!prog.section_vars.empty()) place_sections(sh, bounds);
+        if (Plugin::whole.on) Plugin::whole.globals(mod, prog);
         LoweredRefs top;
         u64 bodies = 0;
         for (Func* f : prog.funcs) bodies += f->body ? (16 + 8 * f->locals.size()) * work_ns : 0;
@@ -541,6 +549,11 @@ class Lowerer {
                     }
                 }
         mod.main = prog.main ? LowerShared::node_of(prog.main).irf : nullptr;
+        if (Plugin::whole.on)
+            Plugin::whole.functions(mod, prog, [&](const Func* f) -> Function* {
+                while (f->link) f = f->link;
+                return f->lower_node && seen[LowerShared::node_of(f).index] ? LowerShared::node_of(f).irf : nullptr;
+            });
         if (prog.exc_active) mod.exc_flag = prog.exc_active->id;
         mod.fn_ids = prog.fn_ids;
 #if FTLC_CUDA
@@ -912,6 +925,8 @@ class Lowerer {
         return i;
     }
     Inst* global_addr(i64 id) {
+        if (Plugin::shared.on)
+            if (Inst* p = Plugin::shared.address(*this, id)) return p;
         names_addr_ = true;
         Inst* g = emit(Op::GlobalAddr, ptr_ty);
         g->imm = id;
@@ -1136,6 +1151,7 @@ class Lowerer {
 #include "cuda/ir/lower_members.h"
 #endif
     Inst* load(const Type* t, Inst* addr, u8 tb = TbaaAny, bool vol = false) {
+        if (Plugin::member_pointers.on && t->mem_of) [[unlikely]] return Plugin::member_pointers.load(*this, t, addr, tb, vol);
 #if FTLC_CUDA
         if (!packed_at_.empty()) [[unlikely]]
             if (Inst* l = packed_load(t, addr, tb, vol)) return l;
@@ -1164,6 +1180,7 @@ class Lowerer {
         store(t, offset(base, off), c);
     }
     void store(const Type* t, Inst* addr, Inst* v, u8 tb = TbaaAny, bool vol = false) {
+        if (Plugin::member_pointers.on && t->mem_of) [[unlikely]] return Plugin::member_pointers.store(*this, t, addr, v, tb, vol);
 #if FTLC_CUDA
         if (!packed_at_.empty() && packed_store(t, addr, v, tb, vol)) [[unlikely]] return;
 #endif
@@ -1994,6 +2011,7 @@ class Lowerer {
 #else
                 zero_fill(slot, v->ty->size);
 #endif
+            if (Plugin::member_pointers.on) Plugin::member_pointers.set_null(*this, slot, v->ty);
             init_list(slot, v->ty, e);
             return;
         }
@@ -2033,6 +2051,8 @@ class Lowerer {
         if (!e) return false;
         if (e->kind == ExprKind::Call) {
             if (e->fn->may_throw || e->fn->exc_checks) return true;
+            // (another module's code may look at the flag, whatever this one's copy does)
+            if (Plugin::exceptions.on && !e->fn->c_runtime) return true;
         } else if (cleanup_tests_pending_exception(e->third()) || cleanup_tests_pending_exception(e->b)) {
             return true;
         }
@@ -2175,6 +2195,7 @@ class Lowerer {
     }
 
     void zero_owning(Inst* addr, const Type* t) {
+        if (Plugin::member_pointers.on && !t->zero_parts()) return zero_fill(addr, t->size), Plugin::member_pointers.set_null(*this, addr, t);
 #if FTLC_CUDA
         if (!t->zero_parts()) return zero_object(addr, t);
 #else
@@ -3252,6 +3273,7 @@ class Lowerer {
         switch (e->kind) {
             case ExprKind::Int: {
                 Ty t = value_ty(e->ty);
+                if (Plugin::names_function(e)) return Plugin::function_pointers.address(*this, e->ival, e->ty);
                 if constexpr (target_ptr_size == 4)
                     if (e->ty->kind == TypeKind::Ptr) return iconst(i64(u32(e->ival)), Ty::I64);
                 return iconst(e->ival, t == Ty::None ? Ty::I32 : t);
@@ -3352,6 +3374,7 @@ class Lowerer {
 #else
                     if (!e->a->ty->empty_class() && !zero_padding(dst, e->a->ty, e->b)) zero_fill(dst, e->a->ty->size);
 #endif
+                    if (Plugin::member_pointers.on) Plugin::member_pointers.set_null(*this, dst, e->a->ty);
                     init_list(dst, e->a->ty, e->b);
                     return dst;
                 }
@@ -3501,6 +3524,7 @@ class Lowerer {
                 f_->calls_vec_alloc |= callee->vec_alloc;
                 Inst* c = mark_narrow(f_->new_inst(Op::Call, callee->ret_ty), e->fn->ty->base);
                 if (e->bit_offset == Expr::musttail_call) [[unlikely]] mark_musttail(*f_, c, e->loc);
+                if (Plugin::calls.on) c->spare = e->bit_offset == Expr::never_inline_call;  // (see inlining_edge)
                 bool raw_call = callee->is_runtime && callee->name.starts_with("__ftl_fnptr_raw");
                 if (raw_call)
                     c->ty = e->ty->kind == TypeKind::Void ? Ty::None : abi_ty(e->ty);
@@ -3769,7 +3793,8 @@ class Lowerer {
         if (e->kind == ExprKind::Cond && e->eager_select)
             return emit(Op::Select, ty, {value(e->a), value(e->b), value(e->c)});
         if (e->kind == ExprKind::Cond && (ty == Ty::I32 || ty == Ty::I64) && e->b->kind == ExprKind::Int
-            && e->c->kind == ExprKind::Int && e->a->kind == ExprKind::Var && !e->a->ty->is_float() && in_loop_cond_) {
+            && e->c->kind == ExprKind::Int && e->a->kind == ExprKind::Var && !e->a->ty->is_float() && in_loop_cond_
+            && !Plugin::names_function(e->b) && !Plugin::names_function(e->c)) {
             return emit(Op::Select, ty, {zero_test(value(e->a)),iconst(e->b->ival, ty), iconst(e->c->ival, ty)});
         }
         Inst* slot = ty == Ty::None ? nullptr : new_alloca(8, 8);

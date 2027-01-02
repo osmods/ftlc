@@ -235,6 +235,7 @@ struct LinkFlags {
     bool common = false;
     bool frame_pointer = false;
     bool pie = false;
+    bool fn_addresses = false;  // a plugin's: Plugin::function_pointers
 };
 
 #if FTLC_CUDA
@@ -1039,6 +1040,7 @@ Options parse_args(int argc, char** argv) {
 #endif
     for (int i = 1; i < argc; ++i) {
         if (std::strncmp(argv[i], "--std=", 6) == 0) ++argv[i];
+        if (Ftl::Plugin::driver.on && Ftl::Plugin::driver.option(o, argc, argv, i)) continue;
         if (argv[i][0] != '-') {
 #if FTLC_CUDA
             add_input(argv[i]);
@@ -1493,6 +1495,7 @@ Options parse_args(int argc, char** argv) {
         else o.inputs.push_back(argv[i]), o.input_langs.push_back(o.lang);
 #endif
     }
+    if (Ftl::Plugin::driver.on) Ftl::Plugin::driver.options(o, cxx_year);
 #if FTLC_CUDA
     cuda.finish(o);
 #endif
@@ -1505,7 +1508,8 @@ Options parse_args(int argc, char** argv) {
         note_no_effect(pie_flag + " has no effect with -fdlopen: the program loads at a fixed address");
     if (o.link.glibc_bridge && !static_flag.empty())
         note_no_effect("-static has no effect with -fdlopen: the program is a dynamic executable that glibc's loader starts");
-    if (!pic_option.empty() && !o.link.pie && !Ftl::target_os_macos)
+    // (a plugin that writes .o files makes them so)
+    if (!pic_option.empty() && !(Ftl::Plugin::objects.on && o.compile_only) && !o.link.pie && !Ftl::target_os_macos)
         note_no_effect(pic_option + (Ftl::target_can_pie ? " only defines its macros: -pie makes a position-independent executable"
                                                          : " has no effect: FTLC's executables load at a fixed address"));
     if (o.link.hardened && !ssp_given && !Ftl::target_has_stack_protector)
@@ -2240,6 +2244,7 @@ constexpr LinkFlagField link_flag_fields[] = {
     {"sspall", &LinkFlags::ssp_all, false},      {"hardened", &LinkFlags::hardened, false},
     {"common", &LinkFlags::common, false},       {"glibcbridge", &LinkFlags::glibc_bridge, false},
     {"fp", &LinkFlags::frame_pointer, false},
+    {"fnaddr", &LinkFlags::fn_addresses, false},
 };
 
 void code_flags(const Options& opt) {
@@ -2250,6 +2255,8 @@ void code_flags(const Options& opt) {
     Ftl::plain_char_signed = !l.unsigned_char, Ftl::signed_wrap = l.wrapv;
     Ftl::rounding_math = l.rounding_math;
     Ftl::glibc_bridge = l.glibc_bridge;
+    if (Ftl::Plugin::driver.on) Ftl::Plugin::driver.flags(l);
+    Ftl::Plugin::check_target();
 }
 
 bool runtime_library(StringView n) {
@@ -2449,6 +2456,7 @@ Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* d
         u.src = asm_as_c(lang == Options::Lang::Asm ? u.src
                                                     : asm_main_lines(asm_preprocess(opt, path, u.src, true), path));
     if (opt.strict_ansi & (u.cxx ? 2 : 1)) u.predefs.insert(0, "#define __STRICT_ANSI__ 1\n");
+    if (Ftl::Plugin::library.on) Ftl::Plugin::library.unit(u.cxx, opt.strict_ansi & (u.cxx ? 2 : 1), &u.include_dirs, u.predefs);
     u.c_stdc_version = opt.c_stdc_version, u.c_before_c23 = opt.c_before_c23, u.gnu89_inline = opt.gnu89_inline;
     u.x87_long_double = i8(opt.x87_long_double), u.zmm = opt.zmm, u.macro_prefix_map = opt.macro_prefix_map;
     u.strict_std = opt.strict_std;
@@ -3492,7 +3500,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Vec<String> deps;
     StringSet system_deps;
     IncludePlan plan;
-    if (opt.user_deps)
+    if (opt.user_deps || Plugin::library.on)
         plan.system_from = opt.system_from;
     plan.files = &inc;
     String src;
@@ -3614,6 +3622,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     } else {
         cxx = input_lang(opt, opt.input) == Options::Lang::Cxx;
         if (opt.strict_ansi & (cxx ? 2 : 1)) opt.predefs.insert(0, "#define __STRICT_ANSI__ 1\n");
+        if (Plugin::library.on) Plugin::library.unit(cxx, opt.strict_ansi & (cxx ? 2 : 1), nullptr, opt.predefs);
         String head = opt.predefs, isa_lines;
         const u64 head_isa = opt.isa;
         if constexpr (Ftl::target_is_x64) isa_lines = isa_predefs(head_isa), head.insert(0, isa_lines);
@@ -3690,6 +3699,8 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     auto [img, img_size] = library_image();
     const char* lib_from = Ftl::debug_env().libimage ? "image (FTLC_LIBIMAGE)" : "image (embedded)";
     LibraryLoad load;
+    // (g++'s header doesn't ask for it; read when a coroutine needs it)
+    if (Plugin::library.on && cxx && !contains(sel.headers, StringView("coroutine"))) sel.headers.push_back("coroutine");
     bool from_image = load_library_image(img, img_size, cxx, opt.strict_std, sel.headers, sel.all, lx, load,
                                          !Ftl::debug_env().libimage);
     if (!from_image) {
@@ -3915,7 +3926,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
 #if FTLC_CUDA
     if (in_device_pass && summarize_device_pass(prog, cxx, deps, system_deps)) return 0;
 #endif
-    if (object) {
+    if (object && !Plugin::writes_object()) {
         Unit& u = (*units)[0];
 #if FTLC_CUDA
         join_device_pass(deps, system_deps, u);
@@ -4079,7 +4090,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Backend::CodegenOptions co;
     co.optimize = opt.opt_level > 0;
     co.isa = opt.isa;
-    co.debug = opt.link.debug, co.input = opt.input, co.cxx = cxx;
+    co.debug = opt.link.debug || (Plugin::shared.on && Plugin::shared.frame_rows), co.input = opt.input, co.cxx = cxx;
     co.symbols = opt.assembly;
     co.stack_protector = Ftl::stack_protector;
     co.frame_pointer = opt.link.frame_pointer;
@@ -4106,7 +4117,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
 #if FTLC_CUDA
     if (cache_session && !Cuda::on() && !opt.emit_ir && undefined_uses.empty() && !co.debug && !inline_notes
 #else
-    if (cache_session && !opt.emit_ir && undefined_uses.empty() && !co.debug && !inline_notes
+    if (cache_session && !opt.emit_ir && !Ftl::Plugin::function_pointers.on && undefined_uses.empty() && !co.debug && !inline_notes
 #endif
         && IR::module_key(mod, cache_session->program)) {
         Hasher h;
@@ -4185,6 +4196,15 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     }
     if (cache_session) cache_session->inputs_done();
     String exe_bytes;
+    if (Plugin::writes_object()) {
+        if (cache_session) Ftl::output_copy = &exe_bytes;
+        Plugin::objects.write(exe, object, opt.opt_level);
+        Ftl::output_copy = nullptr;
+        if (cache_session) cache_session->wrote('f', object, std::move(exe_bytes));
+        if (opt.deps) object_deps();
+        diag_summary();
+        return 0;
+    }
     if (reuse_program) {
         Ftl::write_output_file(opt.output.c_str(), {StringView(kept)}, true);
         exe_bytes = std::move(kept);
@@ -4424,6 +4444,12 @@ bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache:
         }
         if (a.starts_with("-m") && a.ends_with("=native"))
             h.add_u64(isa_native()), p.add_u64(isa_native()), flags.add_u64(isa_native());
+    }
+    if (Ftl::Plugin::driver.on) {
+        Ftl::Hasher own;
+        Ftl::Plugin::driver.key(own);
+        const Ftl::Hash128 k = own.finish();
+        for (Ftl::Hasher* x : {&h, &p, &flags}) x->add_u64(k.lo).add_u64(k.hi);
     }
     key = h.finish();
     pack = p.finish();
@@ -4843,6 +4869,10 @@ int compile_main(Options& opt) {
             status = max(status, forked(what, [&] { return one(in); }));
         }
         return status;
+    }
+    if (Plugin::object_link.on) {
+        auto aside = [&](const char* what, const std::function<int()>& f) { return forked(what, f); };
+        if (int status = 0; Plugin::object_link.files(opt, aside, status)) return status;
     }
 #if FTLC_CUDA
     opt.cuda |= std::ranges::any_of(opt.inputs, is_cuda_path);

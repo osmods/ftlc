@@ -466,6 +466,7 @@ bool hoist_loop_invariants(const Module& m, Function& f, bool calls_only, bool* 
                             || (is_div(i->op) && !div_may_trap(i)));
                     if (ok && rounds_by_mode(i)) ok = !has_calls();
                     if (ok && rounding_math && raises_fp_flag(i)) ok = on_entry();
+                    if (Plugin::function_pointers.on && !calls_only && i->op == Op::Load && Plugin::function_pointers.constant_load(m, i)) ok = true;
                     if (!calls_only && i->op == Op::Load && !writes.clobbers_load(ai, i)
 #if FTLC_CUDA
                         && ((in_object(m, i)

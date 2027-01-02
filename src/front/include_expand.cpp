@@ -153,6 +153,8 @@ StringView read_included_file(const char* path, String& owned) {
 
 String (*included_text_filter)(StringView) = nullptr;
 StringView read_included(const char* path, String& owned) {
+    if (Ftl::Plugin::library.on)
+        if (const StringView text = Ftl::Plugin::library.text(path); !text.empty()) return text;
     StringView s = read_included_file(path, owned);
 #if FTLC_CUDA
     if (Ftl::Cuda::on() && !StringView(path).starts_with(Ftl::Cuda::embedded_root)) Ftl::Cuda::note_names(s);
@@ -290,6 +292,12 @@ struct IncludeFiles {
         if (library && Ftl::Cuda::lacks(name).empty())
             if (String path = Ftl::Cuda::toolkit + "/include/" + n; exists(path)) return path;
 #endif
+        if (Ftl::Plugin::library.on)
+            for (usize k = max(usize(max(from, 0)), angle ? quote_dirs : 0); k < dirs.size(); ++k)
+                if (String path = Ftl::Plugin::library.header(dirs[k], n); !path.empty() && exists(path)) {
+                    if (at) *at = int(k);
+                    return path;
+                }
         return "";
     }
     struct Probe {
@@ -769,6 +777,14 @@ struct IncludePlan : Ftl::ProgramFiles {
     }
     i32 target_of(u32 f, StringView name, bool angle, bool next, bool closed, int* dir_at, String* found) {
         *found = !closed || name.empty() ? String() : search(f).resolve_include(name, angle, dir(f), next_from(f, next), dir_at);
+        // (gcc's need gcc's own builtins)
+        if (Ftl::Plugin::library.on && (name.ends_with("intrin.h") || name == "tgmath.h")
+            && Ftl::builtin_header(name, true, angle) && (found->empty() || Ftl::Plugin::library.text(*found).empty()))
+            return found->clear(), Builtin;
+        // (the C library's directory may have a C++ library too)
+        if (Ftl::Plugin::library.on && Ftl::Plugin::library.c_only && *dir_at >= 0 && usize(*dir_at) >= system_from
+            && !name.ends_with(".h") && Ftl::builtin_header(name, search_cxx[search_of[f]], angle))
+            return found->clear(), Builtin;
         if (!found->empty()) return 0;
         if (name.empty() && !angle && closed) return EmptyName;
         if (Ftl::builtin_header(name, search_cxx[search_of[f]], angle)) return Builtin;
@@ -1427,7 +1443,9 @@ struct IncludePlan : Ftl::ProgramFiles {
         Vec<usize> at(n), got(n);
         Vec<String> seen(Ftl::Track::on() ? n : 0);
         for (usize k = 0; k < n; ++k) {
-            pending[k].size = included_text_filter ? 0 : files->size_of(paths[pending[k].file]);
+            const String& path = paths[pending[k].file];
+            const bool other = included_text_filter || (Ftl::Plugin::library.on && !Ftl::Plugin::library.text(path).empty());
+            pending[k].size = other ? 0 : files->size_of(path);
             at[k] = base + total, total += pending[k].size + 3;
             if (pending[k].size < large) small.push_back(u32(k)), work += 8000 + pending[k].size / 2;
         }

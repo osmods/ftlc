@@ -163,6 +163,7 @@ void Parser::define_pending_var_templates() {
         TemplateDef* spec = td->partials.empty() ? nullptr : pick_partial(td, pv.args, spec_args);
         if (spec) var_init = spec->var_init;
         TemplateDef* ooc = var_init || spec ? nullptr : member_var_template_ooc(td, &var_init);
+        if (Plugin::names.on) Plugin::names.variable_instance(*this, pv.g, td, pv.args);
         if (!var_init)
             fatal(pv.loc, "static member variable template '{}' is used but never defined",
                   String(interner().name(td->name)));
@@ -293,6 +294,7 @@ Expr* Parser::var_template_ref(TemplateDef* td, SrcLoc loc) {
             g->ty = Types::qual(g->ty, Type::cv_const);
         pop_scope();
         restore(st);
+        if (Plugin::names.on) Plugin::names.variable_instance(*this, g, primary, targs);
         if (vtmpl_any_extern_ && !g->undefined)
             if (auto it = var_tmpl_objects_.find(tkey("extern:")); it != var_tmpl_objects_.end() && it->second->undefined) {
                 Var* ev = it->second;
@@ -515,6 +517,7 @@ Expr* Parser::var_template_ref(TemplateDef* td, SrcLoc loc) {
             pop_scope();
             restore(st);
             vtmpl_const_key_ = memo_key;
+            if (Plugin::names.on) Plugin::names.constant_instance(*this, primary, targs);
             return vtmpl_const_expr_ = int_lit(it->second, vt, loc);
         }
     }
@@ -580,6 +583,7 @@ Expr* Parser::var_template_ref(TemplateDef* td, SrcLoc loc) {
             pop_scope();
             restore(st);
             vtmpl_const_key_ = key;
+            if (Plugin::names.on) Plugin::names.constant_instance(*this, primary, targs);
             return vtmpl_const_expr_ = int_lit(it->second.second, it->second.first, loc);
         }
     }
@@ -716,6 +720,7 @@ parse_init:
     if (is_const) {
         vtmpl_const_expr_ = r;
         if (!any_dep) vtmpl_const_key_ = memo ? memo_key : tkey("");
+        if (Plugin::names.on && !any_dep) Plugin::names.constant_instance(*this, primary, targs);
     }
     return r;
 }
@@ -732,6 +737,7 @@ Expr* Parser::vtmpl_object(Expr* e, SrcLoc loc) {
         }
         v->has_init = v->is_const = v->const_agg = v->ro_image = true;
         g = v;
+        if (Plugin::names.on) Plugin::names.constant_object(*this, g);
     }
     return var_ref(g, loc);
 }
@@ -830,6 +836,7 @@ LexResult::AttrRec Parser::attrs_in(usize from, usize to) const {
         auto take = [](u32& to, u32 v) { to = v ? v : to; };
         take(r.init_prio, it->init_prio), take(r.alias, it->alias), take(r.format, it->format), take(r.msg, it->msg);
         take(r.section, it->section);
+        take(r.plugin, it->plugin);
         take(r.init_fn[0], it->init_fn[0]), take(r.init_fn[1], it->init_fn[1]);
     }
     return r;
@@ -843,6 +850,7 @@ u16 Parser::declaration_attrs(Func* f, usize from, usize to) {
     if (a.fn & FnAttr::AlwaysInline) f->always_inline = true;
     f->attrs |= u16(a.fn & ~FnAttr::AlwaysInline);
     if (a.format) format_attr_[f] = a.format;
+    if (a.plugin) Plugin::source.attributed(*this, f, nullptr, 0, a.plugin);
     if (a.msg && (a.fn & (FnAttr::NoDiscard | FnAttr::Deprecated))) attr_msg_[f] = &lx_.attr_texts[a.msg - 1];
     if (a.align) prog_.fn_align[f] = max(prog_.fn_align[f], a.align);
     if (a.nonnull) prog_.fn_nonnull[f] |= a.nonnull;
@@ -2109,7 +2117,11 @@ void Parser::relayout_users(StructDef* done) {
 u32 Parser::base_extent(Type* b) {
     if (empty_class(b)) return 0;
     if (!b->sd->vbases.empty()) return b->sd->nvsize;
-    return cxx() && !b->sd->pod_layout && b->sd->dsize ? b->sd->dsize : b->size;
+    return cxx() && !keeps_tail(b) && b->sd->dsize ? b->sd->dsize : b->size;
+}
+
+bool Parser::keeps_tail(Type* cls) {
+    return Plugin::abi.cxx11_pod ? trait_value("is_trivial", {cls}) && trait_value("is_standard_layout", {cls}) : cls->sd->pod_layout;
 }
 
 bool Parser::base_pack_pattern(Vec<Type*>& bases) {
@@ -2211,6 +2223,9 @@ bool Parser::empty_conflict(StructDef* sd, Type* t, u32 o) {
             if (!b.is_virtual && empty_subobject_at(b.ty, b.offset, et, o)) return true;
         for (const Field& f : sd->fields)
             if (!f.bit_width && empty_subobject_at(f.ty, f.offset, et, o)) return true;
+        if (Plugin::abi.on)
+            for (const VBase& v : sd->vbases)
+                if (empty_subobject_at(v.ty, v.offset, et, o)) return true;
     }
     return false;
 }
@@ -2728,6 +2743,7 @@ Type* Parser::class_body(Type* st, u32 name) {
     auto layout_round = [&](u32 o, u64 a) -> u32 { return u32(layout_add(o, a - 1) & ~(a - 1)); };
     bool in_bits = false;
     u8 bit_group = 0;
+    u32 whole_unit = 0, whole_left = 0;  // with Plugin::c_types.whole_bit_units: the bytes of the last bit-field's type, and its free bits
     auto end_bits = [&] {
         if (!in_bits) return;
         off = layout_add(0, (bit_pos + 7) / 8);
@@ -2756,10 +2772,16 @@ Type* Parser::class_body(Type* st, u32 name) {
         sd->cid_offset = 0;
         off = 8;
     }
-    for (usize i = 0; i < bases.size(); ++i) {
+    if (Plugin::abi.on)
+        for (VBase& v : sd->vbases) v.offset = UINT32_MAX;  // (Plugin::abi.place_virtual_bases places it)
+    // (the Itanium ABI puts the first polymorphic base at offset 0, wherever it is written)
+    const usize first = Plugin::abi.on && base_poly ? poly_base : 0;
+    for (usize n = 0; n < bases.size(); ++n) {
+        const usize i = n == 0 ? first : n <= first ? n - 1 : n;
         Type* b = bases[i];
         const BaseFlags& f = flags[i];
         u32 ba = sd->pragma_pack ? min<u32>(sd->pragma_pack, b->align) : b->align;
+        if (Plugin::abi.on && b->sd->nvalign) ba = min(ba, b->sd->nvalign);
         if (f.is_virtual) {
             sd->bases.push_back({b, 0, true, f.access == 0, f.dependent, f.access});
             continue;
@@ -2782,6 +2804,7 @@ Type* Parser::class_body(Type* st, u32 name) {
         if (cxx() && provisional_.contains(b->sd))
             laid_out_with_[b->sd].push_back(st);
     }
+    if (first) std::rotate(sd->bases.begin(), sd->bases.begin() + 1, sd->bases.begin() + first + 1);  // (as they are written)
     for (auto& [sym, a] : sd->bindings)
         if (a.ty && may_name_nested_type(sym) && sym < table_.size() && !table_[sym].empty() && table_[sym].back().p == a.ty)
             for (const BaseSpec& b : sd->bases) {
@@ -2820,6 +2843,7 @@ Type* Parser::class_body(Type* st, u32 name) {
         for (const BaseSpec& b : sd->bases) bases.push_back(b.ty);
 #else
     for (VBase& v : sd->vbases) {
+        if (Plugin::abi.on) break;  // (an object has no pointers to its virtual bases: the class table says where they are)
         off = layout_round(off, target_ptr_size);
         v.ptr_offset = off;
         off = layout_add(off, target_ptr_size);
@@ -3453,6 +3477,7 @@ Type* Parser::class_body(Type* st, u32 name) {
             bool ne = last_noexcept_, strict = last_noexcept_strict_;
             if (is_dtor && !last_noexcept_spec_) ne = strict = implicit_nx_dtor = true;
             Func* f = make_method(st, is_dtor ? S_dtor : name, fty, params, false);
+            if (Plugin::names.on && is_inline) Plugin::names.inline_member(*this, f);
             declaration_attrs(f, member_from);
             f->is_noexcept = ne;
             f->strict_noexcept = strict;
@@ -3576,6 +3601,7 @@ Type* Parser::class_body(Type* st, u32 name) {
             bool xobj = explicit_this_ && !params.empty() && params[0] == explicit_this_;
             explicit_this_ = nullptr;
             Func* f = make_method(st, n, fty, params, xobj);
+            if (Plugin::names.on && is_inline) Plugin::names.inline_member(*this, f);
             declaration_attrs(f, member_from);
             f->strict_noexcept = last_noexcept_strict_ && !in_runtime();
             if (!in_runtime()) f->constexpr_kind = is_consteval ? 3 : is_constexpr ? 2 : 1;
@@ -3594,7 +3620,8 @@ Type* Parser::class_body(Type* st, u32 name) {
 #if FTLC_CUDA
         decl_types_lazy_ = !in_runtime();
 #else
-        decl_types_lazy_ = (sd->tmpl || in_inst) && !in_runtime();
+        // (the headers of another library name some classes before they specialize them)
+        decl_types_lazy_ = (sd->tmpl || in_inst || (Plugin::library.on && cxx())) && !in_runtime();
 #endif
         if (pre_ty) ds.ty = pre_ty, pre_ty = nullptr;
         else {
@@ -3834,6 +3861,7 @@ Type* Parser::class_body(Type* st, u32 name) {
                 if (Cuda::on() && !in_runtime()) [[unlikely]] f->cuda_side = side_said(member_from);
 #endif
                 if (ds.is_inline) f->declared_inline = true;
+                if (Plugin::names.on && is_inline) Plugin::names.inline_member(*this, f);
                 if (!in_runtime())
                     f->constexpr_kind = max<u8>(
                         f->constexpr_kind, is_consteval || ds.is_consteval ? 3 : is_constexpr || ds.is_constexpr ? 2 : 1
@@ -3888,6 +3916,7 @@ Type* Parser::class_body(Type* st, u32 name) {
                 bool lazy_inst = implicit_instance(sd);
                 auto name_static = [&] {
                     if (!exchange(named, true)) sd->statics.push_back({fname, g}), mark_member_name(fname);
+                    if (Plugin::names.on) Plugin::names.static_member(*this, g, sd, fname);
                 };
                 auto add_static = [&] {
 #if FTLC_CUDA
@@ -4287,6 +4316,29 @@ Type* Parser::class_body(Type* st, u32 name) {
                     fatal(toks_[alignas_tok_].loc(), "'alignas' cannot be applied to a bit-field");
                 u32 unit = ft->size * 8;
                 if (!fname && cxx()) sd->unnamed_bits.push_back({u32(sd->fields.size()), w});
+                if (Plugin::c_types.on && Plugin::c_types.whole_bit_units && w <= unit) {
+                    const u32 unit_align = declarator_packed_ ? 1 : al(ft);
+                    if (!in_bits) whole_unit = 0;
+                    in_bits = true;
+                    if (w == 0) {
+                        if (whole_unit && sd->is_union) union_size = max(union_size, ft->size);
+                        else if (whole_unit) off = layout_round(off, unit_align), align = max(align, unit_align);
+                        whole_unit = 0, ++bit_group;
+                    } else {
+                        if (sd->is_union || whole_unit != ft->size || whole_left < w) {
+                            off = layout_add(sd->is_union ? 0 : layout_round(off, unit_align), ft->size);
+                            whole_unit = ft->size, whole_left = unit;
+                            if (!sd->is_union) align = max(align, unit_align);
+                        }
+                        Field fl{fname, ft, off - ft->size, bdflt};
+                        fl.bit_width = u8(w), fl.bit_offset = u8(unit - whole_left);
+                        if (fname) push_bit_field(sd, fl, ds.is_const, fvol, is_mutable || ds.is_mutable), sd->fields.back().bit_group = bit_group;
+                        whole_left -= w;
+                        if (sd->is_union) union_size = max(union_size, ft->size);
+                    }
+                    bit_pos = u64{off} * 8;
+                    continue;
+                }
                 if (!in_bits) bit_pos = u64{off} * 8;
                 in_bits = true;
                 if (sd->is_union) bit_pos = 0;
@@ -4519,7 +4571,9 @@ Type* Parser::class_body(Type* st, u32 name) {
     }
     if (declares_virtual && !base_poly)
         align = max(align, packed && !sd->unpacked_member ? min(packed, 8u) : 8u);
-    if (!sd->vbases.empty()) {
+    if (Plugin::abi.on && !sd->vbases.empty())
+        off = Plugin::abi.place_virtual_bases(*this, st, align, align_as, empty_subobjects_end);
+    if (!sd->vbases.empty() && !Plugin::abi.on) {
         off = layout_round(off, align);
         sd->nvsize = off;
         for (VBase& v : sd->vbases) {
@@ -5384,6 +5438,8 @@ void Parser::finish_class(Type* st) {
         for (const BaseSpec& b : sd->bases)
             if (!pb && b.ty->sd->polymorphic && !b.is_virtual) pb = &b;
         if (pb) sd->vtable = pb->ty->sd->vtable;
+        if (Plugin::abi.on && !pb)
+            if (Type* p = Plugin::abi.primary_base(*this, st)) sd->vtable = p->sd->vtable;
         bool base_virtual_dtor = false;
         for (const BaseSpec& b : sd->bases)
             if (b.ty->sd->polymorphic)
@@ -5476,6 +5532,11 @@ void Parser::finish_class(Type* st) {
             for (usize i = 0; i < sd->vtable.size(); ++i)
                 if (overrides(m, sd->vtable[i])) {
                     check_override(m, sd->vtable[i]);
+                    // (the plugin gives m a slot of its own, so the one it overrides stays as it is)
+                    if (Plugin::abi.on && Plugin::abi.new_slot(*this, m, sd->vtable[i])) {
+                        m->is_virtual = true;
+                        continue;
+                    }
                     sd->vtable[i] = m;
                     m->vslot = i32(i);
                     m->is_virtual = true;
@@ -5664,6 +5725,7 @@ bool Parser::subobject_downcast(Type* c, Type* from, u32 s, Type* target, u32* a
 
 Expr* Parser::store_class_id(Type* cls, Expr* obj) {
     if (!cls->sd->polymorphic) return nullptr;
+    if (Plugin::classes.on) return Plugin::classes.store(*this, cls, obj);
     if (!cls->sd->has_objects) cls->sd->has_objects = true, object_classes_.push_back(cls->sd);
     Expr* r = assign(member(obj, cls->sd->cid_offset, int_type), int_lit(word_class_id(cls, cls->sd->cid_offset), int_type));
     Vec<u32> offs;
@@ -5736,7 +5798,9 @@ Expr* Parser::as_subobject(Type* base, Expr* call) {
     Var* flag = vb_skip_flag_var();
     if (prev && prev->kind == ExprKind::Assign && prev->a->kind == ExprKind::Var && prev->a->var == flag) return call;
     Expr* pre = nullptr;
+    Expr* tables = Plugin::abi.on ? Plugin::abi.pass_tables(*this, base, c->args()[0]) : nullptr;
     for (Expr*& a : c->args()) a = bind_once(a, pre, c->loc);
+    pre = comma(pre, tables);
     *tail = comma(pre, comma(assign(var_ref(flag, {}), int_lit(1, int_type)), c));
 #endif
     return call;
@@ -5760,6 +5824,7 @@ Expr* Parser::vbase_init(Type* cls, Expr* self, const Vec<Pair<Type*, Vec<Expr*>
         assign(var_ref(sub, loc), var_ref(vb_skip_flag_var(), loc)),
         assign(var_ref(vb_skip_flag_var(), loc), int_lit(0, int_type))
     );
+    if (Plugin::abi.on) read = comma(read, Plugin::abi.enter_tables(*this, cls, self, sub));
 #endif
 #if FTLC_CUDA
     if (as_sub || (cxx() && cls->sd->polymorphic && first_pure(cls))) return known;
@@ -5801,6 +5866,7 @@ Expr* Parser::vbase_init(Type* cls, Expr* self, const Vec<Pair<Type*, Vec<Expr*>
 }
 
 Expr* Parser::fill_vbptrs(Type* sub, Expr* sub_obj, Expr* complete_obj, Type* complete) {
+    if (Plugin::abi.on) return int_lit(0, int_type);
     Expr* seq = nullptr;
     for (const VBase& v : sub->sd->vbases) {
         u32 at = 0;
@@ -6055,6 +6121,7 @@ bool Parser::zero_default_ctor(Type* cls, int depth) {
         if (m->defaults_from(0)) return false;
     }
     if (declared && !dflt) return false;
+    if (Plugin::member_pointers.on && Plugin::member_pointers.inside(*this, cls)) return false;
     if (any_of(cls->sd->member_templates, &TemplateDef::is_ctor)) return false;
     for (const BaseSpec& b : cls->sd->bases)
         if (b.is_virtual || !zero_default_ctor(b.ty, depth + 1)) return false;
@@ -6125,10 +6192,12 @@ bool Parser::writes_whole(Type* t, u64 count, const Vec<Expr*>& args) {
 }
 
 Expr* Parser::zero_bytes(Expr* obj, SrcLoc loc) {
-    return rt_call(
+    Expr* const nulls = Plugin::member_pointers.on ? Plugin::member_pointers.nulls(*this, obj) : nullptr;
+    Expr* zeros = rt_call(
         "memset",
         {cast(addr_of(obj), ptr(void_type)), int_lit(0, int_type), int_lit(obj->ty->size, long_type)}, loc
     );
+    return nulls ? comma(zeros, nulls) : zeros;
 }
 
 Expr* Parser::value_construct(Type* cls, Expr* obj, SrcLoc loc) {
@@ -6190,8 +6259,10 @@ bool Parser::needs_construction(Type* cls) {
     return needs;
 }
 
+// A template of std: FTLC's library's, or the other one's.
+static bool template_of_std(const TemplateDecl* td) { return td->runtime || td->ns == Plugin::library.std_ns; }
 static bool init_list_tmpl(const TemplateDecl* td) {
-    return td && (td->runtime || !td->ns) && interner().name(td->name) == "initializer_list";
+    return td && (!td->ns || template_of_std(td)) && interner().name(td->name) == "initializer_list";
 }
 bool Parser::is_init_list(Type* t) { return t->kind == TypeKind::Struct && init_list_tmpl(t->sd->tmpl); }
 
@@ -7884,16 +7955,14 @@ Expr* Parser::copy_into(Expr* dst, Expr* src, SrcLoc loc, bool construct, InitKi
         Type* pt = part_obj->ty->elem();
         if (!trivial_copy(pt)) {
             for (auto& [d, dsub] : done) {
-                usize n = live_.size();
-                track_constructed(seq, d, d->ty, loc);
-                if (dsub && live_.size() > n) live_.back().sub = true;
+                track_constructed(seq, d, d->ty, loc, dsub);
             }
             done.clear();
         }
         done.push_back({part_obj, sub});
     };
     auto copy_vbase = [&](const VBase& v) {
-        Expr* d = vbase_lvalue(dst, v);
+        Expr* d = Plugin::abi.on && construct ? member(dst, v.offset, v.ty) : vbase_lvalue(dst, v);
         Expr* sv = vbase_lvalue(s, v);
         if (src_const) sv->ty = Types::qual(sv->ty, Type::cv_const);
         sv->xvalue = (src->xvalue || moving) && !no_move;
@@ -7937,7 +8006,7 @@ Expr* Parser::copy_into(Expr* dst, Expr* src, SrcLoc loc, bool construct, InitKi
             }
             u64 lo = f.offset, hi = lo + unit;
             auto overlaps = [&](u64 at, u64 size) { return at < hi && lo < at + size; };
-            bool whole = hi <= cls->size && !(!cls->sd->pod_layout && cls->sd->dsize && hi > cls->sd->dsize);
+            bool whole = hi <= cls->size && !(!keeps_tail(cls) && cls->sd->dsize && hi > cls->sd->dsize);
             for (const BaseSpec& b : cls->sd->bases) whole &= !overlaps(b.offset, b.ty->size);
             if (cls->sd->polymorphic) whole &= !overlaps(cls->sd->cid_offset, 8);
             for (const VBase& v : cls->sd->vbases)
@@ -8291,6 +8360,8 @@ void Parser::method_body(Func* f, Vec<Var*>& params, Type* cls) {
             ),
             loc
         ));
+        if (Plugin::abi.on)
+            if (Expr* e = Plugin::abi.enter_tables(*this, cls, this_object(loc), dtor_sub_)) outer->list().push_back(expr_stmt(e, loc));
     }
 #endif
     usize ctor_entry = outer->list().size();
@@ -8307,6 +8378,7 @@ void Parser::method_body(Func* f, Vec<Var*>& params, Type* cls) {
         if (cnt) outer->list().push_back(expr_stmt(assign(var_ref(cnt, loc), int_lit(t->size / et->size, long_type)), loc));
         LiveObj lo{pv, fn_depth, true};
         lo.sub = sub, lo.vb_cond = vb_cond, lo.count = cnt;
+        if (Plugin::abi.on && sub) Plugin::abi.part(*this, pv, obj);
         live_.push_back(lo);
     };
     if (f->is_ctor) {
@@ -8871,6 +8943,7 @@ bool Parser::find_field_any(Type* cls, u32 name) {
 }
 
 void Parser::out_of_class_body(Type* cls, u32 name, Type* fty, Vec<Var*>& params, usize decl_from, bool is_inline) {
+    if (Plugin::instantiation.on && Plugin::instantiation.function(*this, cls, name, fty)) return;
     Func* target = nullptr;
     bool exact = false;
     ParamCv pcv = param_cv(fty, params);
@@ -8937,6 +9010,7 @@ void Parser::out_of_class_body(Type* cls, u32 name, Type* fty, Vec<Var*>& params
         if (c->sd->tmpl && is(Tok::Semi)) {
             target->spec_declared = !in_runtime();
             if (target->spec_declared && !target->body) target->lazy = nullptr, target->in_class = false;
+            if (Plugin::names.on) Plugin::names.specialized(*this, nullptr, target, nullptr, decl_from, false);
             return void(next());
         } else if (c->sd->tmpl) {
             cls->sd->methods.vec.erase_value(target);
@@ -8950,6 +9024,7 @@ void Parser::out_of_class_body(Type* cls, u32 name, Type* fty, Vec<Var*>& params
         target->body = nullptr, tu_defs_.erase(target), forget_labels(target);
     }
     declaration_attrs(target, decl_from);
+    if (Plugin::names.on) Plugin::names.specialized(*this, cls, target, nullptr, decl_from, false);
     target->set_pack_syms(packs_of(fty));
     if (is_inline && !target->declared_inline)
         target->declared_inline = target->inline_out_of_class = true;
@@ -8965,6 +9040,7 @@ void Parser::out_of_class_body(Type* cls, u32 name, Type* fty, Vec<Var*>& params
             }
         }
     if (is(Tok::Assign) && peek(1).kind == Tok::KwDefault) {
+        if (Plugin::shared.on) target->def_loc = peek().loc();  // (the function is defined in this file, where others find it)
         pos_ += 2;
         expect(Tok::Semi);
         cls->sd->no_implicit_eq |= interner().name(target->method) == "operator<=>" && cls->sd->default_cmp < 2;
@@ -9047,6 +9123,7 @@ Expr* Parser::covariant_return(Expr* c, Type* rt, SrcLoc loc) {
 
 Expr* Parser::rebase(Type* c, Type* from, Var* p, u32 at, u32 io, SrcLoc loc) {
     if (c->sd->vbases.empty()) return nullptr;
+    if (Plugin::abi.on && Plugin::classes.overrider) return Plugin::abi.adjusted_this(*this, p, loc);
     auto region = [&](u32 o) -> const VBase* {
         for (const VBase& v : c->sd->vbases)
             if (o >= v.offset && o < v.offset + max(base_extent(v.ty), 1u)) return &v;
@@ -9057,6 +9134,7 @@ Expr* Parser::rebase(Type* c, Type* from, Var* p, u32 at, u32 io, SrcLoc loc) {
     if (ra == ri) return nullptr;
     Expr* pl = cast(var_node(p, p->ty, loc), long_type);
     Expr* obj = ra ? bin(ExprKind::Sub, long_type, bin(ExprKind::Add, long_type, pl, int_lit(from->sd->cid_offset, long_type)),
+                         Plugin::classes.on ? Plugin::classes.place(*this, from, p, loc) :
                          cast(member(un(ExprKind::Deref, from, cast(var_node(p, p->ty, loc), ptr(from))),
                                      from->sd->cid_offset + 4, int_type), long_type))
                    : bin(ExprKind::Sub, long_type, pl, int_lit(at, long_type));
@@ -9103,6 +9181,10 @@ void Parser::build_dispatcher(Func* f, Func* d) {
         if (cls->sd != impl->cls->sd) is_base_of(impl->cls, cls, &off_i);
         return call_adj(impl, adjust(impl, cls, off_f, off_i));
     };
+    if (const Plugin::Overrider* o = Plugin::classes.overrider) {
+        d->body = block_of({call_adj(o->impl, adjust(o->impl, o->c, o->at, o->to))}, loc);
+        return;
+    }
     VirtualArms& arms = virtual_arms_[d];
     for (Stmt* old : {arms.sw, arms.body})
         if (old) Vec<Stmt*>().swap(old->list());
@@ -9157,7 +9239,7 @@ Func* Parser::dynamic_cast_offset_func(Type* from, Type* target) {
         if (d.from->sd == from->sd && (d.target ? target && d.target->sd == target->sd : !target)) return d.f;
     String name = String(interner().name(from->sd->name)) + "::__dcoff_";
     name += target ? interner().name(target->sd->name) : StringView("void");
-    Func* off = class_id_func(name, long_type, {int_type, long_type});
+    Func* off = class_id_func(name, long_type, {class_word(), long_type});
     dynamic_cast_offsets_.push_back({from, target, off});
     return off;
 }
@@ -9233,7 +9315,7 @@ Expr* Parser::dynamic_cast_to(Expr* v, Type* to, SrcLoc loc) {
     if (to_void) {
         Var* pv = new_temp(p->ty, loc);
         Func* off = dynamic_cast_offset_func(from, nullptr);
-        Expr* cid = member(un(ExprKind::Deref, from, var_ref(pv, loc)), from->sd->cid_offset, int_type);
+        Expr* cid = member(un(ExprKind::Deref, from, var_ref(pv, loc)), from->sd->cid_offset, class_word());
         Expr* c = cond_of({to, bin(ExprKind::Ne, int_type, cast(var_ref(pv, loc), long_type), int_lit(0, long_type)),
             cast(bin(ExprKind::Add, long_type, cast(var_ref(pv, loc), long_type), call(off, {cid, cast(var_ref(pv, loc), long_type)}, loc)), to),
             int_lit(0, to, loc)}, loc);
@@ -9243,7 +9325,7 @@ Expr* Parser::dynamic_cast_to(Expr* v, Type* to, SrcLoc loc) {
     Expr* set = assign(var_ref(pv, loc), p);
     Func* off = dynamic_cast_offset_func(from, target);
     Var* ov = new_temp(long_type, loc);
-    Expr* cid = member(un(ExprKind::Deref, from, var_ref(pv, loc)), from->sd->cid_offset, int_type);
+    Expr* cid = member(un(ExprKind::Deref, from, var_ref(pv, loc)), from->sd->cid_offset, class_word());
     Expr* nonnull = bin(ExprKind::Ne, int_type, cast(var_ref(pv, loc), long_type), int_lit(0, long_type));
     Expr* get_off = assign(var_ref(ov, loc), call(off, {cid, cast(var_ref(pv, loc), long_type)}, loc));
     Expr* ok =
@@ -9263,6 +9345,7 @@ Expr* Parser::typeid_object(Type* t, SrcLoc loc) {
     if (!e || e->kind != EntryKind::Type || !static_cast<Type*>(e->p)->sd->complete)
         fatal(loc, "'typeid' needs <typeinfo>, which is not included");
     Type* ti = static_cast<Type*>(e->p);
+    if (Plugin::abi.on) return Plugin::abi.type_id(*this, t, ti, loc);
     StructDef* sd = t->is_struct() ? t->sd : nullptr;
     if (sd)
         if (auto it = class_typeids_.find(sd); it != class_typeids_.end()) return var_ref(it->second, loc);
@@ -9286,6 +9369,7 @@ Expr* Parser::typeid_object(Type* t, SrcLoc loc) {
         g->has_init = true;
         g->relocs().push_back({0, i32(str_literal(m, loc)->ival)});
         prog_.globals.push_back(g);
+        if (Plugin::names.on) Plugin::names.type_info(*this, g, t);
     }
     if (sd) class_typeids_[sd] = g;
     return var_ref(g, loc);
@@ -9299,7 +9383,7 @@ Expr* Parser::typeid_dynamic(Expr* v, SrcLoc loc) {
     Type* from = v->ty;
     while (from->kind == TypeKind::Ref) from = from->base;
     Type* ti = typeid_object(from, loc)->ty;
-    if (!dyn_typeid_) dyn_typeid_ = class_id_func("__ftl_dyn_typeid", ptr(ti));
+    if (!dyn_typeid_) dyn_typeid_ = class_id_func("__ftl_dyn_typeid", ptr(ti), {class_word()});
     bool of_ref = v->kind == ExprKind::Deref && v->a->ty->kind == TypeKind::Ref;
     bool null_check = v->kind == ExprKind::Deref && !of_ref
         && !(v->a->kind == ExprKind::Var && v->a->var->ty->kind == TypeKind::Ref);
@@ -9307,10 +9391,12 @@ Expr* Parser::typeid_dynamic(Expr* v, SrcLoc loc) {
     if (p->ty->kind == TypeKind::Ref) p = cast(p, ptr(from));
     Var* pv = new_temp(p->ty, loc);
     Expr* set = assign(var_ref(pv, loc), p);
-    if (null_check)
-        set = comma(set, when(bin(ExprKind::Eq, int_type, cast(var_ref(pv, loc), long_type), int_lit(0, long_type)),
-                              lib_call(HookId::lib_throw_bad_typeid, {}, loc), loc));
-    Expr* cid = member(un(ExprKind::Deref, from, var_ref(pv, loc)), from->sd->cid_offset, int_type);
+    if (null_check) {
+        Expr* bad = Plugin::library_exceptions.on ? Plugin::library_exceptions.bad_typeid(*this, loc)
+                                                  : lib_call(HookId::lib_throw_bad_typeid, {}, loc);
+        set = comma(set, when(bin(ExprKind::Eq, int_type, cast(var_ref(pv, loc), long_type), int_lit(0, long_type)), bad, loc));
+    }
+    Expr* cid = member(un(ExprKind::Deref, from, var_ref(pv, loc)), from->sd->cid_offset, class_word());
     return un(ExprKind::Deref, ti, comma(set, call(dyn_typeid_, {cid}, loc)));
 }
 
@@ -10063,8 +10149,9 @@ String Parser::mangle(Type* t) {
 Expr* Parser::ref_cast_check(Expr* r, Type* target, SrcLoc loc) {
     Var* rp = new_temp(ptr(target), loc);
     Expr* set = assign(var_ref(rp, loc), r);
-    Expr* c = when(bin(ExprKind::Eq, int_type, cast(var_ref(rp, loc), long_type), int_lit(0, long_type)),
-                   lib_call(HookId::lib_throw_bad_cast, {}, loc), loc);
+    Expr* bad = Plugin::library_exceptions.on ? Plugin::library_exceptions.bad_cast(*this, loc)
+                                              : lib_call(HookId::lib_throw_bad_cast, {}, loc);
+    Expr* c = when(bin(ExprKind::Eq, int_type, cast(var_ref(rp, loc), long_type), int_lit(0, long_type)), bad, loc);
     return un(ExprKind::Deref, target, comma(comma(set, c), var_ref(rp, loc)));
 }
 
@@ -10119,6 +10206,7 @@ Vec<Type*> Parser::poly_family(Type* t) {
 }
 
 void Parser::finish_polymorphism() {
+    if (Plugin::classes.on) return Plugin::classes.finish(*this);
     SrcLoc loc{};
     list_poly_bases();
     u32 epoch = poly_epoch_;
@@ -10619,6 +10707,8 @@ Stmt* Parser::static_local(u32 name, Type* ty, SrcLoc loc, const DeclSpec& ds, u
                 var_ref(static_seq_, loc), binary(ExprKind::Add, var_ref(static_seq_, loc), int_lit(1, long_type), loc)
             )
         );
+        if (Plugin::shared.on && observable_dtor)
+            if (Expr* e = Plugin::shared.thread_object(*this, loc)) seq = comma(seq, e);
         s->body = expr_stmt(comma(seq, assign(var_ref(guard, loc), var_ref(static_seq_, loc))), loc);
     } else {
         Stmt* claim = mk_stmt(StmtKind::If, loc);
@@ -10626,7 +10716,8 @@ Stmt* Parser::static_local(u32 name, Type* ty, SrcLoc loc, const DeclSpec& ds, u
         Expr* done = rt_call(
             "__ftl_guard_release", {addr_of(var_ref(guard, loc)), addr_of(var_ref(static_seq_, loc))}, loc
         );
-        claim->body = expr_stmt(comma(c, done), loc);
+        Expr* once = Plugin::abi.on ? Plugin::abi.static_guard(*this, name, g, guard, c, done, loc) : comma(c, done);
+        claim->body = expr_stmt(once, loc);
         s->body = claim;
     }
     s->body->likely = -1;
@@ -10756,7 +10847,7 @@ bool Parser::defaulted_cmp(Type* ft, Func* f, StructDef* sd, StringView name) {
     u8 cmp = name == "operator<=>" ? 2 : name == "operator==" ? 1 : 0;
     if (sd->default_cmp < cmp) sd->default_cmp = cmp;
     sd->default_eq |= cmp == 1;
-    if (cmp == 2) sd->default_cmp_cat = i8(ordering_kind(ft->base));
+    if (cmp == 2) sd->default_cmp_cat = i8(written_ordering(ft->base));
     if (Type* p = ft->params.size() == 2u ? ft->params[1] : nullptr; p && (p->kind != TypeKind::Ref || p->copy_in))
         sd->default_cmp_by_value |= cmp;
     if (!cmp || !f || f->ty->params.size() != 2u) return false;
@@ -10772,6 +10863,7 @@ Stmt* Parser::defaulted_cmp_return(u8 cmp, Expr* l, Expr* r, Type* ret, SrcLoc l
     Expr* v = cmp == 2 ? three_way(l, r, loc) : defaulted_compare(ExprKind::Eq, l, r, loc);
     cmp_param_operands_ = 0;
     if (!v) fatal(loc, "cannot synthesize the defaulted comparison");
+    v = order_result(v, ret);
     return return_of(cast(v, ret), loc);
 }
 
@@ -10784,6 +10876,7 @@ bool Parser::defaulted_cmp_deleted(Func* f, SrcLoc loc) {
             fn_ = f;
             Expr* e = f->default_cmp_fn == 2 ? three_way(x, x, loc) : defaulted_compare(ExprKind::Eq, x, x, loc);
             f->is_noexcept |= e && no_throw(e) && nn == not_noexcept_;
+            e = order_result(e);
             return (rt = e ? e->ty : nullptr) != nullptr;
         }) ? 1 : 2;
         if (rt && f->ty->base == auto_ret_) f->ty->base = rt;

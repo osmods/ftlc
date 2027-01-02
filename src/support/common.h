@@ -387,6 +387,10 @@ class Interner {
         std::memcpy(&v, p, 4);
         return v;
     }
+#ifdef FTLC_PLUGINS
+    // Another symbol with the same spelling: only who has its number finds it. (For Plugin::library)
+    u32 twin(StringView s) { return add(s, hash_call(s)); }
+#endif
     [[gnu::noinline]] u32 add(StringView s, u64 h) {
         if (trial_names) [[unlikely]] return add_trial(s, h);
         char* copy = static_cast<char*>(arena().alloc(s.size() + 1, 1));

@@ -2525,6 +2525,7 @@ struct Preprocessor {
 #endif
     }
     void predefine_flags() {
+        if (Plugin::library.on && lex_options.cxx) Plugin::library.predefined(*this);
         if (x87_long_double) int_macro("__FTL_X87_LONG_DOUBLE", 1);
         if (!lex_options.cxx && gnu89_inline) {
             macros.erase(interner().intern("__GNUC_STDC_INLINE__"));
@@ -3444,7 +3445,8 @@ struct Preprocessor {
     }
     Vec<u8> builtin_named;
     bool is_defined(u32 sym) {
-        if (sym == ~0u || macros.contains(sym)) return sym != ~0u;
+        if (sym == ~0u || macros.contains(sym))
+            return sym != ~0u && !(Plugin::library.on && Plugin::library.unseen(*this, sym));
         auto builtin = [&](bool any) {
             return has_query(sym) || (any ? pp_limit(sym) : limit(sym)) || pp_header_name(interner().name(sym)) || dynamic_macro(sym);
         };
