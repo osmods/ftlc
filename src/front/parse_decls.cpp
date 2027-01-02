@@ -3839,12 +3839,12 @@ Type* Parser::paren_declarator(Type* base, Type* refd, u32* name, Vec<Var*>* par
             Type* at = array_suffix(qbase);
             if (name) *name = inner;
             paren_ptr_cv_ = cptr;
-            if (cxx()) return ptr(at);
-            Type* pt = const_before(open_at) ? const_ptr(at) : ptr(at);
+            if (cxx()) return starred(open_at + 1, at);
+            Type* pt = const_before(open_at) ? const_ptr(at) : starred(open_at + 1, at);
             return atom ? qualified_type(pt, true) : pt;
         }
         if (!is(Tok::LParen)) {
-            Type* t = ptr(qbase);
+            Type* t = starred(open_at + 1, qbase);
             if (vol || atom) t = qualified_type(t, atom);
             for (usize i = dims.size(); i-- > 0;) t = declared_array(t, dims[i]);
             if (name) *name = inner;
@@ -3856,7 +3856,7 @@ Type* Parser::paren_declarator(Type* base, Type* refd, u32* name, Vec<Var*>* par
         Type* fty = declarator(refd, nullptr, nullptr);
         c_fnptr_params_ = sv_fp;
         saw_ellipsis_ = pack;
-        Type* t = ptr(fty);
+        Type* t = starred(open_at + 1, fty);
         if (vol || atom) t = qualified_type(t, atom);
         for (usize i = dims.size(); i-- > 0;) complete_lazy(t), t = declared_array(t, dims[i]);
         if (name) *name = inner;
@@ -4028,7 +4028,7 @@ Type* Parser::declarator(Type* base, u32* name, Vec<Var*>* params, bool direct_i
     while (accept(Tok::Star)) {
         if (base->kind == TypeKind::Ref && cxx() && !in_runtime()) [[unlikely]]
             fatal(toks_[pos_ - 1].loc(), "forming pointer to reference type '{}'", Types::display(base));
-        base = c_pointee_const ? const_ptr(base) : ptr(pending_cv ? Types::qual(base, pending_cv) : base);
+        base = c_pointee_const ? const_ptr(base) : starred(pos_ - 1, pending_cv ? Types::qual(base, pending_cv) : base);
         c_pointee_const = false;
         pending_cv = 0;
         ++stars;

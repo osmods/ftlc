@@ -73,6 +73,11 @@ int main() {
 //= 71
 extern "C" int printf(const char*, ...);
 int main() { printf("%d\n", from_hook_tests()); }
+//: --hook=source.tokens --hook=source.pointer
+//= source.tokens true
+//= source.pointer int
+int * hooked = 5;  // (an int, as the hook makes no pointer of it)
+int main() { return hooked - 5; }
 //: --hook=calls.builtin:__builtin_popcount
 //= calls.builtin __builtin_popcount
 //= 70
