@@ -13,6 +13,7 @@ bool PluginParser::can_raise(const Func* f) {
     });
 }
 Expr* PluginParser::alloc_exception(Var* p, Type* t, SrcLoc loc) {
+    if (Ftlx::other_std) return gnu_exc_alloc(p, t, loc);
     ext().marking_ = true;
     Expr* a = exc_alloc(p, t, loc);
     ext().marking_ = false;
@@ -126,6 +127,7 @@ void PluginParser::exc_finish() {
     SrcLoc loc{};
     catch_all_ = true;  // (another file may have a handler)
     prog_.has_handlers = true;
+    if (Ftlx::other_std) return gnu_exc_finish();
     if (!ext().caught_) ext().caught_ = new_global("__ftlx_caught", array(long_type, 1));
     Vec<TableWord> w{0};
     for (Type* t : exc_types_) w.push_back(type_record(t));
@@ -151,7 +153,7 @@ void PluginParser::exc_finish() {
 void PluginParser::exc_outside() {
     for (auto& [f, name] : ext().imports)
         if (!f->is_noexcept && can_raise(f)) const_cast<Func*>(f)->may_throw = true;
-        else if (Ftlx::gnu_std && !f->c_runtime)
+        else if (Ftlx::other_std && !f->c_runtime)
             const_cast<Func*>(f)->exc_checks =
                 true;  // (g++'s may call this program's, which take the flag to be clear)
     exc_aside();
@@ -163,7 +165,7 @@ void PluginParser::exc_current() {
         return call(rt_func("__ftl_x_exc_info"), {var_ref(obj, loc), int_lit(k, int_type)}, loc);
     };
     if (const Entry* e = std_entry(interner().intern("__ftl_exc_type_info")); e && e->kind == EntryKind::Func)
-        if (Func* f = static_cast<Func*>(e->p); f->referenced && !f->body && exc_active_ && !Ftlx::gnu_std) {
+        if (Func* f = static_cast<Func*>(e->p); f->referenced && !f->body && exc_active_ && !Ftlx::other_std) {
             Override in(fn_, f);
             f->body = block_of({return_of(cast(info(exc_hobj_, 4), f->ty->base), loc)}, loc);
         }
@@ -177,7 +179,7 @@ void PluginParser::exc_current() {
     Override in(fn_, f);
     Override no_check(no_exc_check_, true);
     Stmt* body = mk_stmt(StmtKind::Block, loc);
-    if (!exc_active_ || Ftlx::gnu_std) {
+    if (!exc_active_ || Ftlx::other_std) {
         f->body = block_of({return_of(cast(int_lit(0, long_type), f->ty->base), loc)}, loc);
         return;
     }

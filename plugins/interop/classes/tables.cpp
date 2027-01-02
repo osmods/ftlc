@@ -158,7 +158,7 @@ void PluginParser::put_typeid(Var* g, u32 at, Type* t) {
         e && e->kind == EntryKind::Type && static_cast<Type*>(e->p)->sd->complete) {
         Var* v = Ftlx::itanium ? gnu_type_info(t) : typeid_object(t, SrcLoc{})->var;
         v->referenced = true;
-        g->relocs().push_back({at, -1, v, Ftlx::itanium && !Ftlx::gnu_std ? 8 : 0});
+        g->relocs().push_back({at, -1, v, Ftlx::itanium && !Ftlx::other_std ? 8 : 0});
     }
 }
 

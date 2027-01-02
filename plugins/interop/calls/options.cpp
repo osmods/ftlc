@@ -32,8 +32,8 @@ void system_headers(Options& o) {
 void system_unit(bool cxx, String& predefs) {
     predefs += "typedef int __ftlx_system_headers;\n";  // (for one_c_library)
     if (cxx) predefs += "#define _GNU_SOURCE 1\n";
-    // (of the compiler's <stdarg.h>)
-    predefs += "#define __gnuc_va_list __builtin_va_list\n";
+    // (of the compiler's <stdarg.h>; g++'s library includes that first)
+    if (!cxx || !Ftl::Ftlx::other_std) predefs += "#define __gnuc_va_list __builtin_va_list\n";
 }
 // All files of a program have one C library: a jmp_buf or a FILE of FTLC's is another one than the system's. A .o file
 // has its source and the directories it was compiled with.
@@ -69,7 +69,7 @@ void system_libraries(Ftl::Ftlx::Dynamic& d) {
             const auto dir = std::ranges::find_if(
                 system_lib_dirs, [&](const char* at) { return file_exists(String(at) + "/" + name); });
             if (dir == std::end(system_lib_dirs)) {
-                if (Ftl::Ftlx::gnu_std) Ftl::fatal("-stdlib=libstdc++: cannot find %s", name);
+                if (Ftl::Ftlx::other_std) Ftl::fatal("-stdlib=libstdc++: cannot find %s", name);
                 continue;
             }
             read_library(String(*dir) + "/" + name);

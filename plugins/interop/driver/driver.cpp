@@ -6,6 +6,7 @@
 //   --libc=system, --own=...  the system's C library, and what of it stays FTLC's; -nostdlib  none
 //   -fclass-tables            C++ classes, exceptions and names across files (on where libraries need it)
 //   -fabi=gnu                 classes and names as g++ and clang have them
+//   -stdlib=libstdc++         g++'s C++ library, its headers and libraries
 //   -rdynamic                 with one of the above: export the program's functions and the C runtime's
 #include "interop/shared/elf.cpp"
 
@@ -18,12 +19,15 @@ struct LinkArgs {
     Vec<String> files;
     bool export_all = false;
     Optional<bool> tables;
+    bool own_abi = false;  // -fabi=ftlc stands there
+    Vec<String> cxx_dirs;  // -stdlib=libstdc++: g++'s headers
     Vec<String> c_dirs;    // --libc=system: the system's
 };
 LinkArgs link_args;
 
 #include "interop/shared/libraries.cpp"
 #include "interop/calls/options.cpp"
+#include "interop/library/options.cpp"
 
 // Takes argv[i] (and what follows it) if it is one of ours.
 bool interop_option(Options& o, int, char** argv, int& i) {
@@ -37,15 +41,17 @@ bool interop_option(Options& o, int, char** argv, int& i) {
     if (a == "-freal-function-pointers" || a == "-fno-real-function-pointers")
         return o.link.fn_addresses = a[2] == 'r', true;
     if (a == "-fclass-tables" || a == "-fno-class-tables") return link_args.tables = a[2] == 'c', true;
-    if (a == "-fabi=gnu" || a == "-fabi=ftlc") return Ftl::Ftlx::itanium = a.ends_with("gnu"), true;
+    if (a == "-fabi=gnu" || a == "-fabi=ftlc")
+        return Ftl::Ftlx::itanium = a.ends_with("gnu"), link_args.own_abi = !Ftl::Ftlx::itanium, true;
     if (a.starts_with("-fabi=")) Ftl::fatal("%s: the choices are -fabi=ftlc (the default) and -fabi=gnu", a.data());
-    return dyn_option(o, a) || libc_option(o, a);
+    return std_option(o, a) || dyn_option(o, a) || libc_option(o, a);
 }
 
 // After all options are known: finds -lX as libX.so and settles the mode.
 void link_inputs(Options& o) {
     Ftl::Ftlx::Dynamic& d = Ftl::Ftlx::dyn;
     if (!Ftl::target_os_linux) return;
+    if (Ftl::Ftlx::other_std) gnu_std(o);
     if (d.system) system_headers(o);
     if (o.compile_only || o.preprocess || o.syntax_only) {
         // (as gcc does: libraries and -shared matter when linking)

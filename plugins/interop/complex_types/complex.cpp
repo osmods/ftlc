@@ -35,7 +35,7 @@ Func* PluginParser::complex_function(StringView name, SrcLoc loc) {
 const char* PluginParser::cplx_name(Type* part) {
     if (in_runtime()) return nullptr;
     if (is_ld(part)) return Ftlx::dyn.system ? "__ftl_cplxld" : nullptr;
-    if (!Ftlx::gnu_std || !cxx() || !part->is_float()) return nullptr;
+    if (!Ftlx::other_std || !cxx() || !part->is_float()) return nullptr;
     return same_type(part, floatn_type(S__Float32)) ? "__ftl_cplxf32"
         : same_type(part, floatn_type(S__Float64))  ? "__ftl_cplxf64"
                                                     : nullptr;
@@ -96,14 +96,14 @@ StringView PluginParser::complex_runtime(StringView name, const Vec<Expr*>& args
 }
 // CMPLXL, creall, cimagl, conjl and cprojl in long double.
 Expr* PluginParser::long_complex_builtin(StringView name, SrcLoc loc) {
-    if (!Ftlx::dyn.system || cxx() || in_runtime() || !x87_ld() || peek(1).kind != Tok::LParen) return nullptr;
-    if (name == "CMPLXL") {
+    if (in_runtime() || !x87_ld() || peek(1).kind != Tok::LParen) return nullptr;
+    if (name == "CMPLXL" && Ftlx::dyn.system && !cxx()) {
         auto a = call_args();
         if (a.size() != 2) fatal(loc, "CMPLX expects 2 arguments");
         return cplx_make(cplx_type(ld_type()), a[0], a[1], loc);
     }
     const int k = name == "creall" ? 0 : name == "cimagl" ? 1 : name == "conjl" ? 2 : name == "cprojl" ? 3 : -1;
-    if (k < 0) return nullptr;
+    if (k < 0 || (k >= 2 && !Ftlx::dyn.system)) return nullptr;
     next();
     expect(Tok::LParen);
     Expr* a = to_cplx(rvalue(assignment()), cplx_type(ld_type()));

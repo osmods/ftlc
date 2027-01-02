@@ -26,6 +26,7 @@ The examples below call it `ftlc-plugins`. Without the options on this page it c
 | `-ffreestanding` | `__STDC_HOSTED__` is 0 |
 | `-fclass-tables` | C++ classes and exceptions that other files of FTLC's can use; on by itself where needed |
 | `-fabi=gnu` | C++ classes and names as g++ and clang have them |
+| `-stdlib=libstdc++` | The C++ library of the installed g++ |
 
 ## Function pointers
 
@@ -203,4 +204,47 @@ ftlc-plugins -fabi=gnu --libc=system duck.cpp ./libanimal.so -o duck && ./duck  
 ```
 
 - All C++ files of a program need the same `-fabi`. `-fabi=ftlc` is the default.
-- Types of the C++ library (`std::string` and so on) can't cross, and an exception that leaves g++'s code ends the program.
+- Types of the C++ library and exceptions cross only with `-stdlib=libstdc++`, the next section.
+
+## g++'s C++ library
+
+With `-stdlib=libstdc++` the plugin uses the headers and the library of the installed g++ instead of FTLC's. Strings, containers, smart pointers,
+streams and coroutines can then be passed to and from g++'s code, and an exception thrown on one side can be caught on the other. It turns
+on `-fabi=gnu` and `--libc=system`. `-stdlib=ftlc` is the default.
+
+```cpp
+// words.cpp
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+std::vector<std::string> words(const std::string& text) {
+    if (text.empty()) throw std::invalid_argument("no text");
+    std::istringstream in(text);
+    std::vector<std::string> out;
+    for (std::string w; in >> w;) out.push_back(w);
+    return out;
+}
+```
+
+```cpp
+// count.cpp
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+std::vector<std::string> words(const std::string& text);
+int main() {
+    std::cout << words("made by g++").size() << " words\n";
+    try { words(""); } catch (const std::exception& e) { std::cout << "caught: " << e.what() << "\n"; }
+}
+```
+
+```sh
+g++ -shared -fPIC words.cpp -o libwords.so
+ftlc-plugins -stdlib=libstdc++ count.cpp ./libwords.so -o count && ./count     # 3 words, then caught: no text
+```
+
+- Exceptions of types aligned to more than 16 bytes aren't supported. `pthread_cancel` and `pthread_exit` run no destructors of FTLC's functions.
+- A virtual call takes about twice as long as in g++'s own code, as an exception may come out of it from either side.
+- `std::uncaught_exceptions()` is 1 while a suspended coroutine is destroyed.

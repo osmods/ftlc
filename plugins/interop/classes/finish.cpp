@@ -72,7 +72,7 @@ void PluginParser::finish_tables() {
     if (dyn_typeid_ && !dyn_typeid_->body) {
         Override in_f(fn_, dyn_typeid_);
         Expr* info = entry_of(var_ref(dyn_typeid_->params[0], loc), Ftlx::itanium ? i64(GnuType) : i64(TabType));
-        if (Ftlx::itanium && !Ftlx::gnu_std)
+        if (Ftlx::itanium && !Ftlx::other_std)
             info = bin(ExprKind::Add, long_type, info, int_lit(8, long_type));  // (gnu_typeid)
         returns(dyn_typeid_, cast(info, dyn_typeid_->ty->base));
     }

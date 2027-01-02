@@ -204,6 +204,7 @@ Func* PluginParser::indirect_call() {
         ret
 )";
     Vec<Type*> ps{long_type, ptr(long_type), ptr(long_type), long_type, long_type};
+    if (has_frames()) return gnu_icall(text, ps);
     return naked("__ftlx_icall", void_type, ps, text);
 }
 
@@ -262,6 +263,8 @@ Func* PluginParser::jump_to_address(const String& shape) {
         ++n;
     }
     ps.push_back(long_type);
+    if (!ext().quiet_ && has_frames())
+        return gnu_jump(shape, type_of(shape.back()), ps, stack, ints < 6 ? regs[ints] : nullptr);
     String text = ints < 6 ? "jmp *%" + String(regs[ints]) + "\n"
                            : "movq " + std::to_string(8 + 8 * stack) + "(%rsp), %r11\njmp *%r11\n";
     Func* f = naked((ext().quiet_ ? "__ftlx_jump_nx<" : "__ftlx_jump<") + shape + ">", type_of(shape.back()), ps, text,

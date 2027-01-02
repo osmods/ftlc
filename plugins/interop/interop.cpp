@@ -33,6 +33,12 @@
 //   member_pointers/member_pointers.cpp      Pointers to members in g++'s form.
 //   float128/float128.cpp                    __float128 as a type of its own beside _Float128.
 //   exact_words/signature.cpp                A function template's declaration word by word, for the symbols.
+//   library/std.cpp                          g++'s C++ library in place of FTLC's: namespace std, <=>.
+//   library/coroutines.cpp                   g++'s coroutine handles on FTLC's coroutines.
+//   library/macros.cpp                       The macros that g++ predefines.
+//   library/features.inc                     The values of __cpp_* by standard.
+//   library/options.cpp                      Where g++'s headers and libraries are.
+//   library_exceptions/throw.cpp             Exceptions that are g++'s own objects, through frames of both compilers.
 //   rt/                                      What is added to FTLC's C runtime.
 
 #include "interop/interop.h"
@@ -59,6 +65,10 @@
 #include "interop/float128/float128.cpp"
 #include "interop/abi/symbols.cpp"
 #include "interop/exact_words/signature.cpp"
+#include "interop/library/std.cpp"
+#include "interop/library_exceptions/throw.cpp"
+#include "interop/library/coroutines.cpp"
+#include "interop/library/macros.cpp"
 #include "interop/shared/lower.cpp"
 #include "interop/shared/elf.cpp"
 #include "interop/driver/driver.cpp"
@@ -76,14 +86,17 @@ void topics() {
     Plugin::names.on = Plugin::instantiation.on = Plugin::classes.on = Plugin::callables.on = Plugin::exceptions.on =
         Ftlx::class_tables;
     Plugin::abi.on = Plugin::member_pointers.on = Plugin::float128.on = Ftlx::itanium;
-    Plugin::library.on = Plugin::library.c_only = Ftlx::dyn.system;
+    Plugin::library_exceptions.on = Plugin::library.new_outside = Ftlx::other_std;
+    Plugin::library.on = Ftlx::other_std || Ftlx::dyn.system;
+    Plugin::library.c_only = !Ftlx::other_std;
 }
 
 constexpr Plugin::Hooks interop_hooks = {
     .driver = {
         .on = true,
         .option = interop_option,
-        .options = [](Options& o, i64) {
+        .options = [](Options& o, i64 cxx_year) {
+            Ftlx::cxx_year = cxx_year;
             link_inputs(o);
             topics();
         },
@@ -98,6 +111,7 @@ constexpr Plugin::Hooks interop_hooks = {
         .tokens = [](LexResult& lx, usize from, bool cxx) {
             P::visibility(lx, from, cxx);
             one_c_library(lx);
+            if (Ftlx::other_std && cxx) P::rename_std(lx, from);
         },
         .attribute = [](const LexResult& lx, StringView name, usize at) -> u32 {
             return Ftlx::itanium && (name == "abi_tag" || name == "__abi_tag__") ? P::abi_tag(lx, at) : 0;
@@ -128,6 +142,7 @@ constexpr Plugin::Hooks interop_hooks = {
         },
         .make = [](Parser& p, Func* f, Vec<Expr*>& args, SrcLoc loc) { return P::of(p).call_outside(f, args, loc); },
         .builtin = [](Parser& p, StringView name, SrcLoc loc) {
+            if (name == "__builtin_ftl_std_handle") return P::of(p).std_handle(loc);
             Expr* e = P::of(p).assigned_print(name, loc);
             return e ? e : P::of(p).long_complex_builtin(name, loc);
         },
@@ -277,15 +292,33 @@ constexpr Plugin::Hooks interop_hooks = {
         .constraints = [](Parser& p, TemplateDef* td) { P::of(p).note_constraints(td); },
     },
     .library = {
-        .unit = [](bool cxx, bool, Vec<String>*, String& macros) { system_unit(cxx, macros); },
-        .predefined = [](Preprocessor&) {},
+        .opened = [](Parser&, u32 name, u32 ns) {
+            if (name == Ftlx::std_symbol) Plugin::library.std_ns = ns;
+        },
+        .unit = std_unit,
+        .predefined = gnu_macros,
         .unseen = unseen_macro,
-        .builtin_function = [](Parser&, StringView, SrcLoc) -> Func* { return nullptr; },
-        .owns = [](const Parser& p, const Entry* e) { return static_cast<const P&>(p).system_declares(e) > 0; },
-        .beside = [](Parser& p, Func* f, const Entry& was) { return P::of(p).beside_builtin(f, was); },
-        .ordering_kind = [](const Parser& p, const Type* t) { return p.ordering_kind(t); },
-        .ordering_in = [](Parser&, Expr* e) { return e; },
-        .ordering_out = [](Parser&, Expr* e, Type*) { return e; },
+        .builtin_function = [](Parser& p, StringView name, SrcLoc loc) { return P::of(p).library_builtin(name, loc); },
+        .owns = [](const Parser& p, const Entry* e) { return static_cast<const P&>(p).own_library(e); },
+        .beside = [](Parser& p, Func* f, const Entry& was) { return P::of(p).beside_library(f, was); },
+        .ordering_kind = [](const Parser& p, const Type* t) { return static_cast<const P&>(p).std_ordering_kind(t); },
+        .ordering_in = [](Parser& p, Expr* e) { return P::of(p).std_ordering_in(e); },
+        .ordering_out = [](Parser& p, Expr* e, Type* as) { return P::of(p).std_ordering_out(e, as); },
+    },
+    .library_exceptions = {
+        .thrown = [](Parser& p, Var* v, Type* t, SrcLoc loc) { return P::of(p).gnu_thrown(v, t, loc); },
+        .rethrow = [](Parser& p, SrcLoc loc) { return P::of(p).gnu_rethrow(loc); },
+        .begin_catch = [](Parser& p, SrcLoc loc) { return P::of(p).gnu_begin_catch(loc); },
+        .caught = [](Parser& p, Type* base, SrcLoc loc) { return P::of(p).gnu_caught_object(base, loc); },
+        .end_catch = [](Parser& p, SrcLoc loc) { return P::of(p).gnu_end_catch(loc); },
+        .hold = [](Parser& p, Expr* obj, SrcLoc loc) { return P::of(p).gnu_count(obj, true, loc); },
+        .release = [](Parser& p, Expr* obj, SrcLoc loc) { return P::of(p).gnu_count(obj, false, loc); },
+        .held = [](Parser& p, Expr* obj, SrcLoc loc) { return P::of(p).gnu_held(obj, loc); },
+        .rethrow_held = [](Parser& p, Expr* held, Type* t, SrcLoc loc) {
+            return P::of(p).gnu_rethrow_held(held, t, loc);
+        },
+        .bad_typeid = [](Parser& p, SrcLoc loc) { return P::of(p).gnu_bad("__cxa_bad_typeid", loc); },
+        .bad_cast = [](Parser& p, SrcLoc loc) { return P::of(p).gnu_bad("__cxa_bad_cast", loc); },
     },
     .complex_types = {
         .on = true,

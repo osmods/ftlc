@@ -46,7 +46,7 @@ bool PluginParser::gnu_nested(StructDef* outer, u32 ns) const {
 
 // The names of std that have an abbreviation (they don't count among those seen).
 static const char* gnu_std_template(u32 ns, StringView n) {
-    return ns != Ftlx::std_ns ? nullptr : n == "allocator" ? "Sa" : n == "basic_string" ? "Sb" : nullptr;
+    return ns != Plugin::library.std_ns ? nullptr : n == "allocator" ? "Sa" : n == "basic_string" ? "Sb" : nullptr;
 }
 const char* PluginParser::gnu_std_class(StructDef* sd) {
     const TemplateDef* td = sd->tmpl ? sd->tmpl : sd->spec_of;
@@ -63,7 +63,7 @@ const char* PluginParser::gnu_std_class(StructDef* sd) {
     auto plain_char = [](const Type* t) { return t && t->kind == TypeKind::Char && !t->cv && !t->alt && !t->chr; };
     auto of_char = [&](const Type* t, StringView n) {
         TemplateDef* a = t && t->is_struct() && !t->cv ? t->sd->tmpl ? t->sd->tmpl : t->sd->spec_of : nullptr;
-        return a && t->sd->ns == Ftlx::std_ns && interner().name(a->name) == n && args(t->sd) == 1
+        return a && t->sd->ns == Plugin::library.std_ns && interner().name(a->name) == n && args(t->sd) == 1
             && plain_char(arg(t->sd, 0));
     };
     if (!plain_char(arg(sd, 0)) || !of_char(arg(sd, 1), "char_traits")
@@ -81,7 +81,7 @@ bool PluginParser::gnu_class_name(StructDef* sd, GnuSymbol& o) {
     if (!name || sd->is_closure || sd->local_fn || sd->local_class ||
         (td ? td->runtime : !sd->user_class && (sd->complete || interner().name(name).starts_with("__ftl"))))
         return false;
-    if (td && sd->ns == Ftlx::std_ns && !sd->outer)
+    if (td && sd->ns == Plugin::library.std_ns && !sd->outer)
         if (const char* s = gnu_std_class(sd)) return o.r += s, true;
     String tag;
     if (const u32 own = class_tag(sd, td)) {

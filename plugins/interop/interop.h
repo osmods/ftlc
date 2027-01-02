@@ -22,7 +22,6 @@ struct Function;
 namespace Ftl::Ftlx {
 
 bool same_type(const Type* a, const Type* b);
-inline bool gnu_std = false;  // -stdlib=libstdc++: g++'s C++ library in place of ftlc's own
 constexpr bool supported = target_is_x64 && target_os_linux;
 
 // How the program is compiled. topics (interop.cpp) turns on what FTLC asks the plugin for it.
@@ -31,6 +30,9 @@ inline bool dynamic_image = false;  // what is written is linked with other file
 inline bool class_tables =
     false;   // an object, an exception and a callable hold the address of a record, not a number of the program
 inline bool itanium = false;        // classes, names and pointers to members are those of g++ and clang
+inline bool other_std = false;      // the C++ library is one of the program's headers, not FTLC's
+inline u32 std_symbol = 0;  // the program's word std
+inline i64 cxx_year = 0;            // of -std=c++NN; 0: none was asked for
 inline bool inexact = false;        // not every word of the template being read was understood
 
 enum : u8 { ClsNone, ClsInteger, ClsSse, ClsSseUp, ClsX87, ClsMemory };
@@ -92,14 +94,11 @@ inline bool files_apart() {
 }  // fprintf may be taken apart as FTLC does
 inline bool own_printf() { return !dyn.foreign() && !std_assigned; }  // printf may be taken apart as FTLC does
 
-inline u32 std_symbol = 0;     // the program's word std
-inline u32 std_ns = ~0u;       // and its namespace, once there
 inline int std_unordered = 2;  // what partial_ordering::unordered holds
 // long double _Complex: rt/complex.c. The names stand here because every string in src/ is a name that all programs
 // read (mkimage's compiler_names).
 inline constexpr const char* cld[] = {"__ftl_cld_mk", "__ftl_cld_add", "__ftl_cld_sub", "__ftl_cld_mul",
     "__ftl_cld_div", "__ftl_cld_eq", "__ftl_cld_conj", "__ftl_cld_cproj", "__ftl_cld_neg"};
-constexpr u8 call_stays = 3;  // Expr::bit_offset of a call, Inst::spare: never inlined
 inline i64 cxx_standard = 0;  // the value of __cplusplus for the -std= that was asked for; 0: none was
 
 // What the front end hands to lowering.

@@ -115,10 +115,6 @@ struct PluginParser : Parser {
     Expr* complex_make(Type* t, Expr* re, Expr* im, SrcLoc loc);
     Expr* to_complex(Expr* e, Type* t);
     StringView complex_runtime(StringView name, const Vec<Expr*>& args);
-    static bool lets_exceptions_out(const Func*) { return false; }
-    static bool gnu_frame_table() { return false; }
-    static Func* gnu_entry(Func* f, usize) { return f; }
-    static Func* gnu_entry_common() { return nullptr; }
     // C++ across files: classes/tables.cpp.
     // The last three: -fabi=gnu, a class with virtual bases.
     struct ClassTable { Type* c; Var* g; Type* whole = nullptr; u32 word = 0; i32 node = -1; u32 base = 0; };
@@ -216,7 +212,7 @@ struct PluginParser : Parser {
     Var* gnu_type(Type* c);
     Var* gnu_type_info(Type* t);
     Expr* gnu_typeid(Type* t, Type* as, SrcLoc loc);
-    Expr* gnu_bad_typeid(SrcLoc loc);
+    Expr* gnu_bad(const char* symbol, SrcLoc loc);
     Expr* gnu_cast(Type* from, Type* to, Var* p);
     void gnu_member_call(Expr* b, Type* mt);
     Expr* gnu_member_cast(Expr* e, Type* to, i64 delta);
@@ -301,9 +297,9 @@ struct PluginParser : Parser {
     // exact_words/signature.cpp
     struct ExprPiece {
         String text;
-        u32 ns = 0;
         Type* type = nullptr;
         Vec<TArg> args;
+        u32 ns = 0;
         bool with = false;  // <args>
     };
     struct TemplateSignature {
@@ -355,6 +351,54 @@ struct PluginParser : Parser {
     Func* gnu_deleter(const ClassTable& t, u32 at);
     Vec<TableWord> gnu_words(const ClassTable& t);
     Expr* gnu_delete(Type* t, Var* p, Expr* old, SrcLoc loc);
+    // Exceptions with g++'s library: library_exceptions/throw.cpp.
+    struct MachineCode { String bytes; Vec<Program::AsmRef> refs; };
+    struct CodeFrame { Func* f; i64 size; Var* lsda; bool saves; };
+    bool has_frames();
+    Func* gnu_fn(const char* symbol, Type* ret, ListRef<Type*> ps);
+    Expr* gnu_call(const char* symbol, Type* ret, ListRef<Type*> ps, Vec<Expr*> args, SrcLoc loc);
+    Expr* gnu_globals(SrcLoc loc);
+    Expr* gnu_header(Expr* obj, SrcLoc loc);
+    Expr* gnu_exc_alloc(Var* p, Type* t, SrcLoc loc);
+    Expr* gnu_thrown(Var* p, Type* t, SrcLoc loc);
+    Expr* gnu_rethrow(SrcLoc loc);
+    Expr* gnu_caught_object(Type* base, SrcLoc loc);
+    Expr* gnu_held(Expr* obj, SrcLoc loc);
+    Expr* gnu_count(Expr* obj, bool more, SrcLoc loc);
+    Expr* gnu_rethrow_held(Expr* held, Type* pt, SrcLoc loc);
+    Expr* gnu_begin_catch(SrcLoc loc);
+    Expr* gnu_end_catch(SrcLoc loc);
+    void gnu_exc_finish();
+    void code_text(MachineCode& c, StringView text);
+    void code_call(MachineCode& c, Func* f);
+    Func* code_frame(StringView name, Type* ret, ListRef<Type*> ps, MachineCode&& c, Var* lsda, bool saves);
+    Func* gnu_half(const char* name, bool takes);
+    Var* gnu_lsda(bool saves);
+    Func* gnu_jump(const String& shape, Type* ret, ListRef<Type*> ps, usize stack, const char* reg);
+    Func* gnu_icall(const char* text, ListRef<Type*> ps);
+    bool lets_exceptions_out(const Func* f);
+    Func* gnu_entry(Func* f, usize k);
+    Func* gnu_entry_common();
+    Func* gnu_raise_as(Type* result);
+    Var* gnu_frames();
+    void gnu_raise(MachineCode& c, const char* at);
+    bool gnu_frame_table();
+    static void rename_std(LexResult& lx, usize from);
+    static void add_coroutines(LexResult& lx, usize from);
+    isize other_std_ns() const;
+    Type* other_std_type(StringView name, const char* header, SrcLoc loc);
+    int std_ordering_kind(const Type* t) const;
+    Expr* std_ordering_in(Expr* e);
+    bool own_library(const Entry* e) const;
+    Expr* std_handle(SrcLoc loc);
+    Func* library_builtin(StringView name, SrcLoc loc) {
+        if (name.starts_with("coro_")) return rt_func("__ftl_x_" + String(name));
+        // (the C function itself, also where the library's header put overloads beside it)
+        const auto c = ext().c_functions_.find(interner().intern(String(name)));
+        return c != ext().c_functions_.end() ? c->second : complex_function(name, loc);
+    }
+    Func* beside_library(Func* f, const Entry& was);
+    Expr* std_ordering_out(Expr* e, Type* as = nullptr);
     struct State : Ftlx::ProgramExt {
         UnorderedMap<const StructDef*, signed char> plain_copies_;
         UnorderedMap<Func*, Func*> rests_;
@@ -374,7 +418,7 @@ struct PluginParser : Parser {
         bool dynamic_started_ = false, thread_tls_ = false, no_libc_started_ = false;
         Func *main_ = nullptr, *begin_ = nullptr;
         UnorderedSet<const Func*> settled_;
-        UnorderedMap<u32, Func*> complex_functions_;
+        UnorderedMap<u32, Func*> complex_functions_, c_functions_;
         UnorderedSet<const void*> exported_;
         UnorderedSet<String> wanted_, offered_;
         UnorderedMap<const Func*, Pair<usize, usize>>
@@ -417,7 +461,7 @@ struct PluginParser : Parser {
         Vec<Pair<Var*, String>> gnu_infos_named_;  // their symbols
         usize gnu_infos_done_ = 0;
         bool gnu_name_done_ = false;
-        Func* gnu_bad_typeid_ = nullptr;
+        UnorderedMap<StringView, Func*> gnu_bad_;
         UnorderedMap<u32, u32> ns_tags_;  // namespace, function -> abi_tag
         UnorderedMap<const Func*, u32> fn_tags_;
         UnorderedMap<const StructDef*, u32> class_tags_;
@@ -449,6 +493,12 @@ struct PluginParser : Parser {
         UnorderedMap<const Func*, u32> labels_;  // functions declared with asm("name")
         UnorderedSet<const Func*> wrapped_;      // the program's declarations of what rt/system.c wraps
         bool gnu_expands_ = false;
+        Vec<Pair<usize, Func*>> outs_;
+        UnorderedMap<String, Func*> gnu_fns_, gnu_drops_;
+        Vec<CodeFrame> frames_;
+        usize frames_filled_ = 0;
+        Var* frame_table_ = nullptr;
+        Var* lsda_[2] = {};
     };
     State& ext() const { return prog_.plugin.as<State>(); }
 };
