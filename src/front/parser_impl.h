@@ -2122,8 +2122,10 @@ class Parser : TokenCursor, ParseState, SoftState {
         StructDef* owner;
         SrcLoc loc;
         const TemplateDef* def = nullptr;
+        bool failed = false;  // its initializer (pos is where it begins) has an error, which counts once the member is used
     };
     Vec<DeferredStaticInit> deferred_static_inits_;
+    void init_failed_static(const Var* v);
     Vec<StructDef*> basing_;
     StructDef* defining_argument(const StructDef* sd) const;
     void flush_static_inits(StructDef* owner);

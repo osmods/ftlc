@@ -1312,6 +1312,7 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
 #else
         && !(view_filter_ && !stack.back().rt && (stack.back().kind == EntryKind::Type || class_template_entry(stack.back()))
              && view_hides(stack.back().p))
+        && !(view_filter_ && kind == EntryKind::Template && stack.back().kind == kind && fn_name_hidden(sym, stack.back()))
 #endif
         && !(
             (kind == EntryKind::Type || kind == EntryKind::Template || kind == EntryKind::EnumConst)

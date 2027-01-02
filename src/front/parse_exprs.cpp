@@ -3025,8 +3025,13 @@ const Entry* Parser::udl_set_entry(u32 sym, const Entry* e, Expr* lit, bool char
     };
     bool str = lit->kind == ExprKind::Str || wide_len >= 0;
     int first = str ? 16 : char_lit ? 32 : lit->kind == ExprKind::Int ? 1 : 2, then = str ? 8 : char_lit ? 0 : 4 | 8;
+    if (forms(*e) & first) return e;
     Vec<Entry> set = directive_mates(sym, e);
-    if (set.empty() || forms(*e) & first) return e;
+    if (e->depth == 0)  // (std::literals: an inline namespace each for strings, durations, ...)
+        for (const Entry& o : table_[sym])
+            if (&o != e && !o.rt && o.depth == 0 && o.p != e->p && o.ns != e->ns && ns_effective(o.ns) == ns_effective(e->ns))
+                set.push_back(o);
+    if (set.empty()) return e;
     set.insert(set.begin(), *e);
     for (int w : {first, then})
         for (const Entry& x : set)
@@ -3082,7 +3087,7 @@ Expr* Parser::udl_suffix_slow(Expr* lit, SrcLoc loc, i64 wide_len) {
             Type* p0 = f->ty->params.size() > f->hidden ? f->ty->params[f->hidden] : nullptr;
             if (!p0 || fn_hidden(f)) continue;
             if (p0->kind == TypeKind::Ref && p0->copy_in) p0 = p0->base;
-            if (p0->kind == TypeKind::Ptr) raw = true;
+            if (p0->kind == TypeKind::Ptr) raw = raw || f->ty->params.size() - f->hidden == 1;
             else if (lit->kind == ExprKind::Int ? p0->is_integer() && p0->size == 8 && p0->is_unsigned()
                                                 : p0->is_float() || is_sf(p0))
                 cooked = true;
