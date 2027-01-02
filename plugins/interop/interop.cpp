@@ -35,6 +35,7 @@ using P = PluginParser;
 void topics() {
     Plugin::function_pointers.on = Ftlx::fn_addresses;
     Plugin::shared.on = Ftlx::dynamic_image;
+    Plugin::calls.on = Ftlx::fn_addresses || Ftlx::dyn.foreign();
 }
 
 constexpr Plugin::Hooks interop_hooks = {
@@ -66,7 +67,6 @@ constexpr Plugin::Hooks interop_hooks = {
         },
     },
     .calls = {
-        .on = true,
         .make = [](Parser& p, Func* f, Vec<Expr*>& args, SrcLoc loc) { return P::of(p).call_outside(f, args, loc); },
     },
     .function_pointers = {
