@@ -25,6 +25,7 @@ The examples below call it `ftlc-plugins`. Without the options on this page it c
 | `-nostdlib` | No C library and no startup code |
 | `-ffreestanding` | `__STDC_HOSTED__` is 0 |
 | `-fclass-tables` | C++ classes and exceptions that other files of FTLC's can use; on by itself where needed |
+| `-fabi=gnu` | C++ classes and names as g++ and clang have them |
 
 ## Function pointers
 
@@ -168,3 +169,38 @@ ftlc-plugins area.cpp ./libshape.so -o area && ./area     # 9, then Bad 7
 ```
 
 - All files must come from the same version of FTLC.
+
+## C++ of g++ and clang
+
+With `-fabi=gnu` the plugin follows the Itanium C++ ABI, as g++ and clang do: class layout, virtual tables, type information, pointers to members
+and the names of functions. Either side can call the other's functions, derive from its classes and override its virtual functions.
+
+```cpp
+// animal.h
+struct Animal { virtual const char* says() const; virtual ~Animal(); int legs = 4; };
+void hear(const Animal& a);
+```
+
+```cpp
+// animal.cpp
+#include <cstdio>
+#include "animal.h"
+const char* Animal::says() const { return "..."; }
+Animal::~Animal() {}
+void hear(const Animal& a) { std::printf("%s from %d legs\n", a.says(), a.legs); }
+```
+
+```cpp
+// duck.cpp
+#include "animal.h"
+struct Duck : Animal { Duck() { legs = 2; } const char* says() const override { return "quack"; } };
+int main() { hear(Duck()); }
+```
+
+```sh
+g++ -shared -fPIC animal.cpp -o libanimal.so
+ftlc-plugins -fabi=gnu --libc=system duck.cpp ./libanimal.so -o duck && ./duck     # quack from 2 legs
+```
+
+- All C++ files of a program need the same `-fabi`. `-fabi=ftlc` is the default.
+- Types of the C++ library (`std::string` and so on) can't cross, and an exception that leaves g++'s code ends the program.

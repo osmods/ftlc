@@ -45,7 +45,7 @@ Expr* PluginParser::fn_word(Func* f) {
 // (std::pair has some): it must have a copy or move constructor that isn't deleted, and those and the destructor must
 // be trivial.
 bool PluginParser::plain_copy(Type* t) {
-    if (!Ftlx::gnu || !t->is_struct() || !t->sd->complete)
+    if (!Ftlx::itanium || !t->is_struct() || !t->sd->complete)
         return trivially_copyable(t);  // (which doesn't look at the destructor)
     signed char& known = ext().plain_copies_[t->sd];
     if (known) return known > 0;
@@ -577,7 +577,7 @@ bool PluginParser::prepare_module() {
         deduce_ret_now(f);
         if (k >= ext().types_.size()) ext().types_.resize(k + 1, nullptr), ext().fns.resize(k + 1, nullptr);
         ext().types_[k] = f->ty;
-        if (i64 w = 0; Ftlx::gnu && gnu_member_slot(i64(k) + Ftlx::first_fn, w)) ext().member_slots[k] = w;
+        if (i64 w = 0; Ftlx::itanium && gnu_member_slot(i64(k) + Ftlx::first_fn, w)) ext().member_slots[k] = w;
         const bool entry = !ext().imports.contains(f) && needs_marshalling(f->ty, 0);
         ext().fns[k] = entry ? entry_stub(f) : lets_exceptions_out(f) ? gnu_entry(f, k) : f;
         changed = true;

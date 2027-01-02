@@ -135,7 +135,7 @@ bool PluginParser::put_type(Type* t, String& r) {
             if (!t->copy_in) r += t->rref ? "&&" : "&", cv(t->pcv);
             return put_type(t->base, r);
         case TypeKind::Array:
-            r += '[' + ( std::to_string(t->count)) + ']';
+            r += '[' + (is_expr(t->count) ? expr_key(t->count) : std::to_string(t->count)) + ']';
             return put_type(t->base, r);
         case TypeKind::Func:
             r += '(';
@@ -281,6 +281,7 @@ bool PluginParser::has_words(Type* t) {
 // exactly returns false.)
 bool PluginParser::put_dep(Type* t, String& r) {
     if (t->kind == TypeKind::TParam) return r += t->pack ? "(T" : "(t", r += std::to_string(t->count), r += ')', true;
+    if (is_expr(t->count)) return r += expr_key(t->count), true;
     if (const DepNode* n = t->dep(); n && n->op == DepOp::Member)
         return r += "typename ", put_type(n->qual, r) && (r += "::", r += interner().name(n->sym), true);
     if (!t->tmpl)
@@ -289,7 +290,8 @@ bool PluginParser::put_dep(Type* t, String& r) {
     else if (!put_template(t->tmpl, r)) return false;
     r += '<';
     for (Type* p : t->params)
-        if (p->kind == TypeKind::Void && p->copy_in) r += "(v" + ( std::to_string(p->count)) + "),";
+        if (p->kind == TypeKind::Void && p->copy_in)
+            r += "(v" + (is_expr(p->count) ? expr_key(p->count) : std::to_string(p->count)) + "),";
         else if (!put_type(p, r)) return false;
         else r += ',';
     return r += '>', true;

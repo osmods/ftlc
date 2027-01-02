@@ -49,18 +49,22 @@ Var* PluginParser::class_table(Type* c, u32 word) {
         if (t.c->sd == c->sd && t.word == word && t.node < 0) return t.g;
     Var* g = new_global("__ftlx_table<" + type_key(c) + ">+" + std::to_string(word), array(long_type, 1));
     g->has_init = g->referenced = true;
-    ext().tables_.push_back({c, word, g});
+    ext().tables_.push_back({.c = c, .g = g, .word = word});
     return g;
 }
 
 Pair<Var*, i64> PluginParser::word_table(Type* c, u32 word) {
-    return {class_table(c, word), 0};
+    if (!Ftlx::itanium) return {class_table(c, word), 0};
+    const TableGroup& t = gnu_group(c);
+    for (usize i = 0; i < t.parts.size(); ++i)
+        if (t.parts[i].word == word) return {t.g, t.first[i]};
+    fatal(SrcLoc{}, "internal: '{}' has no table for the word at {}", Types::display(c), word);
 }
 
 // The word an object of class c gets: its number while constants are evaluated, else the table's address.
 Expr* PluginParser::store_words(Type* c, Expr* obj) {
     SrcLoc loc{};
-    if (Ftlx::gnu && !c->sd->vbases.empty()) return gnu_store(c, obj);
+    if (Ftlx::itanium && !c->sd->vbases.empty()) return gnu_store(c, obj);
     auto word = [&](Expr* at, u32 k, Expr* table) {
         Expr* v = cond_of({long_type, call(rt("__builtin_is_constant_evaluated"), {}, loc),
                               int_lit(word_class_id(c, k), long_type), table},
@@ -118,9 +122,9 @@ Func* PluginParser::slot_target(const ClassTable& t, Func* f, SlotTarget* out) {
     const i64 delta = i64(oi) - i64(of);
     SlotTarget one{{t.c, impl, of, oi}, delta};
     if (out) *out = one;
-    if (!delta && (same_type(impl->ty->base, f->ty->base) || (Ftlx::gnu && !gnu_moves(impl, f)))) return impl;
+    if (!delta && (same_type(impl->ty->base, f->ty->base) || (Ftlx::itanium && !gnu_moves(impl, f)))) return impl;
     return adjuster("__ftlx_adjust<" + String(interner().name(t.g->name)) + ","
-            + (Ftlx::gnu ? std::to_string(t.word) + "," : "") + String(interner().name(f->name)) + ","
+            + (Ftlx::itanium ? std::to_string(t.word) + "," : "") + String(interner().name(f->name)) + ","
             + std::to_string(f->vslot) + ">",
         f, one);
 }
@@ -152,9 +156,9 @@ void PluginParser::data_words(Var* g, const Vec<TableWord>& w) {
 void PluginParser::put_typeid(Var* g, u32 at, Type* t) {
     if (const Entry* e = std_entry(interner().intern("type_info"));
         e && e->kind == EntryKind::Type && static_cast<Type*>(e->p)->sd->complete) {
-        Var* v = Ftlx::gnu ? gnu_type_info(t) : typeid_object(t, SrcLoc{})->var;
+        Var* v = Ftlx::itanium ? gnu_type_info(t) : typeid_object(t, SrcLoc{})->var;
         v->referenced = true;
-        g->relocs().push_back({at, -1, v, Ftlx::gnu && !Ftlx::gnu_std ? 8 : 0});
+        g->relocs().push_back({at, -1, v, Ftlx::itanium && !Ftlx::gnu_std ? 8 : 0});
     }
 }
 

@@ -498,7 +498,7 @@ bool PluginParser::dynamic() {
             changed = true;
         }
     }
-    if (Ftlx::gnu && cxx()) changed |= gnu_classes();
+    if (Ftlx::itanium && cxx()) changed |= gnu_classes();
     if (Ftlx::dyn.export_all && !Ftlx::dyn.shared && !Ftlx::dyn.system)
         for (Var* v : ext().rt_vars_)
             if (String n = library_symbol(interner().name(v->name)); can_change(v) && ext().wanted_.insert(n).second) {
@@ -512,6 +512,10 @@ bool PluginParser::dynamic() {
             continue;
         String n(interner().name(v->name));
         // (std::string s; is _Z1sB5cxx11)
+        // (std::string s; is _Z1sB5cxx11)
+        if (Ftlx::itanium && !ext().ns_tags_.empty() && !extern_c_vars_.contains(v->name))
+            if (const String tags = gnu_tags(v->ty, nullptr, 0, nullptr); !tags.empty())
+                n = "_Z" + std::to_string(n.size()) + n + tags;
         if (v->weak_undef && Ftlx::dyn.shared && v->referenced)
             v->weak_undef = false, v->undefined = true, x.optional.insert(n);
         if (v->undefined) {

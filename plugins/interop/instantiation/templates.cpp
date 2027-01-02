@@ -63,7 +63,7 @@ Func* PluginParser::instantiated(Func* f) {
 bool PluginParser::instantiates(Func* m) {
     if (ext().specials_.contains(m)) return false;
     if (!m->in_class) instantiated(m);
-    else if (Ftlx::gnu && !in_runtime() && !m->tmpl_inst && !m->implicit && !m->req_unsat && !m->is_pure
+    else if (Ftlx::itanium && !in_runtime() && !m->tmpl_inst && !m->implicit && !m->req_unsat && !m->is_pure
         && deferred_constraint_holds(m)) {
         ext().instantiates_ = true;
         instantiated(m);  // (after 'extern template' g++ calls also those that are defined in the class)

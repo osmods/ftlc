@@ -10,12 +10,12 @@ namespace {
 
 // (The two forms of classes, -fabi=gnu and -fabi=ftlc, don't fit together: their names differ, so nothing of one is
 // taken for the other's.)
-static String form_suffix() { return String("@") + ftlc_public_version + (Ftlx::gnu ? "-gnu" : ""); }
+static String form_suffix() { return String("@") + ftlc_public_version + (Ftlx::itanium ? "-gnu" : ""); }
 static String versioned(String s) { return s + form_suffix(); }
 
 // The name other files know a C++ function by; empty if it is this file's own.
 String PluginParser::cxx_name(Func* f, bool library) {
-    if (Ftlx::gnu && cxx() && !f->link) {
+    if (Ftlx::itanium && cxx() && !f->link) {
         String s = gnu_symbol(f);
         // Clang has no whole-object constructor of an abstract class.
         if (String twin = offers(s) ? String() : gnu_twin(f); !twin.empty() && offers(twin)) return twin;
@@ -43,7 +43,7 @@ bool PluginParser::is_exported(const String& name) const {
 // same one of each module whose thread-locals this one uses.
 static String touch_name(const String& name) {
     // G++ calls it before each use too, if there is one.
-    if (Ftlx::gnu && !name.contains('@'))
+    if (Ftlx::itanium && !name.contains('@'))
         return "_ZTH" + (name.starts_with("_Z") ? name.substr(2) : std::to_string(name.size()) + name);
     return name.substr(0, name.find('@')) + ".touch" + form_suffix();
 }
@@ -116,7 +116,7 @@ bool PluginParser::cxx_variables() {
         if (!v->undefined) ext().settled_vars_.insert(v);
         String n;
         if (ext().user_vars_.contains(v) || (v->undefined && !v->referenced) || !put_var(v, n)) continue;
-        const String symbol = Ftlx::gnu ? gnu_symbol(v) : String();
+        const String symbol = Ftlx::itanium ? gnu_symbol(v) : String();
         const bool defined = !v->undefined;
         bool hidden = false;
         if (auto ns = ext().var_ns_.find(v); Ftlx::dyn.shared && defined && ns != ext().var_ns_.end()) {
@@ -136,7 +136,7 @@ bool PluginParser::cxx_variables() {
         if (!s.fn || !s.var || s.var->tls || !everywhere(s.fn) || !s.fn->body) continue;
         String f = linking_name(s.fn, true);
         if (f.empty()) continue;
-        if (String symbol = Ftlx::gnu ? gnu_local(s.fn, s.name, s.var) : String(); !symbol.empty()) {
+        if (String symbol = Ftlx::itanium ? gnu_local(s.fn, s.name, s.var) : String(); !symbol.empty()) {
             changed |= share_variable(s.var, "_Z" + symbol);  // (its guard: gnu_static)
             continue;
         }
@@ -147,7 +147,7 @@ bool PluginParser::cxx_variables() {
             it != ext().by_name_.end())
             changed |= share_variable(it->second, n + ".guard");
     }
-    if (Ftlx::gnu) changed |= gnu_shares();
+    if (Ftlx::itanium) changed |= gnu_shares();
     // typeid compares addresses.
     for (auto& [v, t] : ext().typeids_)
         if (String n = "typeid "; put_type(t, n)) changed |= share_variable(v, versioned(n));
@@ -162,6 +162,10 @@ bool PluginParser::cxx_variables() {
         vb_skip_flag_var_->referenced = true;
         ext().plain_tls.insert(vb_skip_flag_var_);
         changed |= share_variable(vb_skip_flag_var_, versioned(String(interner().name(vb_skip_flag_var_->name))));
+    }
+    if (Var* next = ext().vtt_next_) {
+        ext().plain_tls.insert(next);
+        changed |= share_variable(next, versioned(String(interner().name(next->name))));
     }
     return changed;
 }
@@ -218,7 +222,7 @@ void PluginParser::once_list(Vec<Stmt*>& from, bool tls) {
         Var* d = new_global(String(interner().name(v->name)) + ".once", long_type);
         d->referenced = d->written = true;
         d->tls = tls;
-        const String symbol = Ftlx::gnu && !tls ? gnu_symbol(v) : String();
+        const String symbol = Ftlx::itanium ? gnu_symbol(v) : String();
         if (!symbol.empty())
             share_variable(
                 d, "_ZGV" + (symbol.starts_with("_Z") ? symbol.substr(2) : std::to_string(symbol.size()) + symbol));

@@ -27,6 +27,12 @@
 //   classes/finish.cpp                       What asked for a class's number reads its table; also in static data.
 //   callables/callables.cpp                  std::function across files.
 //   exceptions/exceptions.cpp                Exceptions across files: a record for each type that is thrown.
+//   abi/type_info.cpp                        type_info, typeid and dynamic_cast as g++ has them.
+//   abi/tables.cpp                           g++'s tables of classes: virtual bases, thunks, VTTs, places in an object.
+//   abi/symbols.cpp                          g++'s symbols of functions and variables.
+//   member_pointers/member_pointers.cpp      Pointers to members in g++'s form.
+//   float128/float128.cpp                    __float128 as a type of its own beside _Float128.
+//   exact_words/signature.cpp                A function template's declaration word by word, for the symbols.
 //   rt/                                      What is added to FTLC's C runtime.
 
 #include "interop/interop.h"
@@ -47,6 +53,12 @@
 #include "interop/exceptions/exceptions.cpp"
 #include "interop/callables/callables.cpp"
 #include "interop/classes/finish.cpp"
+#include "interop/abi/type_info.cpp"
+#include "interop/member_pointers/member_pointers.cpp"
+#include "interop/abi/tables.cpp"
+#include "interop/float128/float128.cpp"
+#include "interop/abi/symbols.cpp"
+#include "interop/exact_words/signature.cpp"
 #include "interop/shared/lower.cpp"
 #include "interop/shared/elf.cpp"
 #include "interop/driver/driver.cpp"
@@ -63,6 +75,7 @@ void topics() {
     Plugin::calls.on = Ftlx::fn_addresses || Ftlx::dyn.foreign();
     Plugin::names.on = Plugin::instantiation.on = Plugin::classes.on = Plugin::callables.on = Plugin::exceptions.on =
         Ftlx::class_tables;
+    Plugin::abi.on = Plugin::member_pointers.on = Plugin::float128.on = Ftlx::itanium;
     Plugin::library.on = Plugin::library.c_only = Ftlx::dyn.system;
 }
 
@@ -85,6 +98,13 @@ constexpr Plugin::Hooks interop_hooks = {
         .tokens = [](LexResult& lx, usize from, bool cxx) {
             P::visibility(lx, from, cxx);
             one_c_library(lx);
+        },
+        .attribute = [](const LexResult& lx, StringView name, usize at) -> u32 {
+            return Ftlx::itanium && (name == "abi_tag" || name == "__abi_tag__") ? P::abi_tag(lx, at) : 0;
+        },
+        .attributed = [](Parser& p, const Func* f, const StructDef* sd, u32 ns, u32 v) {
+            P::State& s = P::of(p).ext();
+            (f ? s.fn_tags_[f] : sd ? s.class_tags_[sd] : s.ns_tags_[ns]) = v - 1;
         },
     },
     .whole = {
@@ -133,8 +153,8 @@ constexpr Plugin::Hooks interop_hooks = {
         .next_argument = [](Parser& p, Expr* ap, Type* t, i64 step, SrcLoc loc) {
             return P::of(p).va_next(ap, t, step, loc);
         },
-        .address = [](IR::Lowerer& l, i64 id, const Type*) {
-            return static_cast<IR::PluginLowerer&>(l).function_addr(id);
+        .address = [](IR::Lowerer& l, i64 id, const Type* t) {
+            return static_cast<IR::PluginLowerer&>(l).function_addr(id, t);
         },
         .constant_load = IR::address_load,
         .position = [](const IR::Module& m, i64 id) -> i64 {
@@ -209,6 +229,53 @@ constexpr Plugin::Hooks interop_hooks = {
         .current = [](Parser& p) { P::of(p).exc_current(); },
         .finish = [](Parser& p) { P::of(p).exc_finish(); },
     },
+    .abi = {
+        .place_virtual_bases = [](Parser& p, Type* t, u32& align, u32 as, u32 empties) {
+            return P::of(p).gnu_vbases(t, align, as, empties);
+        },
+        .primary_base = [](Parser& p, Type* t) { return P::of(p).primary_class(t).first; },
+        .new_slot = [](Parser& p, Func* m, Func* v) { return P::of(p).gnu_moves(m, v); },
+        .virtual_base = [](Parser& p, Expr* obj, const VBase& v) { return P::of(p).gnu_vbase(obj, v); },
+        .pass_tables = [](Parser& p, Type* base, Expr* arg) { return P::of(p).gnu_pass(base, arg); },
+        .enter_tables = [](Parser& p, Type* cls, Expr* self, Var* sub) { return P::of(p).gnu_enter(cls, self, sub); },
+        .part = [](Parser& p, const Var* v, Expr* obj) { P::of(p).ext().parts_[v] = obj; },
+        .adjusted_this = [](Parser& p, Var* v, SrcLoc loc) { return P::of(p).gnu_adjusted(v, loc); },
+        .caught_base = [](Parser& p, Var* v, Var* code, SrcLoc loc) { return P::of(p).gnu_caught(v, code, loc); },
+        .type_id = [](Parser& p, Type* t, Type* as, SrcLoc loc) { return P::of(p).gnu_typeid(t, as, loc); },
+        .delete_object = [](Parser& p, Type* t, Var* v, Expr* usual, SrcLoc loc) {
+            return P::of(p).gnu_delete(t, v, usual, loc);
+        },
+        .static_guard = [](Parser& p, u32 name, Var* v, Var* guard, Expr* init, Expr* done, SrcLoc loc) {
+            return P::of(p).gnu_static(name, v, guard, init, done, loc);
+        },
+        .labelled = [](Parser& p, const Func* f, u32 label) { P::of(p).ext().labels_[f] = label; },
+    },
+    .member_pointers = {
+        .inside = [](Parser& p, Type* t) { return P::of(p).gnu_has_member(t); },
+        .nulls = [](Parser& p, Expr* obj) { return P::of(p).gnu_nulls(obj); },
+        .put = [](Parser& p, Var* in, u32 offset, const Expr* e) { P::of(p).gnu_member_data(in, offset, e); },
+        .call = [](Parser& p, Expr* bound, Type* t) { P::of(p).gnu_member_call(bound, t); },
+        .cast = [](Parser& p, Expr* e, Type* to, i64 delta) { return P::of(p).gnu_member_cast(e, to, delta); },
+        .load = [](IR::Lowerer& l, const Type* t, IR::Inst* a, u8 tb, bool vol) {
+            return static_cast<IR::PluginLowerer&>(l).load_gnu(t, a, tb, vol);
+        },
+        .store = [](IR::Lowerer& l, const Type* t, IR::Inst* a, IR::Inst* v, u8 tb, bool vol) {
+            static_cast<IR::PluginLowerer&>(l).store_gnu(t, a, v, tb, vol);
+        },
+        .set_null = [](IR::Lowerer& l, IR::Inst* a, const Type* t) {
+            static_cast<IR::PluginLowerer&>(l).null_members(a, t);
+        },
+    },
+    .exact_words = {
+        .lost = [](Parser&) { Ftlx::inexact = true; },
+        .decltype_ = [](Parser& p) { return P::of(p).note_decltype(); },
+        .array_size = [](Parser& p, i64& n) { return P::of(p).note_size(n); },
+        .argument = [](Parser& p, Vec<TArg>& args, bool type_param) { return P::of(p).note_value(args, type_param); },
+        .auto_ = [](Parser& p, const Type* t, u8 cv, bool decltype_auto) {
+            return P::of(p).note_auto(t, cv, decltype_auto);
+        },
+        .constraints = [](Parser& p, TemplateDef* td) { P::of(p).note_constraints(td); },
+    },
     .library = {
         .unit = [](bool cxx, bool, Vec<String>*, String& macros) { system_unit(cxx, macros); },
         .predefined = [](Preprocessor&) {},
@@ -234,6 +301,10 @@ constexpr Plugin::Hooks interop_hooks = {
         .function = [](Parser& p, StringView name, const Vec<Expr*>& args) {
             return P::of(p).complex_runtime(name, args);
         },
+    },
+    .float128 = {
+        .type = [](Parser& p) { return P::of(p).float128_type(); },
+        .retyped = [](Parser& p, Expr* e, Type* t) { return P::of(p).with_type(e, t); },
     },
 };
 

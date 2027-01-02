@@ -18,7 +18,7 @@ void PluginParser::finish_tables() {
         DynamicCastOffset d = dynamic_cast_offsets_[i];
         if (d.f->body) continue;
         Override in_f(fn_, d.f);
-        if (Ftlx::gnu) {
+        if (Ftlx::itanium) {
             d.f->locals.resize(d.f->params.size());
             if (d.target) returns(d.f, gnu_cast(d.from, d.target, d.f->params[1]));
             else
@@ -42,13 +42,13 @@ void PluginParser::finish_tables() {
             Override in_f(fn_, f);
             // G++: ::delete gets the static size.
             returns(f,
-                Ftlx::gnu ? int_lit(t->size, ulong_type)
-                          : cast(entry_of(var_ref(f->params[0], loc), TabSize), ulong_type));
+                Ftlx::itanium ? int_lit(t->size, ulong_type)
+                              : cast(entry_of(var_ref(f->params[0], loc), TabSize), ulong_type));
         }
     for (int destroying = 0; destroying < 2; ++destroying)
         for (auto& [t, f] : destroying ? ddel_funcs_ : mdel_funcs_) {
             if (f->body) continue;
-            if (Ftlx::gnu) {  // (only for ::delete: gnu_delete)
+            if (Ftlx::itanium) {  // (only for ::delete: gnu_delete)
                 Override in_f(fn_, f);
                 returns(f, int_lit(0, int_type));
                 continue;
@@ -71,8 +71,8 @@ void PluginParser::finish_tables() {
         }
     if (dyn_typeid_ && !dyn_typeid_->body) {
         Override in_f(fn_, dyn_typeid_);
-        Expr* info = entry_of(var_ref(dyn_typeid_->params[0], loc), Ftlx::gnu ? i64(GnuType) : i64(TabType));
-        if (Ftlx::gnu && !Ftlx::gnu_std)
+        Expr* info = entry_of(var_ref(dyn_typeid_->params[0], loc), Ftlx::itanium ? i64(GnuType) : i64(TabType));
+        if (Ftlx::itanium && !Ftlx::gnu_std)
             info = bin(ExprKind::Add, long_type, info, int_lit(8, long_type));  // (gnu_typeid)
         returns(dyn_typeid_, cast(info, dyn_typeid_->ty->base));
     }
@@ -84,7 +84,7 @@ void PluginParser::finish_tables() {
         Expr* table =
             member(un(ExprKind::Deref, f->cls, var_node(self, self->ty, loc)), f->cls->sd->cid_offset, long_type);
         d->attrs &= u16(~(FnAttr::Pure | FnAttr::Const));
-        call_address(d, d->ty, d->params.size(), entry_of(table, Ftlx::gnu ? gnu_slot(f) : TabFirst + f->vslot));
+        call_address(d, d->ty, d->params.size(), entry_of(table, Ftlx::itanium ? gnu_slot(f) : TabFirst + f->vslot));
     }
     // Objects made at compile time need the tables of their classes.
     for (; ext().scanned_ < prog_.globals.size(); ++ext().scanned_) image_classes(prog_.globals[ext().scanned_], false);
@@ -136,7 +136,7 @@ bool PluginParser::image_classes(Var* g, bool write) {
 void PluginParser::finish_classes() {
     if (!Ftlx::class_tables) return;
     for (usize i = 0; i < prog_.globals.size(); ++i) image_classes(prog_.globals[i], true);
-    for (usize i = 0; Ftlx::gnu && i < prog_.globals.size(); ++i) gnu_image(prog_.globals[i]);
+    for (usize i = 0; Ftlx::itanium && i < prog_.globals.size(); ++i) gnu_image(prog_.globals[i]);
 }
 
 }

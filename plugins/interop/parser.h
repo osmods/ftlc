@@ -115,30 +115,13 @@ struct PluginParser : Parser {
     Expr* complex_make(Type* t, Expr* re, Expr* im, SrcLoc loc);
     Expr* to_complex(Expr* e, Type* t);
     StringView complex_runtime(StringView name, const Vec<Expr*>& args);
-    static String gnu_symbol(const void*) { return {}; }
-    static bool gnu_shares() { return false; }
-    static String gnu_local(const Func*, u32, const Var*) { return {}; }
-    static bool gnu_moves(const Func*, const Func*) { return false; }
-    static Expr* gnu_store(Type*, Expr* obj) { return obj; }
-    static Var* gnu_type_info(Type*) { return nullptr; }
-    static bool gnu_fill_next() { return false; }
-    static Expr* gnu_cast(Type*, Type*, Var*) { return nullptr; }
-    static i64 gnu_slot(const Func*) { return 0; }
-    static void gnu_image(Var*) {}
-    static String gnu_twin(const Func*) { return {}; }
-    static void other_form(const Func*) {}
-    static bool is_split(const Func*) { return false; }
-    static Func* gnu_part(Func* f) { return f; }
-    static void gnu_import_split(const Func*) {}
-    static bool gnu_classes() { return false; }
-    static bool gnu_member_slot(i64, i64&) { return false; }
     static bool lets_exceptions_out(const Func*) { return false; }
     static bool gnu_frame_table() { return false; }
     static Func* gnu_entry(Func* f, usize) { return f; }
     static Func* gnu_entry_common() { return nullptr; }
     // C++ across files: classes/tables.cpp.
     // The last three: -fabi=gnu, a class with virtual bases.
-    struct ClassTable { Type* c; u32 word; Var* g; i32 node = -1; Type* whole = nullptr; u32 base = 0; };
+    struct ClassTable { Type* c; Var* g; Type* whole = nullptr; u32 word = 0; i32 node = -1; u32 base = 0; };
     // Vcall: also what the class table has that many bytes before the first slot.
     struct SlotTarget : Plugin::Overrider { i64 delta = 0, vcall = 0; };
     struct ThrownType { Type* t; Var* g; };
@@ -229,7 +212,149 @@ struct PluginParser : Parser {
     bool put_dep(Type* t, String& r);
     Expr* call_with_args(Func* to, const Vec<Expr*>& args);
     Func* adjuster(const String& name, Func* f, const SlotTarget& one);
-    static Vec<TableWord> gnu_words_virtual(const ClassTable&) { return {}; }
+    Var* gnu_outside(const String& symbol);
+    Var* gnu_type(Type* c);
+    Var* gnu_type_info(Type* t);
+    Expr* gnu_typeid(Type* t, Type* as, SrcLoc loc);
+    Expr* gnu_bad_typeid(SrcLoc loc);
+    Expr* gnu_cast(Type* from, Type* to, Var* p);
+    void gnu_member_call(Expr* b, Type* mt);
+    Expr* gnu_member_cast(Expr* e, Type* to, i64 delta);
+    void gnu_member_data(Var* g, u32 off, const Expr* e);
+    bool gnu_member_slot(i64 id, i64& word);
+    bool gnu_has_member(Type* t);
+    Expr* gnu_nulls(Expr* obj);
+    void gnu_image(Var* g);
+    // C++ symbols as g++ has them (abi/symbols.cpp).
+    struct GnuSymbol {
+        String r;
+        Vec<String> seen;
+        Vec<u32> tags;
+    };  // (tags: abi_tag names of the namespaces that r mentions)
+    Type* float128_type();
+    Expr* with_type(Expr* e, Type* t);
+    u32 class_tag(StructDef* sd, TemplateDef* td);
+    static u32 abi_tag(const LexResult& lx, usize at);
+    String gnu_tags(Type* of, StructDef* outer, u32 ns, const Func* f);
+    bool gnu_ns(u32 ns, GnuSymbol& o);
+    bool gnu_scope(StructDef* outer, u32 ns, GnuSymbol& o);
+    bool gnu_nested(StructDef* outer, u32 ns) const;
+    static const char* gnu_std_class(StructDef* sd);
+    bool gnu_class_name(StructDef* sd, GnuSymbol& o);
+    bool gnu_class(StructDef* sd, GnuSymbol& o);
+    bool gnu_enum(const Type* t, const EnumDef& d, GnuSymbol& o);
+    bool gnu_arg(const TArg& a, GnuSymbol& o);
+    bool gnu_symbol_type(Type* t, GnuSymbol& o);
+    bool gnu_own_name(Func* f, char part, GnuSymbol& o);
+    String gnu_symbol(Func* f,
+        char part = '1');  // of a constructor or destructor: '1' of a whole object, '2' of a part, '0' and frees it
+    String gnu_symbol(Var* v);
+    String gnu_twin(Func* f);
+    void other_form(Func* f);
+    i64 gnu_slot(const Func* f);
+    // Virtual bases (abi/tables.cpp).
+    struct BaseNode { Type* t; i32 up; u32 off; bool virt, lost; i32 claimed; u32 paths; };
+    struct WordBefore {
+        Type* v;
+        Func* f;
+        Type* in = nullptr;
+        u32 off = 0;
+    };  // (f's class is in the virtual base 'in', at off)
+    struct VttWord { Type* a; u32 base; i32 node; };
+    struct VttPart { Type* t; u32 off; usize at; };
+    struct VttForm { Vec<VttWord> words; Vec<VttPart> parts; Vec<Pair<i32, usize>> second; };
+    Vec<BaseNode> base_nodes(Type* c, bool own);
+    Pair<Type*, bool> primary_class(Type* c);
+    bool nearly_empty(Type* c);
+    void words_before_slots(Type* c, bool virt, Vec<WordBefore>& out);
+    void vcalls(Type* c, Type* in, u32 off, Vec<WordBefore>& out);
+    struct SlotRoot { i32 root, first; bool unused; };
+    SlotRoot slot_root(const Vec<BaseNode>& ns, i32 i, usize slot, const std::function<i64(usize)>& at);
+    u32 gnu_vbases(Type* st, u32& align, u32 align_as, u32 empties);
+    bool gnu_moves(Func* m, Func* v);
+    i64 base_place(const Vec<BaseNode>& ns, usize i, Type* whole, u32 base);
+    i32 node_at(const Vec<BaseNode>& ns, Type* t, u32 off);
+    usize gnu_owner(const Vec<BaseNode>& ns, usize i, Type* whole, u32 base);
+    Pair<Var*, i64> gnu_table(Type* c, i32 node, Type* whole, u32 base);
+    Vec<TableWord> gnu_words_virtual(const ClassTable& t);
+    // All tables of a class are one variable, as in g++'s _ZTV symbol: parts in order, first: where the slots of each
+    // begin, in bytes.
+    struct TableGroup { Type* c; Var* g; Vec<ClassTable> parts; Vec<i64> first; };
+    const TableGroup& gnu_group(Type* c);
+    void gnu_fill_group(usize k);
+    bool gnu_fill_next() {
+        return ext().groups_filled_ < ext().groups_.size() && (gnu_fill_group(ext().groups_filled_++), true);
+    }
+    // What of a class other files call by name (abi/symbols.cpp).
+    struct SharedName { const char* what; Type* c; Var* g; };
+    bool gnu_offer(const String& name, Func* f, bool weak);
+    bool gnu_shares();
+    bool gnu_classes();
+    void gnu_vthunks(Type* c);
+    struct ThunkParts { Func* f; SlotTarget one; Func *slot, *deleter; i64 nv, vcall; };
+    void gnu_thunk(const ThunkParts& x);
+    void gnu_thunk(const ClassTable& t, Func* f, const SlotTarget& one, Func* slot, Func* deleter, i64 nv, i64 vcall);
+    // Static variables of inline functions: g++'s guard beside ftlc's own.
+    String gnu_local(Func* f, u32 name, const Var* v);
+    Expr* gnu_static(u32 name, Var* v, Var* guard, Expr* init, Expr* done, SrcLoc loc);
+    bool is_split(const Func* f) const;
+    // exact_words/signature.cpp
+    struct ExprPiece {
+        String text;
+        u32 ns = 0;
+        Type* type = nullptr;
+        Vec<TArg> args;
+        bool with = false;  // <args>
+    };
+    struct TemplateSignature {
+        Type* type = nullptr;
+        Vec<i64> of_param;
+        i64 head = 0, trailing = 0;
+    };
+    template <class Args> bool gnu_args(const Args& args, GnuSymbol& o, const TemplateSignature* s = nullptr);
+    static constexpr i64 expr_base = dependent_value_mark - 1;
+    static bool is_expr(i64 n) { return n <= expr_base && n > expr_base - 0x100000; }
+    Type* named_type();
+    bool not_in_declaration(usize to);
+    Type* note_auto(const Type* declared, u8 cv, bool decltype_auto);
+    Vec<ExprPiece> not_understood();
+    bool mentions(usize from, usize to);
+    int param_number(u32 sym);
+    Vec<ExprPiece> read_list(Tok end);
+    Vec<ExprPiece> read_primary();
+    Vec<ExprPiece> read_postfix();
+    Vec<ExprPiece> read_unary();
+    Vec<ExprPiece> read_binary(int least);
+    Vec<ExprPiece> read_ternary();
+    Vec<ExprPiece> read_comma();
+    Vec<ExprPiece> read_concept(bool of_param);
+    i64 keep_expr(Vec<ExprPiece>&& s);
+    bool note_size(i64& n);
+    bool note_value(Vec<TArg>& v, bool type_param);
+    Type* note_decltype();
+    void note_constraints(TemplateDef* td);
+    const TemplateSignature* template_signature(TemplateDef* td);
+    bool gnu_expr(i64 id, GnuSymbol& o);
+    String expr_key(i64 id);
+    bool gnu_dep_name(Type* t, const String& key, GnuSymbol& o);
+    bool gnu_dep(Type* t, GnuSymbol& o);
+    bool gnu_template(TemplateDef* td, GnuSymbol& o);
+    const TemplateSignature* gnu_pattern(const Func* f);
+    Func* gnu_part(Func* f);
+    void gnu_import_split(Func* f);
+    Expr* gnu_adjusted(Var* p, SrcLoc loc);
+    const VttForm& vtt_form(Type* c);
+    Var* vtt_var(Type* c);
+    Var* vtt_next();
+    Expr* vtt_address(Type* c, Expr* obj);
+    Expr* gnu_enter(Type* cls, Expr* self, Var* sub);
+    Expr* gnu_pass(Type* base, Expr* arg);
+    Expr* gnu_vbase(Expr* obj, const VBase& v);
+    Expr* gnu_caught(Var* p, Var* code, SrcLoc loc);
+    Expr* gnu_store(Type* c, Expr* obj);
+    Func* gnu_deleter(const ClassTable& t, u32 at);
+    Vec<TableWord> gnu_words(const ClassTable& t);
+    Expr* gnu_delete(Type* t, Var* p, Expr* old, SrcLoc loc);
     struct State : Ftlx::ProgramExt {
         UnorderedMap<const StructDef*, signed char> plain_copies_;
         UnorderedMap<Func*, Func*> rests_;
@@ -285,7 +410,45 @@ struct PluginParser : Parser {
         Var* std_only_ = nullptr;
         Func* std_init_ = nullptr;
         Func* aside_ = nullptr;
-        UnorderedSet<const Func*> wrapped_;  // the declarations of what rt/system.c wraps
+        UnorderedMap<String, Var*> gnu_vars_;
+        std::map<StructDef*, Var*> gnu_types_;  // (its places stay when others are added)
+        Func* gnu_cast_ = nullptr;
+        std::map<String, Var*> gnu_infos_;
+        Vec<Pair<Var*, String>> gnu_infos_named_;  // their symbols
+        usize gnu_infos_done_ = 0;
+        bool gnu_name_done_ = false;
+        Func* gnu_bad_typeid_ = nullptr;
+        UnorderedMap<u32, u32> ns_tags_;  // namespace, function -> abi_tag
+        UnorderedMap<const Func*, u32> fn_tags_;
+        UnorderedMap<const StructDef*, u32> class_tags_;
+        std::map<StructDef*, Pair<Type*, bool>> primaries_;
+        std::map<StructDef*, VttForm> vtt_forms_;
+        std::map<StructDef*, Var*> vtt_vars_;
+        std::map<const Func*, Pair<Var*, Var*>>
+            vtts_;  // constructors, destructors: 'this', where the addresses of its tables are
+        std::map<const Var*, Expr*> parts_;  // the object a pointer was made from
+        Var* vtt_next_ = nullptr;
+        std::deque<TableGroup> groups_;
+        std::map<StructDef*, usize> group_of_;
+        usize groups_filled_ = 0;
+        std::set<const Func*> gnu_seen_;
+        std::set<String> gnu_thunks_;
+        Vec<SharedName> gnu_shared_;  // by which every file has the same: tables, VTTs, type_info
+        usize gnu_shared_done_ = 0;
+        std::set<StructDef*> gnu_vthunks_done_;
+        Vec<ThunkParts> gnu_pending_;
+        usize gnu_pending_done_ = 0;
+        Vec<Pair<Var*, String>> gnu_guards_;
+        usize gnu_guards_done_ = 0;
+        Func* gnu_guard_[2] = {};
+        bool no_gt_ = false, deeper_ = false;
+        usize first_ = 0, last_ = 0;
+        std::deque<Vec<ExprPiece>> exprs_;
+        std::map<const TemplateDef*, TemplateSignature> signatures_;
+        Type* gnu_in_pattern_ = nullptr;
+        UnorderedMap<const Func*, u32> labels_;  // functions declared with asm("name")
+        UnorderedSet<const Func*> wrapped_;      // the program's declarations of what rt/system.c wraps
+        bool gnu_expands_ = false;
     };
     State& ext() const { return prog_.plugin.as<State>(); }
 };

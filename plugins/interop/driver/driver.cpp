@@ -5,6 +5,7 @@
 //   libX.so[.N], -lX          link against a shared library
 //   --libc=system, --own=...  the system's C library, and what of it stays FTLC's; -nostdlib  none
 //   -fclass-tables            C++ classes, exceptions and names across files (on where libraries need it)
+//   -fabi=gnu                 classes and names as g++ and clang have them
 //   -rdynamic                 with one of the above: export the program's functions and the C runtime's
 #include "interop/shared/elf.cpp"
 
@@ -36,6 +37,8 @@ bool interop_option(Options& o, int, char** argv, int& i) {
     if (a == "-freal-function-pointers" || a == "-fno-real-function-pointers")
         return o.link.fn_addresses = a[2] == 'r', true;
     if (a == "-fclass-tables" || a == "-fno-class-tables") return link_args.tables = a[2] == 'c', true;
+    if (a == "-fabi=gnu" || a == "-fabi=ftlc") return Ftl::Ftlx::itanium = a.ends_with("gnu"), true;
+    if (a.starts_with("-fabi=")) Ftl::fatal("%s: the choices are -fabi=ftlc (the default) and -fabi=gnu", a.data());
     return dyn_option(o, a) || libc_option(o, a);
 }
 
@@ -78,7 +81,7 @@ void link_inputs(Options& o) {
         return false;
     });
     Ftl::Ftlx::class_tables =
-        link_args.tables.value_or(!d.none && (d.shared || d.export_all || cxx_library)) || Ftl::Ftlx::gnu;
+        link_args.tables.value_or(!d.none && (d.shared || d.export_all || cxx_library)) || Ftl::Ftlx::itanium;
     if (Ftl::Ftlx::class_tables) o.link.fn_addresses = true;
     if (d.shared) o.link.pie = true;
     if (d.shared && !o.output_set) o.output = "a.out";
