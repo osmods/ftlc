@@ -71,11 +71,17 @@ struct PluginParser : Parser {
     bool order_statics();
     bool dynamic();
     UnorderedSet<const Func*> stateful_functions(UnorderedSet<const Func*>* direct = nullptr) const;
+    Expr* call_returning_twice(Func* f, Vec<Expr*>& args, SrcLoc loc);
     Expr* call_outside(Func* f, Vec<Expr*>& args, SrcLoc loc);
     bool defined_outside(const Func* f);
     Type* outside_type(Func* f);
     bool offers(StringView n);
     bool not_c_library(const Func* f, StringView n);
+    static bool builtin_in_c(StringView n);
+    static bool has_wrapper(StringView n);
+    int system_declares(const Entry* e) const;
+    Func* beside_builtin(Func* f, const Entry& was);
+    String symbol_of(const Func* f) const;
     bool replace_runtime();
     static void visibility(const LexResult& lx, usize from, bool cxx);
     static bool is_replaced(StringView n);
@@ -243,7 +249,6 @@ struct PluginParser : Parser {
         bool dynamic_started_ = false, thread_tls_ = false, no_libc_started_ = false;
         Func *main_ = nullptr, *begin_ = nullptr;
         UnorderedSet<const Func*> settled_;
-        UnorderedSet<String> math_;
         UnorderedMap<u32, Func*> complex_functions_;
         UnorderedSet<const void*> exported_;
         UnorderedSet<String> wanted_, offered_;
@@ -280,6 +285,7 @@ struct PluginParser : Parser {
         Var* std_only_ = nullptr;
         Func* std_init_ = nullptr;
         Func* aside_ = nullptr;
+        UnorderedSet<const Func*> wrapped_;  // the declarations of what rt/system.c wraps
     };
     State& ext() const { return prog_.plugin.as<State>(); }
 };

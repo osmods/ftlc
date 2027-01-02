@@ -80,7 +80,8 @@ ftlc-plugins greeting.c -L. -lgreet -Wl,-rpath,. -o greeting && ./greeting     #
 
 ## The C library
 
-With `--libc=system` the code uses glibc instead of FTLC's C library. A library built that way can be used by programs of gcc:
+With `--libc=system` the code uses glibc instead of FTLC's C library: its headers in `/usr/include` and its functions. A library built that
+way can be used by programs of gcc:
 
 ```c
 // sum.c
@@ -108,6 +109,15 @@ Which one for a shared library?
 - Used by programs of other compilers: `--libc=system`.
 - Used only by FTLC's programs: the default, which uses the C library inside the program.
 - It only computes: `-nostdlib` works everywhere.
+
+What `--libc=system` means:
+
+- All functions of the C library are glibc's. Only what gcc builds in as well, such as `strlen` and `memcpy`, is still compiled into the
+  program.
+- All C and C++ files of a program need the option, also when they are compiled with `-c`. Files with different C libraries are refused.
+- The headers have to be installed: the package is called `libc6-dev` or `glibc-devel`.
+- FTLC's C++ library stays FTLC's, on top of glibc, with its own `std::jmp_buf` and `std::fpos_t`.
+- `-D_FORTIFY_SOURCE=N` has no effect: glibc's checks are written for gcc.
 
 Keeping some of FTLC's functions with `--libc=system`:
 
