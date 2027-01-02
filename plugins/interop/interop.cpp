@@ -15,6 +15,7 @@
 //   shared/libraries.cpp                     Reads shared libraries and linker scripts.
 //   shared/public_names.inc                  The names of FTLC's C runtime that a program offers to its libraries.
 //   calls/system.cpp                         The system's C library (--libc=system), or none (-nostdlib).
+//   calls/headers.cpp                        Its headers: a function they declare is the system's.
 //   calls/own.cpp                            Functions that stay FTLC's with the system's C library (--own).
 //   calls/stdio.cpp                          printf and the like when stdin, stdout or stderr may be assigned.
 //   calls/options.cpp                        The options --libc=system and --own.
@@ -59,6 +60,7 @@
 #include "interop/function_pointers/function_pointers.cpp"
 #include "interop/shared/imports_exports.cpp"
 #include "interop/calls/system.cpp"
+#include "interop/calls/headers.cpp"
 #include "interop/calls/own.cpp"
 #include "interop/calls/stdio.cpp"
 #include "interop/complex_types/complex.cpp"
@@ -96,7 +98,9 @@ void topics() {
     Plugin::names.on = Plugin::instantiation.on = Plugin::classes.on = Plugin::callables.on = Plugin::exceptions.on =
         Ftlx::class_tables;
     Plugin::abi.on = Plugin::member_pointers.on = Plugin::float128.on = Ftlx::itanium;
-    Plugin::library.on = Plugin::library_exceptions.on = Ftlx::other_std;
+    Plugin::library_exceptions.on = Plugin::library.new_outside = Ftlx::other_std;
+    Plugin::library.on = Ftlx::other_std || Ftlx::dyn.system;
+    Plugin::library.c_only = !Ftlx::other_std;
 }
 
 constexpr Plugin::Hooks interop_hooks = {
@@ -118,6 +122,7 @@ constexpr Plugin::Hooks interop_hooks = {
         .on = true,
         .tokens = [](LexResult& lx, usize from, bool cxx) {
             P::visibility(lx, from, cxx);
+            one_c_library(lx);
             if (Ftlx::other_std && cxx) P::rename_std(lx, from);
         },
         .attribute = [](const LexResult& lx, StringView name, usize at) -> u32 {
@@ -323,6 +328,7 @@ constexpr Plugin::Hooks interop_hooks = {
         },
         .unit = std_unit,
         .predefined = gnu_macros,
+        .unseen = unseen_macro,
         .builtin_function = [](Parser& p, StringView name, SrcLoc loc) { return P::of(p).library_builtin(name, loc); },
         .owns = [](const Parser& p, const Entry* e) { return static_cast<const P&>(p).own_library(e); },
         .beside = [](Parser& p, Func* f, const Entry& was) { return P::of(p).beside_library(f, was); },

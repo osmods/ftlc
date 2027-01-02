@@ -79,9 +79,10 @@ Expr* PluginParser::std_handle(SrcLoc loc) {
         cast(int_lit(0, long_type, loc), ptr(instantiate_class(static_cast<TemplateDef*>(e->p), {{of, 0}}))), loc);
 }
 // A function of the program with the name of one of FTLC's library: a chain of its own, so that none of the library's
-// C++ overloads takes part. A C function's declaration (int abs(int)) stays the library's own, which is the system's.
+// C++ overloads takes part.
 bool PluginParser::own_library(const Entry* e) const {
-    if (!e || !cxx() || in_runtime()) return false;
+    if (const int c = system_declares(e); c >= 0) return c;
+    if (!e || in_runtime() || !Ftlx::other_std || !cxx()) return false;
     if (e->kind == EntryKind::Func) return static_cast<const Func*>(e->p)->runtime;
     return e->kind == EntryKind::Template && static_cast<const TemplateDef*>(e->p)->runtime
         && !static_cast<const TemplateDef*>(e->p)->is_class;
@@ -89,11 +90,7 @@ bool PluginParser::own_library(const Entry* e) const {
 Func* PluginParser::beside_library(Func* f, const Entry& was) {
     if (f->extern_c) ext().c_functions_.try_emplace(f->name, f);
     if (const u32 label = lx_.asm_labels.empty() ? 0 : asm_label(f->name, f->loc)) return ext().labels_[f] = label, f;
-    if (f->extern_c && was.kind == EntryKind::Func && !is(Tok::LBrace))
-        for (Func* l = static_cast<Func*>(was.p); l; l = l->next_overload)
-            if (l->c_runtime && same_signature(l->ty, f->ty) && same_type(l->ty->base, f->ty->base))
-                return f->link = l, c_lib_prototyped_.insert(l), f;
-    return f;
+    return beside_builtin(f, was);
 }
 Expr* PluginParser::std_ordering_out(Expr* e, Type* as) {
     const int own = Ftlx::other_std && e && !in_runtime() ? ordering_kind(Types::unqual(e->ty)) : -1;
