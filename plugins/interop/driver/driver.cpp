@@ -21,6 +21,7 @@ struct LinkArgs {
     Optional<bool> tables;
     bool own_abi = false;  // -fabi=ftlc stands there
     Vec<String> cxx_dirs;  // -stdlib=libstdc++: g++'s headers
+    Vec<String> c_dirs;    // --libc=system: the system's
 };
 LinkArgs link_args;
 
@@ -51,10 +52,10 @@ void link_inputs(Options& o) {
     Ftl::Ftlx::Dynamic& d = Ftl::Ftlx::dyn;
     if (!Ftl::target_os_linux) return;
     if (Ftl::Ftlx::other_std) gnu_std(o);
+    if (d.system) system_headers(o);
     if (o.compile_only || o.preprocess || o.syntax_only) {
-        // (as gcc does: libraries and -shared matter when linking. The .o has the source: whose C library it is, the
-        // link says.)
-        d.shared = d.system = false;
+        // (as gcc does: libraries and -shared matter when linking)
+        d.shared = false;
         return;
     }
     settle_own(d);
