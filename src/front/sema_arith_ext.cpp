@@ -467,7 +467,7 @@ Type* Parser::bitint_common(Type* a, Type* b) {
     if (rank(u) >= rank(s)) return u;
     if (int_width(s) > int_width(u)) return s;
     if (s->bitw) return bitint_type(s->bitw, true);
-    return is_i128(s) ? int128_type(true) : s->size == 8 ? (s->alt ? ullong_type : ulong_type) : uint_type;
+    return is_i128(s) ? int128_type(true) : s->size == 8 ? (s->alt ? ullong_type : ulong_type) : s->alt == 3 ? program_ulong : uint_type;
 }
 
 Expr* Parser::reinterpret128(Expr* e, Type* t) {
@@ -1318,7 +1318,7 @@ Type* Parser::promote(Type* t) {
     if (t->is_integer() && t->size < 4) return int_type;
     if (t->chr) return t->kind == TypeKind::UInt ? uint_type : int_type;
     if (t->is_enum)
-        for (Type* c : {int_type, uint_type, long_type, ulong_type, llong_type, ullong_type})
+        for (Type* c : {int_type, uint_type, long_type, ulong_type, program_long, program_ulong, llong_type, ullong_type})
             if (c->kind == t->kind && c->alt == t->alt) return c;
     return t;
 }
@@ -1350,6 +1350,8 @@ Type* Parser::arith_conv(Type* a, Type* b) {
     if (a->size != b->size) return a->size > b->size ? a : b;
     if (a->alt != b->alt && a->size == 8)
         return a->is_unsigned() || b->is_unsigned() ? ullong_type : llong_type;
+    if (Plugin::short_long() && a->alt != b->alt && (a->alt == 3 || b->alt == 3))
+        return a->is_unsigned() || b->is_unsigned() ? program_ulong : program_long;
     return a->is_unsigned() ? a : b;
 }
 

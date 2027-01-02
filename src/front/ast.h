@@ -383,6 +383,7 @@ extern Type *char8_type, *char16_type, *char32_type, *wchar_type;
 extern Type *schar_type, *llong_type, *ullong_type;
 extern Type *float32_type, *float64_type, *float32x_type;
 extern Type* ldouble_type;
+extern Type *program_long, *program_ulong;  // the program's long: with Plugin::c_types not that of FTLC's library
 void init();
 Type* ptr(Type* base);
 Type* qual(Type* t, u8 cv);

@@ -162,8 +162,8 @@ String ubsan_type_name(const Type* t, bool cxx) {
         case TypeKind::UChar: return "unsigned char";
         case TypeKind::Short: return "short int";
         case TypeKind::UShort: return "short unsigned int";
-        case TypeKind::Int: return "int";
-        case TypeKind::UInt: return "unsigned int";
+        case TypeKind::Int: return t->alt == 3 ? "long int" : "int";
+        case TypeKind::UInt: return t->alt == 3 ? "long unsigned int" : "unsigned int";
         case TypeKind::Long: return t->alt == 2 ? "long long int" : "long int";
         case TypeKind::ULong: return t->alt == 2 ? "long long unsigned int" : "long unsigned int";
         case TypeKind::Float: return "float";
@@ -191,6 +191,7 @@ Type *void_type, *bool_type, *char_type, *uchar_type, *short_type, *ushort_type,
     *ulong_type, *float_type, *double_type;
 Type *string_type, *char_ptr_type, *nullptr_type;
 Type *char8_type, *char16_type, *char32_type, *wchar_type;
+Type *program_long, *program_ulong;
 Type *schar_type, *llong_type, *ullong_type, *ldouble_type, *float32_type, *float64_type, *float32x_type;
 
 static Type* basic(TypeKind k, u32 size) {
@@ -214,6 +215,11 @@ void init() {
     static_assert(target_long_size == 8, "long_type is the 64-bit kind on every target (wasm32: 4-byte pointers only)");
     long_type = basic(TypeKind::Long, target_long_size);
     ulong_type = basic(TypeKind::ULong, target_long_size);
+    program_long = long_type, program_ulong = ulong_type;
+    if (Plugin::short_long()) {
+        program_long = basic(TypeKind::Int, 4), program_ulong = basic(TypeKind::UInt, 4);
+        program_long->alt = program_ulong->alt = 3;
+    }
     float_type = basic(TypeKind::Float, 4);
     double_type = basic(TypeKind::Double, 8);
     string_type = basic(TypeKind::Struct, 0);
@@ -234,7 +240,7 @@ void init() {
     char16_type->chr = 2;
     char32_type = basic(TypeKind::UInt, 4);
     char32_type->chr = 3;
-    wchar_type = basic(arch_info.wchar_signed ? TypeKind::Int : TypeKind::UInt, 4);
+    wchar_type = Plugin::short_wchar() ? basic(TypeKind::UShort, 2) : basic(arch_info.wchar_signed ? TypeKind::Int : TypeKind::UInt, 4);
     wchar_type->chr = 4;
     schar_type = basic(TypeKind::Char, 1);
     schar_type->alt = 1;
@@ -242,8 +248,7 @@ void init() {
     llong_type->alt = 2;
     ullong_type = basic(TypeKind::ULong, 8);
     ullong_type->alt = 2;
-    ldouble_type = basic(TypeKind::Double, target_long_double_size);
-    ldouble_type->align = target_long_double_size;
+    ldouble_type = basic(TypeKind::Double, Plugin::c_types.on ? Plugin::c_types.long_double_size : target_long_double_size);
     ldouble_type->alt = 1;
     float32_type = basic(TypeKind::Float, 4);
     float64_type = basic(TypeKind::Double, 8);
@@ -452,6 +457,8 @@ static String gxx_type(const Type* t, u8 cv = 0) {
         }
         case TypeKind::Short: return String(q) + "short int";
         case TypeKind::UShort: return String(q) + "short unsigned int";
+        case TypeKind::Int: if (t->alt == 3) return String(q) + "long int"; break;
+        case TypeKind::UInt: if (t->alt == 3) return String(q) + "long unsigned int"; break;
         case TypeKind::Long: return String(q) + (t->alt ? "long long int" : "long int");
         case TypeKind::ULong: return String(q) + (t->alt ? "long long unsigned int" : "long unsigned int");
         case TypeKind::Ptr:
@@ -556,8 +563,8 @@ const char* scalar_str(const Type* t) {
         case TypeKind::UChar: return "unsigned char";
         case TypeKind::Short: return "short";
         case TypeKind::UShort: return "unsigned short";
-        case TypeKind::Int: return "int";
-        case TypeKind::UInt: return "unsigned int";
+        case TypeKind::Int: return t->alt == 3 ? "long" : "int";
+        case TypeKind::UInt: return t->alt == 3 ? "unsigned long" : "unsigned int";
         case TypeKind::Long: return t->alt ? "long long" : "long";
         case TypeKind::ULong: return t->alt ? "unsigned long long" : "unsigned long";
         case TypeKind::Float: return t->alt ? "_Float32" : "float";
