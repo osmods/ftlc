@@ -9,6 +9,7 @@ using IR::ext;
     u64 frames = ext(m).foreign.frames.size();
     for (i32 g : ext(m).frames) frames += m.globals[g].size - 8;
     x.sections = {{"__thread_vars", x.Data, 0x13}, {"__mod_init_func", x.Constant, 9}, {"__eh_frame", x.Text, 0x6800000b, frames}};
+    x.platform = Ftlx::dyn.platform, x.oldest = Ftlx::dyn.oldest, x.sdk = Ftlx::dyn.sdk;
     if (Ftlx::dyn.shared) x.type = Ftlx::dyn.bundle ? x.Bundle : x.Library;
     if (Ftlx::dyn.shared) x.name = Ftlx::dyn.soname, x.version = Ftlx::dyn.version, x.compatible = Ftlx::dyn.compatible;
     for (const Ftlx::Library& l : Ftlx::dyn.libs)

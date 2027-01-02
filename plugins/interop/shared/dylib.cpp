@@ -1,3 +1,4 @@
+#include "interop/shared/apple.cpp"
 // macOS: reading shared libraries (.dylib), and the SDK's text files that stand for the system's (.tbd: on a Mac those
 // libraries exist only in the loader's cache). Symbols have a '_' in front there, and none in the plugin.
 
@@ -45,6 +46,20 @@ String read_mach(StringView f, Ftl::Ftlx::Library& lib) {
     return lib.soname.empty() ? "it has no name (LC_ID_DYLIB)" : "";
 }
 
+// 'targets' of a .tbd file: arm64-macos, arm64e-macos ... The simulator's libSystem leads to the Mac's own libraries.
+bool tbd_for_us(StringView list) {
+    const StringView system = apple_system_of(Ftl::Ftlx::dyn.platform).target;
+    while (!list.empty()) {
+        list.remove_prefix(min(list.find_first_not_of(" ,\n"), list.size()));
+        const usize n = min(list.find_first_of(" ,\n"), list.size());
+        const StringView one = list.substr(0, n), processor = one.substr(0, one.find('-'));
+        if ((processor == "arm64" || processor == "arm64e") && one.size() > processor.size())
+            if (const StringView of = one.substr(processor.size() + 1); of == system || (Ftl::Ftlx::dyn.platform == 7 && of == "macos")) return true;
+        list.remove_prefix(n);
+    }
+    return false;
+}
+
 // The same of a .tbd file, version 4. Other libraries that it stands for as well follow in the same form.
 String read_tbd(StringView f, Ftl::Ftlx::Library& lib) {
     if (!f.starts_with("--- !tapi-tbd\n") || !f.contains("tbd-version:     4")) return "no .tbd file of version 4";
@@ -61,7 +76,7 @@ String read_tbd(StringView f, Ftl::Ftlx::Library& lib) {
             StringView list = f.substr(value + 1, at - value - 1);
             names = key == "symbols" || key == "weak-symbols" || key == "thread-local-symbols";
             weak = key == "weak-symbols";
-            if (key == "targets") arm = list.contains("arm64-macos") || list.contains("arm64e-macos");
+            if (key == "targets") arm = tbd_for_us(list);
             while (names && arm && !list.empty()) {
                 list.remove_prefix(min(list.find_first_not_of(" ,\n'\""), list.size()));
                 const usize n = min(list.find_first_of(" ,\n'\""), list.size());
@@ -92,19 +107,6 @@ void read_dylib(const String& path) {
     Ftl::Ftlx::dyn.libs.push_back(std::move(lib));
 }
 
-// Apple's SDK: the system's headers and libraries, as clang uses them.
-const String& sdk(bool needed = true) {
-    static const String found = [] {
-        const char* named = std::getenv("SDKROOT");
-        for (const char* dir : {named ? named : "", "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk",
-                 "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"})
-            if (*dir && file_exists(String(dir) + "/usr/lib/libSystem.tbd")) return String(dir);
-        return String();
-    }();
-    if (needed && found.empty())
-        Ftl::fatal("Apple's SDK is needed to link with other files, and isn't installed: xcode-select --install");
-    return found;
-}
 void system_dylib() {
     read_dylib(sdk() + "/usr/lib/libSystem.tbd");
     Ftl::Ftlx::dyn.libs.back().of_the_system = true;

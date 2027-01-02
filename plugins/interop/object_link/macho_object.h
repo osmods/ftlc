@@ -52,6 +52,7 @@ struct MachObjectReader {
             if (size < 8) bad("damaged load commands");
             if (kind == 0x19) read_sections(k);
             if (kind == 2) read_symbols(k);
+            if (kind == 0x32 && at<u32>(k + 8) != dyn.platform) bad("made for another system than this program (macOS, iOS or its simulator)");
             k += size;
         }
         divide(divided);

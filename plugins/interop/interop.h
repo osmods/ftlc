@@ -87,6 +87,7 @@ struct Dynamic {
     }  // another file may have the same definitions: which of them are shared must be known
     String soname, runpath;
     u32 version = 0x10000, compatible = 0x10000;  // macOS
+    u32 platform = 1, oldest = 11 << 16, sdk = 14 << 16;  // the system the files are made for, as in MachImage
     Vec<Library> libs;
     // Names a shared library keeps to itself: declared with visibility("hidden"), or not marked with
     // -fvisibility=hidden. (In a namespace: N::name.)

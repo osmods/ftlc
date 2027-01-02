@@ -114,6 +114,8 @@ struct PluginParser : Parser {
     String symbol_of(const Func* f) const;
     bool replace_runtime();
     static void visibility(const LexResult& lx, usize from, bool cxx);
+    static void blocks(LexResult& lx, usize from);
+    Type* block_pointer(Type* to);
     static bool is_replaced(StringView n);
     // The system's C library: calls/system.cpp. Its printf and the like: calls/stdio.cpp. --own: calls/own.cpp.
     bool system_variadic(const Func* f);  // a call of it needs the arguments' types
@@ -505,6 +507,8 @@ struct PluginParser : Parser {
         UnorderedMap<u32, u32> ns_tags_;  // namespace, function -> abi_tag
         UnorderedMap<const Func*, u32> fn_tags_;
         UnorderedMap<const StructDef*, u32> class_tags_;
+        UnorderedMap<String, Type*> blocks_;                     // by the function's type
+        UnorderedMap<const StructDef*, Type*> block_functions_;  // and back
         std::map<StructDef*, Pair<Type*, bool>> primaries_;
         std::map<StructDef*, VttForm> vtt_forms_;
         std::map<StructDef*, Var*> vtt_vars_;

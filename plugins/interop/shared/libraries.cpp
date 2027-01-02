@@ -199,15 +199,8 @@ bool dylib_value(StringView a, StringView value) {
     auto& d = Ftl::Ftlx::dyn;
     if (a == "-install_name") return d.soname = String(value), true;
     if (a == "-current_version" || a == "-compatibility_version") {
-        u32 v = 0;
-        const auto parts = Ftl::split(value, '.');
-        for (usize k = 0; k < 3; ++k) {
-            u32 n = 0;
-            if (k < parts.size())
-                for (char c : parts[k]) n = c >= '0' && c <= '9' && n < 0x10000 ? n * 10 + u32(c - '0') : ~0u;
-            if (parts.size() > 3 || n > (k ? 0xffu : 0xffffu)) Ftl::fatal("%s %s: a version is X.Y.Z", a.data(), value.data());
-            v |= n << (16 - 8 * k);
-        }
+        const u32 v = mach_version(value);
+        if (v == ~0u) Ftl::fatal("%s %s: a version is X.Y.Z", a.data(), value.data());
         return (a == "-current_version" ? d.version : d.compatible) = v, true;
     }
     if (a != "-undefined") return false;
@@ -262,6 +255,16 @@ void find_libraries(Options& o) {
     if (Ftl::Ftlx::apple) {
         if (!sdk(false).empty()) dirs.push_back(sdk() + "/usr/lib");
         dirs.push_back("/usr/local/lib");
+        Vec<String> places = apple_args.framework_dirs;
+        if (!apple_args.frameworks.empty()) places.push_back(sdk() + "/System/Library/Frameworks");
+        for (const String& name : apple_args.frameworks) {
+            String found;
+            for (const String& dir : places)
+                for (const char* end : {".tbd", ""})
+                    if (String f = dir + "/" + name + ".framework/" + name + end; found.empty() && file_exists(f)) found = f;
+            if (found.empty()) Ftl::fatal("-framework %s: not found", name.c_str());
+            read_dylib(found);
+        }
     } else if (d.system) dirs.insert(dirs.end(), std::begin(system_lib_dirs), std::end(system_lib_dirs));
     for (usize k = 0; k < o.libs.size();) {
         const String name = o.libs[k].second;

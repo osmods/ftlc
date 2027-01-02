@@ -62,7 +62,7 @@ bool interop_option(Options& o, int argc, char** argv, int& i) {
     if (a == "-fabi=gnu" || a == "-fabi=ftlc")
         return Ftl::Ftlx::itanium = a.ends_with("gnu"), link_args.own_abi = !Ftl::Ftlx::itanium, true;
     if (a.starts_with("-fabi=")) Ftl::fatal("%s: the choices are -fabi=ftlc (the default) and -fabi=gnu", a.data());
-    return std_option(o, a) || object_option(o, a) || dylib_option(argc, argv, i) || dyn_option(o, a) || libc_option(o, a);
+    return std_option(o, a) || object_option(o, a) || apple_option(o, argc, argv, i) || dylib_option(argc, argv, i) || dyn_option(o, a) || libc_option(o, a);
 }
 
 // After all options are known: finds -lX as libX.so and settles the mode.
@@ -70,6 +70,7 @@ void link_inputs(Options& o) {
     Ftl::Ftlx::Dynamic& d = Ftl::Ftlx::dyn;
     if (!Ftl::Ftlx::supported) return;
     if (Ftl::Ftlx::apple) {
+        settle_apple(o);
         if (d.none) Ftl::fatal("-nostdlib needs Linux: on macOS every program and library is linked with libSystem");
         d.system |= d.shared || link_args.export_all || Ftl::Ftlx::other_std || (o.compile_only && link_args.object_code);
         if (d.shared && d.soname.empty()) d.soname = o.output_set ? o.output : "a.out";

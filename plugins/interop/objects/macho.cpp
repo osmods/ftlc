@@ -271,7 +271,7 @@ struct MachObject : ElfObject {
         words({0x19, 72 + 80 * u32(heads.size())}), out.append(16, '\0');
         longs({0, end, begin, body.size()}), words({7, 7, u32(heads.size()), 0});
         out.append(reinterpret_cast<const char*>(heads.data()), heads.size() * 80);
-        words({0x32, 24, 1, 11 << 16, 14 << 16, 0});
+        words({0x32, 24, Ftlx::dyn.platform, Ftlx::dyn.oldest, Ftlx::dyn.sdk, 0});
         words({2, 24, symbols_at, u32(all.size()), strings_at, u32(strings.size())});
         words({0xb, 80, 0, local, local, defined, local + defined, u32(all.size()) - local - defined}), out.append(48, '\0');
         out.resize(begin), out += body;
