@@ -111,6 +111,7 @@ using P = PluginParser;
 void topics() {
     Plugin::function_pointers.on = Ftlx::fn_addresses;
     Plugin::shared.on = Ftlx::dynamic_image;
+    Plugin::calls.on = Ftlx::fn_addresses || Ftlx::dyn.foreign();
     Plugin::names.on = Plugin::instantiation.on = Plugin::classes.on = Plugin::callables.on = Plugin::exceptions.on =
         Ftlx::class_tables;
     Plugin::abi.on = Plugin::member_pointers.on = Plugin::float128.on = Ftlx::itanium;
@@ -167,7 +168,6 @@ constexpr Plugin::Hooks interop_hooks = {
         .image = Backend::dynamic_segment,
     },
     .calls = {
-        .on = true,
         .target = [](Parser& p, Func* f, SrcLoc loc) {
             if (!Ftlx::dyn.system || !f->c_runtime || f->cls || P::of(p).in_runtime()
                 || !(Ftlx::arm64 || P::of(p).x87_ld()))
